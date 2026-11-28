@@ -369,6 +369,72 @@ describe("the kinds", () => {
   });
 });
 
+describe("which field was refused (#credentials form)", () => {
+  const fieldsOf = async (input: unknown) => {
+    const r = await createCredential(memoryCredentials().db, input, "dev-owner", K1);
+    return r.ok ? undefined : r.fields;
+  };
+  const smtp = (meta: Record<string, string>, extra: Record<string, unknown> = {}) => ({
+    ...SMTP,
+    ...extra,
+    meta: { ...SMTP.meta, ...meta },
+  });
+
+  it("names each refused field with a reason, all at once", async () => {
+    expect(
+      await fieldsOf({
+        kind: "smtp",
+        name: " ",
+        meta: { host: "smtp.example.com:587", port: "25", mode: "starttls", from: "nope" },
+        secret: { username: "", password: "" },
+      }),
+    ).toEqual({
+      name: "required",
+      host: "no_port",
+      port: "tls_ports",
+      from: "invalid",
+      username: "required",
+      password: "required",
+    });
+  });
+
+  it("tells the host's mistakes apart", async () => {
+    const host = async (h: string, mode = "starttls") => (await fieldsOf(smtp({ host: h, mode })))?.host;
+    expect(await host("")).toBe("required");
+    expect(await host("smtp://smtp.example.com")).toBe("no_scheme");
+    expect(await host("smtp.example.com/x")).toBe("no_scheme");
+    expect(await host("93.184.216.34")).toBe("no_ip");
+    expect(await host("smtp.example.com:465")).toBe("no_port");
+    expect(await host("localhost")).toBe("loopback_needs_none");
+    expect(await host("smtp.example.com", "none")).toBe("loopback_only");
+    expect(await host("mailserver")).toBe("not_a_name");
+  });
+
+  it("port, repositories, token and kind", async () => {
+    expect((await fieldsOf(smtp({ port: "70000" })))?.port).toBe("invalid");
+    expect((await fieldsOf(smtp({ port: "2525", mode: "tls" })))?.port).toBe("tls_ports");
+    expect(await fieldsOf({ ...GITHUB, meta: { repos: [] } })).toEqual({ repos: "required" });
+    expect(await fieldsOf({ ...GITHUB, meta: { repos: ["not a repo"] } })).toEqual({ repos: "invalid" });
+    expect(await fieldsOf({ ...GITHUB, secret: { token: "has space" } })).toEqual({ token: "invalid" });
+    expect(await fieldsOf({ kind: "ssh-key", name: "x" })).toEqual({ kind: "invalid" });
+  });
+
+  it("never carries a secret back, only reasons", async () => {
+    const fields = await fieldsOf({ ...SMTP, name: "", secret: { username: "flow", password: "x".repeat(2000) } });
+    expect(fields).toEqual({ name: "required", password: "too_long" });
+    expect(JSON.stringify(fields)).not.toContain("xxx");
+  });
+
+  it("a rotation names its refused secret field too", async () => {
+    const { db } = memoryCredentials();
+    const r = await createCredential(db, SMTP, "dev-owner", K1);
+    if (!r.ok) throw new Error("create failed");
+    expect(
+      await rotateCredential(db, r.id, { kind: "smtp", secret: { username: "flow", password: "" } }, "dev-owner", K1),
+    ).toMatchObject({ ok: false, error: "invalid_credential", fields: { password: "required" } });
+  });
+});
+
 describe("rotate and delete", () => {
   it("rotate replaces the secret (rotated_at set); its kind must match; the audit names id and kind", async () => {
     const { db, rows } = memoryCredentials();

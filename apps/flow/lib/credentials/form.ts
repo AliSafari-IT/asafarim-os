@@ -3,11 +3,11 @@
  * an add or rotate answers the form with. The answer carries a secret only for a webhook secret Flow
  * just generated: it is shown that once and kept nowhere (not in the URL, not in a cookie).
  */
-import type { CredentialKind } from "./store";
+import type { CredentialKind, FieldProblems } from "./store";
 
 export type CredentialFormState =
   | { status: "idle" }
-  | { status: "error"; error: string; permission?: string }
+  | { status: "error"; error: string; permission?: string; fields?: FieldProblems }
   | { status: "done"; kind: CredentialKind; secret?: string };
 
 const str = (f: FormData, k: string) => {
