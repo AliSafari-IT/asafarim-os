@@ -1,0 +1,47 @@
+{
+  "name": "@asafarim/notify",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The ASafariM OS notification centre: toast pop-ups any app can raise, from the browser (notify.success(...)) or from a server action's redirect (?done= / ?error=), in the OS look (light and dark). Modelled on @asafarim/toast's layout: an accent edge, an icon, a title and an optional description, a close button, auto-dismiss that pauses on hover.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "default": "./dist/react.js"
+    },
+    "./notify.css": "./notify.css"
+  },
+  "files": [
+    "dist",
+    "notify.css"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@asafarim/config": "workspace:*",
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.1",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^9.39.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.1"
+  },
+  "peerDependencies": {
+    "react": ">=19"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  }
+}

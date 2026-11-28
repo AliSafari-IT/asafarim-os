@@ -83,6 +83,10 @@ Every course can have an assessment (`lib/assessments.ts`, pure rules in `lib/as
 - **Insights**: the result page shows each question with the learner's answer, the right one, the explanation and a link to the lesson; the assessment page shows mastery per module and per lesson over all attempts (each older attempt weighs 0.6 of the next newer), a "study next" list (lessons under 70%), the score trend, and splits by difficulty and type. `/assessments` lists the learner's results in every course. The studio shows, per question, how often learners get it fully right and the most chosen wrong answer.
 - **Media**: an uploaded image on a question counts as a use (it isn't cleaned up or deletable), and is public only while the question is approved in an open assessment of a published course.
 
+## Notifications (v0.7.4)
+
+Every action's outcome pops up as a toast from the shared `@asafarim/notify` package (`packages/notify`): top right on a wide screen, along the bottom of a phone, in the OS colours for light and dark. `<Toaster />` sits once in `app/layout.tsx`. Server actions still redirect with `?done=<code>` or `?error=<code>`; `components/Notices.tsx` looks the code up in `lib/messages.ts` and renders `<FlashToast />`, which shows it once and takes the code out of the address (the `#section` hash stays), so a reload or a shared link doesn't repeat it. Errors also stay inline at the top of the page. Success toasts close after 5 seconds (paused on hover or focus); errors and warnings stay until closed. Client code can raise one directly with `notify.success("...")`.
+
 ## Run and test
 
 ```bash

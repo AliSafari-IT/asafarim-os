@@ -1,4 +1,5 @@
 import { parseTheme, THEME_COOKIE } from "@asafarim/theme";
+import { Toaster } from "@asafarim/notify/react";
 import { LegalFooter } from "@asafarim/theme/react";
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
@@ -7,6 +8,7 @@ import { feedAlternates } from "@/lib/feed";
 import { publicOrigin } from "@/lib/site";
 import "@asafarim/theme/theme.css";
 import "@asafarim/engagement/styles.css";
+import "@asafarim/notify/notify.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -32,6 +34,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           ASafariM Knowledge {manifest.version}
         </p>
         <LegalFooter app="ASafariM Knowledge" />
+        {/* The OS notification centre: every saved / failed message pops up here (components/Notices.tsx). */}
+        <Toaster />
       </body>
     </html>
   );
