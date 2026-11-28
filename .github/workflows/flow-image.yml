@@ -159,7 +159,8 @@ jobs:
           grep -q '"events.relay.no_bus"' <<<"$logs" || { echo "::error::Flow did not log that its relay is off without a bus"; exit 1; }
           docker exec smoke-db psql -U flow -d flow -tAc "SELECT key FROM workflows" | grep -qx docs-note-to-issue \
             || { echo "::error::Flow did not seed its workflow"; exit 1; }
-          status="$(docker exec smoke-flow sh -c 'wget -S -qO- http://127.0.0.1:3000/ 2>&1 || true' | awk '/HTTP\//{print $2; exit}')"
+          # Drain the response: exiting awk early can SIGPIPE docker exec for a larger homepage.
+          status="$(docker exec smoke-flow sh -c 'wget -S -qO- http://127.0.0.1:3000/ 2>&1 || true' | awk '/HTTP\// && !seen {print $2; seen=1}')"
           [[ "$status" == 401 ]] || { echo "::error::Flow's Overview answered ${status:-nothing} without a sign-in, not 401"; exit 1; }
           docker exec smoke-flow sh -c 'id -u' | grep -qx 1000 || { echo "::error::Flow does not run as node (1000)"; exit 1; }
           [[ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' smoke-flow)" == "true 0" ]] \
