@@ -13,7 +13,7 @@ import {
   ProviderRejectedError,
   TokenValidationError,
 } from "../src/index.ts";
-import { BACKCHANNEL_LOGOUT_EVENT, createOidcClient } from "../src/oidc.ts";
+import { BACKCHANNEL_LOGOUT_EVENT, createOidcClient, mapProviderError } from "../src/oidc.ts";
 import { CLIENT_ID, ISSUER, ORIGIN } from "./helpers.ts";
 import { stubProvider } from "./stub-provider.ts";
 
@@ -431,5 +431,32 @@ describe("unit: signed back-channel logout token validation (crafted tokens)", (
     const token = await p.sign({ jti: "j", sid: "s", events: event }, { typ: "logout+jwt" });
     p.state.jwksDown = true;
     await expect(client.validateLogoutToken(token)).rejects.toBeInstanceOf(IdentityUnavailableError);
+  });
+});
+
+describe("mapProviderError survives a minifying bundler", () => {
+  // oauth4webapi sets `name` from `this.constructor.name`; a Next.js production build renames its classes. Only the
+  // library's `code` is stable, so a renamed error must map exactly like the original one.
+  const minified = (code: string, extra: object = {}) => Object.assign(new Error("x"), { name: "tW", code, ...extra });
+
+  it("a 401 challenge (a revoked or expired access token) is the provider's rejection, not an outage", () => {
+    const err = mapProviderError(minified("OAUTH_WWW_AUTHENTICATE_CHALLENGE", { status: 401 }));
+    expect(err).toBeInstanceOf(ProviderRejectedError);
+    expect(err).not.toBeInstanceOf(IdentityUnavailableError);
+  });
+
+  it("an error body: invalid_grant is a rejection, a 5xx stays an outage", () => {
+    expect(
+      mapProviderError(minified("OAUTH_RESPONSE_BODY_ERROR", { status: 400, error: "invalid_grant" })),
+    ).toBeInstanceOf(ProviderRejectedError);
+    expect(mapProviderError(minified("OAUTH_RESPONSE_BODY_ERROR", { status: 503, error: "x" }))).toBeInstanceOf(
+      IdentityUnavailableError,
+    );
+  });
+
+  it("an authorization response error stays an AuthorizationError", () => {
+    expect(mapProviderError(minified("OAUTH_AUTHORIZATION_RESPONSE_ERROR", { error: "access_denied" }))).toBeInstanceOf(
+      AuthorizationError,
+    );
   });
 });

@@ -35,15 +35,19 @@ export function CentralSession({
           signal: AbortSignal.timeout(5000),
         });
         if (!localResponse.ok || stopped) return;
-        const local = (await localResponse.json()) as { user?: unknown; error?: string };
-        if (local.error) return; // Outage: do not create a login loop or discard the session.
+        // Auth.js answers `null` (not `{}`) when nobody is signed in to this app.
+        const local = (await localResponse.json()) as { user?: unknown; error?: string } | null;
+        if (local?.error) return; // Outage: do not create a login loop or discard the session.
         if (!central.signedIn) {
           sessionStorage.removeItem(key);
-          // Protected server requests already reject the ended session. Update an open tab too.
-          if (document.querySelector('[data-asafarim-session="active"]')) location.reload();
+          // Protected server requests already reject the ended session. Update an open tab that still shows it,
+          // but only once the server agrees: while this app's session is valid, a reload would render the same
+          // page again, and a probe that cannot see Identity's cookie (another site in development) would make
+          // every check reload the tab.
+          if (!local?.user && document.querySelector('[data-asafarim-session="active"]')) location.reload();
           return;
         }
-        if (local.user) {
+        if (local?.user) {
           sessionStorage.removeItem(key);
           return;
         }

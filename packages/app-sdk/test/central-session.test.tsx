@@ -7,7 +7,7 @@ import { CentralSession } from "../src/central-session.tsx";
 let root: Root;
 let host: HTMLDivElement;
 let central: { signedIn: boolean; sessionKey?: string };
-let local: { user?: { id: string }; error?: string };
+let local: { user?: { id: string }; error?: string } | null;
 const signIn = vi.fn(async (_form: FormData) => {});
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,4 +63,33 @@ it("does not replace a valid local session or start login during a validation ou
   local = {};
   await focus();
   expect(signIn).toHaveBeenCalledTimes(1);
+});
+
+it("starts login when Auth.js answers null for a visitor with no app session (its real answer)", async () => {
+  central = { signedIn: true, sessionKey: "central-1" };
+  local = null;
+  await mount();
+  expect(signIn).toHaveBeenCalledTimes(1);
+});
+
+it("reloads a page that shows an ended session only once the server agrees; never while it is valid", async () => {
+  const reload = vi.fn();
+  vi.stubGlobal("location", { ...window.location, pathname: "/", search: "", reload });
+  const marker = document.createElement("header");
+  marker.dataset.asafarimSession = "active";
+  document.body.append(marker);
+  try {
+    // A probe that cannot see Identity's cookie (another site in development) says "signed out" while this
+    // app's session is still valid: reloading would only render the same page again, on every check.
+    local = { user: { id: "person" } };
+    await mount();
+    await focus();
+    expect(reload).not.toHaveBeenCalled();
+    // Ended centrally and rejected by this app's server: the open tab updates.
+    local = null;
+    await focus();
+    expect(reload).toHaveBeenCalledTimes(1);
+  } finally {
+    marker.remove();
+  }
 });
