@@ -23,6 +23,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { createNodeAuth, createSessionStateHandler, type NodeAuth } from "@asafarim/auth-runtime/node";
 import { createRedisStore } from "@asafarim/auth-runtime/stores/redis";
+import { centralAuthConfig } from "@asafarim/auth-runtime/authjs-central";
+import { createSessionRuntime } from "@asafarim/auth-runtime/session";
+import { createOidcClient } from "@asafarim/auth-runtime/oidc";
 import { asafarimAuthConfig } from "@asafarim/auth-runtime/authjs";
 import {
   AuthRuntimeError,
@@ -526,7 +529,14 @@ if (!CONFIGURED) {
               callback = next;
               break;
             }
-            const r = await get(next.href, opJar, trail);
+            let r = await get(next.href, opJar, trail);
+            if (r.status === 200) {
+              // oidc-provider's account-switch path auto-submits its CSRF-protected old-session logout.
+              const html = await r.clone().text();
+              const action = /action="([^"]*session\/end\/confirm)"/.exec(html)?.[1];
+              const xsrf = /name="xsrf" value="([^"]+)"/.exec(html)?.[1];
+              if (action && xsrf) r = await post(new URL(action, issuer).href, opJar, { xsrf, logout: "yes" }, trail);
+            }
             location = r.headers.get("location") ?? undefined;
             step = { res: r } as typeof step;
           }
@@ -1224,6 +1234,79 @@ if (!CONFIGURED) {
         expect(start!.status).toBe(503);
         expect(start!.headers.get("location")).toBeNull();
         dead.disconnect();
+      });
+
+      it("central Auth.js session adoption rejects a real revoked grant even without a back-channel delivery to its store", async () => {
+        const app = apps[A]!;
+        const opJar = new Jar();
+        const signed = await browserSignIn(app, "central-adapter@example.test", { opJar });
+        const original = await peek(app, signed.appJar);
+        const sessions = createRedisStore({ redis, secret: STORE_SECRET, prefix: "central-authjs-test" });
+        const runtime = createSessionRuntime({
+          origin: app.base,
+          store: sessions,
+          flows: sessions,
+          oidc: createOidcClient({
+            issuer,
+            clientId: A,
+            clientSecret: SECRET,
+            redirectUri: `${app.base}/auth/callback`,
+            allowInsecureHttp: true,
+          }),
+          bounds: { ...BOUNDS, idleMs: null, revalidateMs: 1 },
+        });
+        const config = centralAuthConfig(
+          { issuer, clientId: A, clientSecret: SECRET, secret: STORE_SECRET },
+          () => runtime,
+        );
+        const token = await config.callbacks.jwt({
+          token: {},
+          profile: {
+            iss: issuer,
+            sub: original.identityKey.sub,
+            sid: original.sid,
+            auth_time: original.authTime,
+            iat: Math.floor(Date.now() / 1000),
+          },
+          account: {
+            access_token: original.accessToken,
+            refresh_token: original.refreshToken,
+            expires_at: Math.floor(original.accessExpiresAt / 1000),
+          },
+        });
+        expect(token?.centralSessionId).toEqual(expect.any(String));
+        const end = await get(
+          `${issuer}/session/end?client_id=${A}&post_logout_redirect_uri=${encodeURIComponent(`${app.base}/`)}`,
+          opJar,
+        );
+        const html = await end.text();
+        const xsrf = /name="xsrf" value="([^"]+)"/.exec(html)![1]!;
+        const action = /action="([^"]+)"/.exec(html)![1]!;
+        await post(new URL(action, issuer).href, opJar, { xsrf, logout: "yes" });
+        await sleep(5);
+        // Only the Node adapters receive back-channel messages. This independent session must check Identity.
+        expect(await config.callbacks.jwt({ token: token! })).toBeNull();
+      });
+
+      it("switching accounts ends the old account's app sessions and preserves the newly proved central identity", async () => {
+        const app = apps[A]!;
+        const first = await browserSignIn(app, "switch-first@example.test");
+        const oldSubject = (await peek(app, first.appJar)).identityKey.sub;
+        await ageIdentitySessions(oldSubject, 600);
+        const second = await browserSignIn(apps[B]!, "switch-second@example.test", {
+          opJar: first.opJar,
+          query: "?fresh=1",
+        });
+        expect(second.loginShown).toBe(true);
+        expect(second.session).toBeTruthy();
+        const newSubject = (await peek(apps[B]!, second.appJar)).identityKey.sub;
+        expect(newSubject).not.toBe(oldSubject);
+        clock.offset = BOUNDS.revalidateMs + 10;
+        expect(await app.auth.current(reqWith(first.appJar))).toBeNull();
+        // Re-entering another app uses the new account without a second proof.
+        const again = await browserSignIn(app, "switch-second@example.test", { opJar: second.opJar });
+        expect(again.loginShown).toBe(false);
+        expect((await peek(app, again.appJar)).identityKey.sub).toBe(newSubject);
       });
 
       // ---- 7. S1 (public admission) through the runtime ------------------------------------------------------------------

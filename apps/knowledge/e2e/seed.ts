@@ -10,6 +10,7 @@
  * open assessment of four approved questions (one of them multiple-correct, one with an SVG picture).
  */
 import pg from "pg";
+import { migrateEngagement } from "@asafarim/engagement";
 import { createArticle, publishRevision, saveDraft, withdrawArticle } from "../lib/content";
 import { COVER_SVG } from "./cover";
 import { NO_IMAGE } from "../lib/assessment-core";
@@ -49,7 +50,9 @@ export default async function seed() {
   const pool = new pg.Pool({ connectionString: E2E_DATABASE_URL, max: 2 });
   try {
     const c = await pool.connect();
-    await migrate(c).finally(() => c.release());
+    await migrate(c)
+      .then(() => migrateEngagement(c))
+      .finally(() => c.release());
 
     const article = async (slug: string, title: string, body: string) => {
       const a = ok(await createArticle(pool, author, { slug, draft: { title, summary: "", body } }));

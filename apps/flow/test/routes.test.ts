@@ -151,6 +151,7 @@ vi.mock("@/lib/auth", () => ({
   auth: async () => (who.subject ? { user: { id: who.subject, name: who.subject } } : null),
   signIn: vi.fn(),
   signOut: vi.fn(),
+  endSessionHref: vi.fn(async () => "https://id.example/session/end"),
 }));
 vi.mock("@/lib/platform", () => ({
   getPlatform: () => ({

@@ -41,6 +41,7 @@ async function localSignIn(
   redis: Redis,
   logger: Logger,
   headlessApps: Map<string, HeadlessClient> = new Map(),
+  ssoOrigins: ReadonlyMap<string, readonly string[]> = new Map(),
 ) {
   const store = new PgIdentityStore(config.databaseUrl, (err) =>
     logger.warn("database.idle_error", { errorCode: (err as { code?: string }).code ?? err.name }),
@@ -69,6 +70,7 @@ async function localSignIn(
     homeUrl: config.homeUrl,
     ...(config.adminConsoleUrl ? { adminConsoleUrl: config.adminConsoleUrl } : {}),
     apps,
+    ssoOrigins,
     admission,
     otpSecret: config.otpSecret,
     ...(config.email
@@ -167,6 +169,9 @@ async function main() {
       redis,
       log,
       config.headless,
+      new Map(
+        config.clients.map((client) => [client.client_id, client.redirect_uris.map((uri) => new URL(uri).origin)]),
+      ),
     );
     accounts = new PrincipalAccounts(store);
     closeDatabase = () => store.close();

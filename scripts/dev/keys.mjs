@@ -16,7 +16,7 @@
  */
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { createAccount } from "@nats-io/nkeys";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -159,7 +159,8 @@ function ensureNatsKeys(force) {
 /** mkdir/writeFile modes don't change an EXISTING path: tighten .dev/ and every file in it. */
 export function lockDownDevDir() {
   chmodSync(DEV_DIR, 0o700);
-  for (const f of readdirSync(DEV_DIR)) chmodSync(path.join(DEV_DIR, f), 0o600);
+  for (const f of readdirSync(DEV_DIR))
+    chmodSync(path.join(DEV_DIR, f), statSync(path.join(DEV_DIR, f)).isDirectory() ? 0o700 : 0o600);
 }
 
 export function ensureDevKeys({ force = false, log = console.log } = {}) {
@@ -251,6 +252,7 @@ function writeAdminEnv() {
 
 /** Settings added to .dev/app.env after it was first written: an older file gains them on the next run. */
 const appEnvAdditions = () => [
+  line("AUTH_SESSION_REDIS_URL", "redis://127.0.0.1:56380/4"),
   // P4.1: the outbox relay publishes to the dev bus.
   line("ASAFARIM_NATS_URL", DEV.natsUrl),
   // @asafarim/engagement: keys the guest visitor hash for likes. One throwaway value for every app in development;

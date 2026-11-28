@@ -147,7 +147,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
       <a className="skip" href="#document">
         {m.skipToDocument}
       </a>
-      <header className="topbar os-topbar">
+      <header data-asafarim-session="active" className="topbar os-topbar">
         <div className="brand">
           <AppBrand name="Docs" glyph="DC" />
           <span className="muted mono" data-testid="source">

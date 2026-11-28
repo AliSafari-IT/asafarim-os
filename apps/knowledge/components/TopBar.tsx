@@ -31,7 +31,7 @@ export async function TopBar({ next = "/" }: { next?: string }) {
   const isAuthor = access?.state === "active" && access.permissions.includes(PERMISSIONS.create);
 
   return (
-    <header className="topbar os-topbar">
+    <header className="topbar os-topbar" data-asafarim-session={subject ? "active" : undefined}>
       <div className="topbar-inner">
         <AppBrand name={APP_NAME} glyph="KN" icon={<KnowledgeMark />} />
         <nav className="tools" aria-label="Account" data-testid="who">

@@ -147,6 +147,24 @@ services:
         aliases:
           - igs-site
 
+  os-session-redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    user: "999:999"
+    mem_limit: 96m
+    cpus: 0.25
+    volumes:
+      - os_session_data:/data
+    networks: [os_core]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   os-docs:
     # docs.asafarim.site: the Docs app's Next.js server (apps/docs/Dockerfile), published by
     # .github/workflows/docs-image.yml. DOCS_IMAGE_TAG is the full commit sha of that build; like IMAGE_TAG it
@@ -168,7 +186,10 @@ services:
     # holds AUTH_SECRET only (apps/docs/.env.production.example).
     env_file:
       - ../.env.docs
+    depends_on:
+      - os-session-redis
     environment:
+      AUTH_SESSION_REDIS_URL: redis://os-session-redis:6379/0
       HOSTNAME: 0.0.0.0
       ASAFARIM_APP_ID: docs
       # Sign-in goes through this stack's identity, at its public URL.
@@ -341,12 +362,14 @@ services:
     env_file:
       - ../.env.admin
     environment:
+      AUTH_SESSION_REDIS_URL: redis://os-session-redis:6379/0
       HOSTNAME: 0.0.0.0
       # Sign-in goes through this stack's identity, at its public URL.
       OIDC_ISSUER: https://id.asafarim.site
       # Every page and action calls core-api's admin API as the signed-in administrator (ID token as Bearer).
       CORE_API_URL: http://os-core-api:4020
     depends_on:
+      - os-session-redis
       - os-core-api
     networks:
       edge_net:
@@ -382,6 +405,7 @@ services:
     env_file:
       - ../.env.flow
     environment:
+      AUTH_SESSION_REDIS_URL: redis://os-session-redis:6379/0
       HOSTNAME: 0.0.0.0
       ASAFARIM_APP_ID: flow
       # Sign-in goes through this stack's identity, at its public URL (client `flow` in deploy/identity/clients.json).
@@ -395,6 +419,7 @@ services:
       # pages and is healthy; its subscribers and outbox relay stay off (one log line each), so it runs no workflow.
       ASAFARIM_NATS_URL: ${OS_NATS_URL:-}
     depends_on:
+      - os-session-redis
       - os-core-api
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health/live"]
@@ -436,6 +461,7 @@ services:
     env_file:
       - ../.env.knowledge
     environment:
+      AUTH_SESSION_REDIS_URL: redis://os-session-redis:6379/0
       HOSTNAME: 0.0.0.0
       ASAFARIM_APP_ID: knowledge
       # Sign-in goes through this stack's identity, at its public URL (client `knowledge` in deploy/identity/clients.json).
@@ -447,6 +473,7 @@ services:
       # outbox relay stays off (one log line) and knowledge.comment.created.v1 waits in the outbox; nothing else changes.
       ASAFARIM_NATS_URL: ${OS_NATS_URL:-}
     depends_on:
+      - os-session-redis
       - os-core-api
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health/live"]
@@ -479,6 +506,7 @@ networks:
   os_core:
 
 volumes:
+  os_session_data:
   os_redis_data:
   os_pg_data:
   os_core_api_backups:

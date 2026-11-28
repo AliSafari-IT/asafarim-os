@@ -1,13 +1,15 @@
+import { asafarimCentralAuthConfig, centralAuth } from "@asafarim/app-sdk/central-auth";
 /** Sign-in through core/identity (Auth.js generic OIDC, via @asafarim/app-sdk). */
-import { asafarimAuthConfig, endSessionUrl, visitorOrigin } from "@asafarim/app-sdk";
+import { endSessionUrl, visitorOrigin } from "@asafarim/app-sdk";
 import NextAuth from "next-auth";
 import { headers } from "next/headers";
 
 const issuer = process.env.OIDC_ISSUER ?? "http://localhost:4010";
 const clientId = process.env.ASAFARIM_APP_ID ?? "notes";
 
-export const { handlers, auth, signIn, signOut } = NextAuth(
-  asafarimAuthConfig({
+const nextAuth = NextAuth(
+  asafarimCentralAuthConfig({
+    origin: "https://notes.asafarim.site",
     issuer,
     clientId,
     clientSecret: process.env.OIDC_CLIENT_SECRET || undefined,
@@ -23,3 +25,6 @@ export async function endSessionHref(): Promise<string> {
   const origin = visitorOrigin(await headers());
   return endSessionUrl({ issuer, clientId, postLogoutRedirectUri: origin ? `${origin}/` : null });
 }
+
+export const { handlers, signIn, signOut } = nextAuth;
+export const auth = centralAuth(() => nextAuth.auth());

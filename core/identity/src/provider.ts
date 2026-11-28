@@ -14,7 +14,7 @@ import { notifySessionLogout } from "./logout.ts";
  * ID tokens ES256, access tokens 10 min, refresh tokens only with
  * `offline_access` and rotated on every use, RP-initiated + back-channel logout.
  */
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import Provider, { type Configuration, interactionPolicy as oidcPolicy } from "oidc-provider";
 
 const { Check, base: defaultPolicy } = oidcPolicy;
@@ -281,6 +281,34 @@ export function createProvider(deps: ProviderDeps): Provider {
   provider.use(async (ctx, next) => {
     const path = ctx.path;
 
+    // The dev/hub login method also supports the same minimal SSO probe. Local login uses its central auth session.
+    if (login.method === "hub" && path === "/sso/session" && ctx.method === "GET") {
+      ctx.set("Vary", "Origin");
+      ctx.set("Cache-Control", "no-store");
+      const client = deps.clients.find((c) => c.client_id === ctx.query.client_id);
+      const origin = ctx.get("Origin");
+      if (!client || !origin || !client.redirect_uris.some((uri) => new URL(uri).origin === origin)) {
+        ctx.status = 403;
+        ctx.body = { error: "origin_denied" };
+        return;
+      }
+      ctx.set("Access-Control-Allow-Origin", origin);
+      ctx.set("Access-Control-Allow-Credentials", "true");
+      const session = await provider.Session.get(ctx);
+      const active = Boolean(
+        session.accountId && session.authTime() && Date.now() / 1000 - session.authTime()! < 12 * 3600,
+      );
+      ctx.body = active
+        ? {
+            signedIn: true,
+            sessionKey: createHmac("sha256", deps.cookieKeys[0]!)
+              .update(`sso:${client.client_id}:${session.uid}`)
+              .digest("base64url"),
+          }
+        : { signedIn: false };
+      return;
+    }
+
     if (path === "/healthz" && ctx.method === "GET") {
       ctx.body = { ok: true };
       return;
@@ -534,18 +562,22 @@ export function createProvider(deps: ProviderDeps): Provider {
     // The local sign-in's own pages: /connect, /login…, /logout, /account…, /passkeys… and /admin….
     if (login.method === "local" && (await login.signIn.handle(ctx as unknown as HttpContext))) return;
 
+    // Snapshot before oidc-provider destroys the session. Revoke only AFTER its CSRF/confirmation validation.
+    const ending = path === "/session/end/confirm" && ctx.method === "POST";
+    const endingSession = ending ? await provider.Session.get(ctx) : undefined;
+    const endingAccountId = endingSession?.accountId;
+    const grants = endingSession
+      ? Object.values(endingSession.authorizations ?? {})
+          .map((a) => a.grantId)
+          .filter((id): id is string => Boolean(id))
+      : [];
     await next();
 
-    // An app's sign-out (RP-initiated logout), confirmed with "Sign out": oidc-provider has ended its own session;
-    // end the local sign-in's auth session too, or the next sign-in would be finished from it without asking.
-    if (
-      login.method === "local" &&
-      path === "/session/end/confirm" &&
-      ctx.method === "POST" &&
-      ctx.status === 303 &&
-      ctx.oidc?.params?.logout
-    ) {
-      await login.signIn.endAuthSession(ctx as unknown as HttpContext);
+    if (ending && ctx.status === 303 && ctx.oidc?.params?.logout) {
+      // RP-initiated logout destroys the browser session but does not automatically revoke its issued tokens.
+      // Other apps revalidate those tokens, so the grants MUST end too (including when back-channel delivery fails).
+      await revokeBrowserGrants(provider, grants);
+      if (login.method === "local") await login.signIn.endAuthSession(ctx as unknown as HttpContext, endingAccountId);
       log.info("logout.app", { clientId: ctx.oidc.client?.clientId ?? "" });
     }
   });
@@ -564,15 +596,12 @@ export async function endBrowserSession(
 ): Promise<void> {
   const koa = ctx as unknown as Parameters<Provider["Session"]["get"]>[0];
   const session = await provider.Session.get(koa);
-  for (const { grantId } of Object.values(session.authorizations ?? {})) {
-    if (!grantId) continue;
-    await Promise.all([
-      provider.AccessToken.revokeByGrantId(grantId),
-      provider.RefreshToken.revokeByGrantId(grantId),
-      provider.AuthorizationCode.revokeByGrantId(grantId),
-      provider.Grant.adapter.destroy(grantId),
-    ]);
-  }
+  await revokeBrowserGrants(
+    provider,
+    Object.values(session.authorizations ?? {})
+      .map((a) => a.grantId)
+      .filter((id): id is string => Boolean(id)),
+  );
   if (session.accountId) {
     await session.destroy();
     await notifySessionLogout(provider, { accountId: session.accountId, authorizations: session.authorizations }, log);
@@ -585,4 +614,16 @@ export async function endBrowserSession(
     signed: true,
     overwrite: true,
   });
+}
+
+/** Shared by Identity's own logout and confirmed RP-initiated logout. */
+async function revokeBrowserGrants(provider: Provider, grants: readonly string[]): Promise<void> {
+  for (const grantId of new Set(grants)) {
+    await Promise.all([
+      provider.AccessToken.revokeByGrantId(grantId),
+      provider.RefreshToken.revokeByGrantId(grantId),
+      provider.AuthorizationCode.revokeByGrantId(grantId),
+      provider.Grant.adapter.destroy(grantId),
+    ]);
+  }
 }

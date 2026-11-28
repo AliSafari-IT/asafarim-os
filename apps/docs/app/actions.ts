@@ -1,5 +1,7 @@
 "use server";
 
+import { safeNext } from "@asafarim/app-sdk";
+
 import { ACCESS_COOKIE_NAME } from "@asafarim/app-sdk";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -9,8 +11,8 @@ import { getPlatform } from "@/lib/platform";
 import { docParam } from "@/lib/reader";
 import { getSource } from "@/lib/source";
 
-export async function signInAction() {
-  await signIn("asafarim", { redirectTo: "/" });
+export async function signInAction(form?: FormData) {
+  await signIn("asafarim", { redirectTo: form ? safeNext(String(form.get("next") ?? "/")) : "/" });
 }
 
 export async function signOutAction() {

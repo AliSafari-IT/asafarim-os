@@ -39,7 +39,7 @@ export async function Shell({
     : [];
   return (
     <>
-      <header className="topbar os-topbar">
+      <header data-asafarim-session="active" className="topbar os-topbar">
         <div className="topbar-inner">
           <div className="brand">
             <AppBrand name="Flow" glyph="FL" />
