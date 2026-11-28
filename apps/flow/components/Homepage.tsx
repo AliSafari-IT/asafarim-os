@@ -137,7 +137,7 @@ function EcosystemDiagram() {
 
 export function Homepage({ signIn, tools }: { signIn: React.ReactNode; tools: React.ReactNode }) {
   return (
-    <div className="flow-home" data-testid="signin">
+    <div className="flow-home" data-testid="signin" lang="en">
       <a className="flow-skip" href="#flow-main">
         Skip to content
       </a>

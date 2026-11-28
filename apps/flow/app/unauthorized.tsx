@@ -12,13 +12,13 @@ export default async function Unauthorized() {
   return (
     <Homepage
       tools={
-        <>
+        <span lang={locale} className="flow-tools">
           <LocaleSelector locale={locale} />
           <ThemeToggle locale={locale} />
-        </>
+        </span>
       }
       signIn={
-        <form action={signInAction}>
+        <form action={signInAction} lang={locale}>
           <button type="submit">{m.signIn}</button>
         </form>
       }
