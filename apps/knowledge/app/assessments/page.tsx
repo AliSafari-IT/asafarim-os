@@ -125,7 +125,12 @@ export default async function AssessmentsPage() {
                 const waiting = m && m.nextAttemptAt.getTime() > now;
                 return (
                   <li key={a.slug} className="card assessment-card" data-testid="available-assessment">
-                    <h3>{a.title}</h3>
+                    {/* The course's own title, linking to the course (as in My results above). */}
+                    <h3>
+                      <Link href={`/courses/${a.slug}`} data-testid="assessment-course-link">
+                        {a.title}
+                      </Link>
+                    </h3>
                     <p className="muted">
                       {a.questions} questions · about {attemptMinutes(a.questions)} minutes
                     </p>
@@ -153,7 +158,6 @@ export default async function AssessmentsPage() {
                           <button type="submit">Sign in to start</button>
                         </form>
                       )}
-                      <Link href={`/courses/${a.slug}`}>The course</Link>
                     </div>
                   </li>
                 );

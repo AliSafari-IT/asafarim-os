@@ -82,6 +82,9 @@ test("Assessments in the top bar lists what can be taken, and where the learner 
   await expect(page).toHaveURL(/\/assessments$/);
   const card = page.getByTestId("available-assessment").filter({ hasText: "Ship a web app" });
   await expect(card).toContainText("Sign in to take it.");
+  // The card's title is the course's, and links to it.
+  await expect(card.getByTestId("assessment-course-link")).toHaveText("Ship a web app");
+  await expect(card.getByTestId("assessment-course-link")).toHaveAttribute("href", "/courses/ship-a-web-app");
 
   await signIn(page, "e2e-newcomer");
   await page.goto("/assessments");
