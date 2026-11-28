@@ -73,7 +73,11 @@ function Icon({ variant }: { variant: NotifyVariant }) {
 }
 
 function Toast({ n, store }: { n: Notification; store: NotifyStore }) {
-  const [paused, setPaused] = useState(false);
+  // Hover and focus pause the timer separately: leaving with the pointer must not restart it while the close button
+  // still has focus, and the other way round.
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovered || focused;
   const left = useRef(n.durationMs);
   const startedAt = useRef(0);
 
@@ -94,10 +98,12 @@ function Toast({ n, store }: { n: Notification; store: NotifyStore }) {
       role={urgent ? "alert" : "status"}
       data-testid="notify-toast"
       data-variant={n.variant}
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={() => setPaused(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
+      }}
     >
       <Icon variant={n.variant} />
       <div className="asafarim-notify__body">
@@ -169,18 +175,24 @@ export function Toaster({
  * Turns a server action's outcome into a toast on the page it redirected to. Render it with the message the app
  * resolved from `?done=` / `?error=` (never the raw query text); it shows once, then takes those parameters out of
  * the address bar so a reload or a shared link doesn't repeat it. The hash (#settings) is kept.
+ *
+ * Pass a fresh `occurrence` on every server render (for example `crypto.randomUUID()`): a second redirect to the same
+ * page with the same code keeps this component mounted, and the new occurrence is what makes it show again.
  */
 export function FlashToast({
   variant,
   message,
   description,
   params = ["done", "error"],
+  occurrence,
   store = notify,
 }: {
   variant: NotifyVariant;
   message: string;
   description?: string;
   params?: string[];
+  /** Changes with every redirect that should show the toast again, even with the same message. */
+  occurrence?: string;
   store?: NotifyStore;
 }) {
   const key = `${variant}:${message}`;
@@ -199,7 +211,7 @@ export function FlashToast({
     } catch {
       // An address we can't rewrite is only cosmetic.
     }
-    // Once per outcome: a new redirect with another code renders it again with another key.
-  }, [key]);
+    // Once per outcome: a new redirect renders it again with another key or occurrence.
+  }, [key, occurrence]);
   return null;
 }

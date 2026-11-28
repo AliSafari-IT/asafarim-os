@@ -9,6 +9,8 @@ import { DONE, ERRORS } from "@/lib/messages";
 export function Notices({ error, done, detail }: { error?: string; done?: string; detail?: string }) {
   const errorText = error ? (ERRORS[error] ?? "Something went wrong.") : null;
   const doneText = done ? DONE[done] : undefined;
+  // New on every server render, so a second identical outcome (save the same settings twice) pops up again.
+  const occurrence = errorText || doneText ? crypto.randomUUID() : undefined;
   return (
     <>
       {errorText ? (
@@ -22,10 +24,10 @@ export function Notices({ error, done, detail }: { error?: string; done?: string
               </>
             ) : null}
           </div>
-          <FlashToast variant="error" message={errorText} />
+          <FlashToast variant="error" message={errorText} occurrence={occurrence} />
         </>
       ) : null}
-      {doneText ? <FlashToast variant="success" message={doneText} /> : null}
+      {doneText ? <FlashToast variant="success" message={doneText} occurrence={occurrence} /> : null}
     </>
   );
 }

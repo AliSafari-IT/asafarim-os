@@ -136,6 +136,7 @@ export default async function StudioAssessmentPage({ params, searchParams }: Pro
               message={`${generated} new ${generated === 1 ? "question" : "questions"} from Claude, added as drafts.`}
               description="Review them below, then approve the ones you keep."
               params={["generated", "trimmed"]}
+              occurrence={crypto.randomUUID()}
             />
           </div>
         ) : null}

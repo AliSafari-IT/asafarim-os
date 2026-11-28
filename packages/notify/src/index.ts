@@ -96,7 +96,13 @@ export function createNotifyStore(opts: { maxVisible?: number; now?: () => numbe
         emit();
         return n.id;
       }
-      queue = queue.filter((q) => q.dedupeKey !== n.dedupeKey);
+      const queued = queue.findIndex((q) => q.dedupeKey === n.dedupeKey);
+      if (queued >= 0) {
+        // Still waiting: keep its place in the queue.
+        queue = queue.map((q, i) => (i === queued ? n : q));
+        emit();
+        return n.id;
+      }
     }
     if (shown.length < maxVisible) shown = [...shown, n];
     else queue = [...queue, n];
@@ -133,6 +139,11 @@ export function createNotifyStore(opts: { maxVisible?: number; now?: () => numbe
     visible: () => shown,
     setMaxVisible(n) {
       maxVisible = Math.max(1, Math.floor(n));
+      if (shown.length > maxVisible) {
+        // The overflow waits again, ahead of what was already queued.
+        queue = [...shown.slice(maxVisible), ...queue];
+        shown = shown.slice(0, maxVisible);
+      }
       fill();
       emit();
     },

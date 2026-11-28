@@ -41,8 +41,14 @@
   display: flex;
   flex-direction: column;
   gap: var(--notify-gap);
-  margin: 0;
-  padding: 0;
+  /* Never taller than the screen: a tall stack scrolls instead of pushing toasts out of reach. The padding keeps the
+     cards' shadows from being clipped by the scroll box. */
+  max-height: calc(100vh - 88px);
+  max-height: calc(100dvh - 88px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: -6px -10px -14px;
+  padding: 6px 10px 14px;
   list-style: none;
 }
 .asafarim-notify__toast {
@@ -61,6 +67,7 @@
   box-shadow: var(--notify-shadow);
   color: var(--notify-ink);
   font: inherit;
+  flex: none;
   pointer-events: auto;
   animation: asafarim-notify-in 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -176,6 +183,8 @@
   }
   .asafarim-notify__stack {
     flex-direction: column-reverse;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
   }
 }
 @media (forced-colors: active) {

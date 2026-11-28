@@ -46,6 +46,23 @@ describe("the notification store", () => {
     expect(store.visible().map((n) => n.message)).toEqual(["Saved again.", "other"]);
   });
 
+  it("a dedupe key keeps a queued notification's place, and lowering the limit queues the overflow first", () => {
+    const store = createNotifyStore({ maxVisible: 1 });
+    const a = store.info("a");
+    store.info("b", { dedupeKey: "k" });
+    store.info("c");
+    store.info("b2", { dedupeKey: "k" });
+    store.dismiss(a);
+    expect(store.visible().map((n) => n.message)).toEqual(["b2"]);
+
+    const wide = createNotifyStore({ maxVisible: 4 });
+    for (const m of ["1", "2", "3", "4", "5"]) wide.info(m);
+    wide.setMaxVisible(2);
+    expect(wide.visible().map((n) => n.message)).toEqual(["1", "2"]);
+    wide.setMaxVisible(4);
+    expect(wide.visible().map((n) => n.message)).toEqual(["1", "2", "3", "4"]);
+  });
+
   it("clips very long text, and dismissing an unknown id changes nothing", () => {
     const store = createNotifyStore();
     let calls = 0;
