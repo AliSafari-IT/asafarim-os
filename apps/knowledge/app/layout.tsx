@@ -4,6 +4,7 @@ import { LegalFooter } from "@asafarim/theme/react";
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import manifest from "../platform.app";
+import { Umami } from "@/components/Umami";
 import { feedAlternates } from "@/lib/feed";
 import { publicOrigin } from "@/lib/site";
 import "@asafarim/theme/theme.css";
@@ -28,6 +29,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // English first (proposal §3): the public pages and the studio are English in Phase 0.
   return (
     <html lang="en" data-theme={theme}>
+      <head>
+        {/* Umami Cloud page views on the public pages; never the studio (lib/umami.ts). */}
+        <Umami />
+      </head>
       <body>
         {children}
         <p className="version muted" data-testid="app-version">

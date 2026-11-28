@@ -351,7 +351,18 @@ function renderApps(progress: Progress, t: SiteText): string {
       </section>`;
 }
 
-/** The <head> lines every page shares: icons, the shared look and the language selector (@asafarim/locale). */
+/**
+ * Umami Cloud page-view counting (the shared "ASafariM" website in Umami's EU region). Cookie-less; the
+ * tracker posts to gateway.umami.is, which is why the CSP allows that origin. `data-domains` keeps
+ * local and CI runs of the built page from counting.
+ */
+export const UMAMI = {
+  script: "https://cloud.umami.is/script.js",
+  websiteId: "e7efaf01-0f6e-466a-98d5-05cd9bf580e5",
+  domains: "asafarim.site",
+} as const;
+
+/** The <head> lines every page shares: icons, the shared look, the language selector (@asafarim/locale) and Umami. */
 function assets(): string {
   return `
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -360,7 +371,8 @@ function assets(): string {
     <link rel="stylesheet" href="/styles.css" />
     <script src="/theme.js"></script>
     <script src="/selector.js" defer></script>
-    <script src="/session.js" defer></script>`;
+    <script src="/session.js" defer></script>
+    <script src="${UMAMI.script}" data-website-id="${UMAMI.websiteId}" data-domains="${UMAMI.domains}" defer></script>`;
 }
 
 /** The whole page, in `options.locale` (English by default). */
