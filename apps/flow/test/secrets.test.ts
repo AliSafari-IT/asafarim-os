@@ -123,7 +123,7 @@ describe("a known secret never comes back", () => {
     answers.push(smtp, github, refused);
     expect(smtp).toEqual({ status: "done", kind: "smtp" });
     expect(github).toEqual({ status: "done", kind: "github-token" });
-    expect(refused).toEqual({ status: "error", error: "invalid_credential" });
+    expect(refused).toEqual({ status: "error", error: "invalid_credential", fields: { host: "not_a_name" } });
     expect(hook).toMatchObject({ status: "done", kind: "webhook-secret", secret: expect.any(String) });
     const webhookSecret = (hook as { secret: string }).secret;
 

@@ -983,3 +983,16 @@ main.flow-main {
 .flow-home:has(.flow-motion-toggle:checked) .flow-beacon {
   animation-play-state: paused;
 }
+
+/* A refused form field: its border and the note under it (the Credentials forms). */
+input[aria-invalid="true"],
+select[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+  border-color: var(--bad);
+  margin-bottom: 0;
+}
+p.field-error {
+  margin: 4px 0 10px;
+  color: var(--bad);
+  font-size: 0.875rem;
+}

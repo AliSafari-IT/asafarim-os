@@ -109,7 +109,87 @@ export type Refusal =
   "invalid_credential" | "credential_name_taken" | "credential_not_found" | "credentials_unavailable";
 export type WriteResult =
   | { ok: true; id: string; kind: CredentialKind; shownOnce?: string; audits: AuditEntry[] }
-  | { ok: false; error: Refusal; audits: AuditEntry[] };
+  | { ok: false; error: Refusal; fields?: FieldProblems; audits: AuditEntry[] };
+
+/** The form fields a credential has (the names its inputs carry). */
+export type CredentialField =
+  "kind" | "name" | "host" | "port" | "mode" | "from" | "repos" | "projects" | "username" | "password" | "token";
+/** Why a field was refused: `<field>.<reason>`, which the form turns into a sentence under that field. */
+export type FieldProblems = Partial<Record<CredentialField, string>>;
+
+const FIELD_OF: Record<string, CredentialField> = {
+  kind: "kind",
+  name: "name",
+  "meta.host": "host",
+  "meta.port": "port",
+  "meta.mode": "mode",
+  "meta.from": "from",
+  "meta.repos": "repos",
+  "meta.projects": "projects",
+  "secret.username": "username",
+  "secret.password": "password",
+  "secret.token": "token",
+};
+
+/** An address typed where a host name belongs (lib/egress refuses these too; no node:net here). */
+const IP = z.union([z.ipv4(), z.ipv6()]);
+const blank = (v: unknown) => typeof v !== "string" || v.trim() === "";
+const at = (input: unknown, ...path: string[]): unknown =>
+  path.reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), input);
+
+/** Why one field was refused, from what was typed (no secret is ever echoed back, only a reason). */
+function reasonOf(field: CredentialField, input: unknown): string {
+  const meta = (k: string) => at(input, "meta", k);
+  switch (field) {
+    case "name": {
+      const v = at(input, "name");
+      return blank(v) ? "required" : "too_long";
+    }
+    case "host": {
+      const v = typeof meta("host") === "string" ? (meta("host") as string).trim().toLowerCase() : "";
+      if (!v) return "required";
+      if (meta("mode") === "none") return "loopback_only";
+      if (LOOPBACK_HOSTS.includes(v)) return "loopback_needs_none";
+      if (/^[a-z][a-z0-9+.-]*:\/\//.test(v) || v.includes("/")) return "no_scheme";
+      if (IP.safeParse(v.replace(/^\[|\]$/g, "")).success) return "no_ip";
+      if (v.includes(":")) return "no_port";
+      return "not_a_name";
+    }
+    case "port": {
+      const n = Number(meta("port"));
+      return Number.isInteger(n) && n >= 1 && n <= 65535 ? "tls_ports" : "invalid";
+    }
+    case "from":
+      return blank(meta("from")) ? "required" : "invalid";
+    case "repos":
+    case "projects": {
+      const list = meta(field);
+      return Array.isArray(list) && list.length === 0 ? "required" : "invalid";
+    }
+    case "username":
+    case "password": {
+      const v = at(input, "secret", field);
+      return typeof v !== "string" || v === "" ? "required" : "too_long";
+    }
+    case "token": {
+      const v = at(input, "secret", "token");
+      return blank(v) ? "required" : "invalid";
+    }
+    default:
+      return "invalid";
+  }
+}
+
+/** Each refused field once, with its reason; the first issue of a field wins. */
+export function fieldProblems(error: z.ZodError, input: unknown): FieldProblems {
+  const out: FieldProblems = {};
+  for (const issue of error.issues) {
+    const path = issue.path.filter((p) => typeof p === "string").join(".");
+    const field = FIELD_OF[path] ?? (path === "" && issue.code === "invalid_union" ? "kind" : undefined);
+    if (field && !out[field]) out[field] = reasonOf(field, input);
+  }
+  return out;
+}
 
 /** The keyring, or undefined when FLOW_CREDENTIALS_KEY is missing or invalid. */
 export function credentialKeys(env: Record<string, string | undefined> = process.env): Keyring | undefined {
@@ -149,7 +229,8 @@ export async function createCredential(
 ): Promise<WriteResult> {
   if (!keyring) return { ok: false, error: "credentials_unavailable", audits: [] };
   const parsed = CredentialInput.safeParse(input);
-  if (!parsed.success) return { ok: false, error: "invalid_credential", audits: [] };
+  if (!parsed.success)
+    return { ok: false, error: "invalid_credential", fields: fieldProblems(parsed.error, input), audits: [] };
   const c = parsed.data;
   const id = ulid();
   const shownOnce = c.kind === "webhook-secret" ? newWebhookSecret() : undefined;
@@ -192,7 +273,8 @@ export async function rotateCredential(
 ): Promise<WriteResult> {
   if (!keyring) return { ok: false, error: "credentials_unavailable", audits: [] };
   const parsed = RotationInput.safeParse(input);
-  if (!parsed.success) return { ok: false, error: "invalid_credential", audits: [] };
+  if (!parsed.success)
+    return { ok: false, error: "invalid_credential", fields: fieldProblems(parsed.error, input), audits: [] };
   const rows = await rowsOf(q, "SELECT kind, meta FROM credentials WHERE id = $1 FOR UPDATE", [id]);
   const kind = rows[0]?.kind as CredentialKind | undefined;
   if (!kind) return { ok: false, error: "credential_not_found", audits: [] };

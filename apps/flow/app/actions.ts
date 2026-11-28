@@ -407,7 +407,7 @@ async function onCredential(formData: FormData, what: "create" | "rotate"): Prom
       ? createCredential(tx, creationFrom(formData), g.subject)
       : rotateCredential(tx, id, rotationFrom(formData), g.subject),
   );
-  if (!r.ok) return { status: "error", error: r.error };
+  if (!r.ok) return { status: "error", error: r.error, ...(r.fields ? { fields: r.fields } : {}) };
   revalidatePath("/credentials");
   return { status: "done", kind: r.kind, ...(r.shownOnce ? { secret: r.shownOnce } : {}) };
 }
