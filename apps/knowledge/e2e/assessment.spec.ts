@@ -96,3 +96,20 @@ test("Assessments in the top bar lists what can be taken, and where the learner 
   await expect(card).toContainText("Next attempt from");
   await capture(page, "assessments-home");
 });
+
+test("an action's outcome pops up as a toast and leaves the address clean", async ({ page }) => {
+  await signIn(page, "e2e-learner");
+  await page.goto("/courses/ship-a-web-app/assessment?error=assessment_locked#top");
+  const toast = page.getByTestId("notify-toast");
+  await expect(toast).toHaveAttribute("data-variant", "error");
+  await expect(toast).toContainText("3 days after your last attempt");
+  await expect(toast).toBeInViewport();
+  // Shown once: the code is gone from the address (the hash stays), so a reload doesn't repeat it.
+  await expect(page).toHaveURL(/\/courses\/ship-a-web-app\/assessment#top$/);
+  // Errors stay until closed.
+  await toast.getByRole("button", { name: "Close notification" }).click();
+  await expect(toast).toHaveCount(0);
+  // An unknown code shows nothing of its own text.
+  await page.goto("/courses/ship-a-web-app/assessment?error=%3Cb%3Ehello%3C%2Fb%3E");
+  await expect(page.getByTestId("notify-toast")).toContainText("Something went wrong.");
+});

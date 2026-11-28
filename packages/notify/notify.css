@@ -1,0 +1,194 @@
+/*
+ * @asafarim/notify: toast notifications in the OS look. The layout follows @asafarim/toast (a card with an accent
+ * edge, a soft tint of the variant's colour, an icon, a bold message and a muted description, a close button), on the
+ * OS tokens from @asafarim/theme (--card, --ink, --muted, --line, --good, --bad, --warn, --accent), with fallbacks so
+ * it also works without them. Light and dark follow the theme's data-theme and the system setting.
+ */
+.asafarim-notify {
+  --notify-width: 380px;
+  --notify-radius: 12px;
+  --notify-gap: 10px;
+  --notify-card: var(--card, #ffffff);
+  --notify-ink: var(--ink, #15212b);
+  --notify-muted: var(--muted, #4b5b69);
+  --notify-line: var(--line, #b9cfdf);
+  --notify-shadow: 0 10px 30px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08);
+  --notify-success: var(--good, #15803d);
+  --notify-info: var(--accent, #0f4c6e);
+  --notify-warning: var(--warn, #b45309);
+  --notify-error: var(--bad, #b91c1c);
+  --notify-focus: var(--accent, #0f4c6e);
+  position: fixed;
+  top: 72px;
+  right: 16px;
+  z-index: 9999;
+  width: min(var(--notify-width), calc(100vw - 32px));
+  pointer-events: none;
+}
+:root[data-theme="dark"] .asafarim-notify {
+  --notify-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --notify-success: #4ade80;
+  --notify-warning: #fbbf24;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .asafarim-notify {
+    --notify-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+    --notify-success: #4ade80;
+    --notify-warning: #fbbf24;
+  }
+}
+.asafarim-notify__stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--notify-gap);
+  /* Never taller than the screen: a tall stack scrolls instead of pushing toasts out of reach. The padding keeps the
+     cards' shadows from being clipped by the scroll box. */
+  max-height: calc(100vh - 88px);
+  max-height: calc(100dvh - 88px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: -6px -10px -14px;
+  padding: 6px 10px 14px;
+  list-style: none;
+}
+.asafarim-notify__toast {
+  --tone: var(--notify-info);
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 12px 14px 16px;
+  overflow: hidden;
+  border: 1px solid var(--notify-line);
+  border-left: 4px solid var(--tone);
+  border-radius: var(--notify-radius);
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--tone) 14%, transparent), transparent 70%), var(--notify-card);
+  box-shadow: var(--notify-shadow);
+  color: var(--notify-ink);
+  font: inherit;
+  flex: none;
+  pointer-events: auto;
+  animation: asafarim-notify-in 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.asafarim-notify__toast--success {
+  --tone: var(--notify-success);
+}
+.asafarim-notify__toast--warning {
+  --tone: var(--notify-warning);
+}
+.asafarim-notify__toast--error {
+  --tone: var(--notify-error);
+}
+.asafarim-notify__icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--tone);
+}
+.asafarim-notify__body {
+  flex: 1;
+  min-width: 0;
+}
+.asafarim-notify__message {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.asafarim-notify__description {
+  margin: 3px 0 0;
+  color: var(--notify-muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.asafarim-notify__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.asafarim-notify__close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -4px -2px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--notify-muted);
+  cursor: pointer;
+}
+.asafarim-notify__close:hover {
+  background: color-mix(in srgb, var(--notify-ink) 8%, transparent);
+  color: var(--notify-ink);
+}
+.asafarim-notify__close:focus-visible {
+  outline: 2px solid var(--notify-focus);
+  outline-offset: 1px;
+}
+/* How long until it closes by itself: a thin bar along the bottom edge that pauses with the timer. */
+.asafarim-notify__timer {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 100%;
+  background: var(--tone);
+  opacity: 0.45;
+  transform-origin: left;
+  animation-name: asafarim-notify-timer;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+@keyframes asafarim-notify-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes asafarim-notify-timer {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .asafarim-notify__toast {
+    animation: none;
+  }
+  .asafarim-notify__timer {
+    display: none;
+  }
+}
+/* Phones: full width along the bottom, newest nearest the thumb. */
+@media (max-width: 560px) {
+  .asafarim-notify {
+    top: auto;
+    right: 12px;
+    left: 12px;
+    bottom: 12px;
+    width: auto;
+  }
+  .asafarim-notify__stack {
+    flex-direction: column-reverse;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+}
+@media (forced-colors: active) {
+  .asafarim-notify__toast {
+    border: 2px solid CanvasText;
+  }
+}

@@ -3,6 +3,7 @@
  * generate questions with AI from the lessons, write and edit them by hand, approve or delete them, and see how
  * learners do on each one. Only the course's owner, or someone who manages every course, gets here (else a 404).
  */
+import { FlashToast } from "@asafarim/notify/react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { bankAction, saveSettingsAction } from "../../../assessment-actions";
@@ -130,6 +131,13 @@ export default async function StudioAssessmentPage({ params, searchParams }: Pro
             {one(sp.trimmed)
               ? " Some long lessons were shortened to fit the AI's reading budget, so their later parts may be under-covered."
               : ""}
+            <FlashToast
+              variant="success"
+              message={`${generated} new ${generated === 1 ? "question" : "questions"} from Claude, added as drafts.`}
+              description="Review them below, then approve the ones you keep."
+              params={["generated", "trimmed"]}
+              occurrence={crypto.randomUUID()}
+            />
           </div>
         ) : null}
         <Notices error={one(sp.error)} done={one(sp.done)} />
