@@ -319,17 +319,19 @@ test("asafarim.site has the identity block's headers plus a strict CSP, the same
   const csp = /Content-Security-Policy "([^"]+)"/.exec(block)?.[1] ?? "";
   for (const directive of [
     "default-src 'none'",
-    "script-src 'self'",
-    "connect-src https://id.asafarim.site",
+    "script-src 'self' https://cloud.umami.is",
+    "connect-src https://id.asafarim.site https://gateway.umami.is",
     "form-action 'none'",
     "frame-ancestors 'none'",
     "base-uri 'none'",
   ]) {
     assert.ok(csp.split("; ").includes(directive), `the CSP needs ${directive}`);
   }
-  // The only other origin is identity, and only for session.js's /whoami.
+  // The only other origins are identity, for session.js's /whoami, and Umami Cloud's page-view counting.
   assert.doesNotMatch(
-    csp.replace("connect-src https://id.asafarim.site", ""),
+    csp
+      .replace("connect-src https://id.asafarim.site https://gateway.umami.is", "")
+      .replace("script-src 'self' https://cloud.umami.is", ""),
     /https?:|\*|'unsafe-/,
     "no other origins, wildcards or unsafe-* sources",
   );

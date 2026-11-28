@@ -80,21 +80,23 @@ describe("renderPage", () => {
     for (const img of html.match(/<img [^>]*>/g) ?? []) expect(img).toMatch(/ alt="[^"]+"/);
   });
 
-  it("has its own scripts only and no inline scripts, inline styles or third-party assets (the CSP allows none)", () => {
-    // theme.js runs before paint (no flash of the other theme); session.js after parsing.
+  it("has its own scripts plus Umami only, and no inline scripts, inline styles or other third-party assets", () => {
+    // theme.js runs before paint (no flash of the other theme); session.js after parsing; Umami counts
+    // page views, only on asafarim.site itself (data-domains).
     // The JSON-LD block is data, not a script: the CSP does not apply to it and browsers never run it.
     const scripts = html.match(/<script\b[^>]*>/gi)?.filter((tag) => !tag.includes('type="application/ld+json"'));
     expect(scripts).toEqual([
       '<script src="/theme.js">',
       '<script src="/selector.js" defer>',
       '<script src="/session.js" defer>',
+      '<script src="https://cloud.umami.is/script.js" data-website-id="e7efaf01-0f6e-466a-98d5-05cd9bf580e5" data-domains="asafarim.site" defer>',
     ]);
     expect(html.replace(/<script type="application\/ld\+json">[^<]*<\/script>/, "")).not.toMatch(
       /<script[^>]*>[^<]|\sstyle=|<style|\son[a-z]+=/i,
     );
     for (const [, url] of html.matchAll(/(?:src|href)="(https?:[^"]+)"/g)) {
       expect(url).toMatch(
-        /^https:\/\/(github\.com|asafarim\.com|igs-pharma\.be|(?:management\.)?breinhap\.com|((docs|flow|learn|id|breinhap|igs|observatory)\.)?asafarim\.site)\//,
+        /^https:\/\/(cloud\.umami\.is|github\.com|asafarim\.com|igs-pharma\.be|(?:management\.)?breinhap\.com|((docs|flow|learn|id|breinhap|igs|observatory)\.)?asafarim\.site)\//,
       );
     }
     // Stylesheets and icon are this origin's own; only the canonical and language links name a full URL.
