@@ -413,6 +413,11 @@ describe("which field was refused (#credentials form)", () => {
   it("port, repositories, token and kind", async () => {
     expect((await fieldsOf(smtp({ port: "70000" })))?.port).toBe("invalid");
     expect((await fieldsOf(smtp({ port: "2525", mode: "tls" })))?.port).toBe("tls_ports");
+    // A port that isn't a number doesn't hide the host's own problem.
+    expect(await fieldsOf(smtp({ host: "smtp.example.com:587", port: "abc" }))).toEqual({
+      host: "no_port",
+      port: "invalid",
+    });
     expect(await fieldsOf({ ...GITHUB, meta: { repos: [] } })).toEqual({ repos: "required" });
     expect(await fieldsOf({ ...GITHUB, meta: { repos: ["not a repo"] } })).toEqual({ repos: "invalid" });
     expect(await fieldsOf({ ...GITHUB, secret: { token: "has space" } })).toEqual({ token: "invalid" });
