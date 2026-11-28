@@ -56,6 +56,8 @@ const SmtpMeta = z
   })
   .refine((m) => (m.mode === "none" ? LOOPBACK_HOSTS.includes(m.host) : Host.safeParse(m.host).success), {
     path: ["host"],
+    // Also when another field (a port that isn't a number) failed: every refused field is named at once.
+    when: ({ issues }) => !issues.some((i) => i.path?.[0] === "host" || i.path?.[0] === "mode"),
   })
   // With TLS the port is 465 or 587, as the host is a name, not an address; `none` is a loopback server.
   .refine((m) => m.mode === "none" || SMTP_PORTS.includes(m.port), { path: ["port"] });

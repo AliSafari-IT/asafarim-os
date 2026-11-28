@@ -62,9 +62,14 @@ function useCredentialForm(
   problem: (field: CredentialField) => string | undefined;
 } {
   const ref = useRef<HTMLFormElement>(null);
-  const [edited, setEdited] = useState<ReadonlySet<string>>(new Set());
+  // The fields edited since this answer came: a new answer starts with none, in the same render, so a
+  // repeated refusal marks (and focuses) a field again even after it was edited.
+  const [editedFor, setEditedFor] = useState<{ state: CredentialFormState; names: ReadonlySet<string> }>({
+    state,
+    names: new Set(),
+  });
+  const edited = editedFor.state === state ? editedFor.names : new Set<string>();
   useEffect(() => {
-    setEdited(new Set());
     const form = ref.current;
     if (!form) return;
     if (state.status === "done") form.reset();
@@ -80,7 +85,8 @@ function useCredentialForm(
     },
     onInput: (e) => {
       const name = (e.target as HTMLInputElement).name;
-      if (name && fields[name as CredentialField] && !edited.has(name)) setEdited(new Set(edited).add(name));
+      if (name && fields[name as CredentialField] && !edited.has(name))
+        setEditedFor({ state, names: new Set(edited).add(name) });
     },
     problem: (field) => {
       const reason = fields[field];
