@@ -8,7 +8,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Flow · ASafariM",
-  description: "Workflows across ASafariM OS apps, through events",
+  description:
+    "Connect work across ASafariM OS with event-driven workflows, human approvals and a visible history of every run.",
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
