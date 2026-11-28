@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 /**
  * id.asafarim.site's own sign-in (IDENTITY_LOGIN_METHOD=local) and the connections admin.
  *
@@ -98,6 +99,7 @@ export interface SignInDeps {
   adminConsoleUrl?: string;
   /** The apps the account page offers (the named clients). Default: none. */
   apps?: readonly AppLink[];
+  ssoOrigins?: ReadonlyMap<string, readonly string[]>;
   /**
    * Each client's admission policy, from the server-side clients file (default `restricted` for a client not
    * listed). Nothing in a request can reach it. Also tells which client ids are real.
@@ -147,7 +149,7 @@ export interface SignIn {
   /** Records which client an interaction is for, so its login page can name the app (10 minutes). */
   rememberClient(uid: string, clientId: string): Promise<void>;
   /** Ends this browser's auth session, if any (the app-initiated sign-out, after identity's own confirmation). */
-  endAuthSession(ctx: HttpContext): Promise<void>;
+  endAuthSession(ctx: HttpContext, expectedPrincipalId?: string): Promise<void>;
 }
 
 const UID = /^[\w-]{1,64}$/;
@@ -852,6 +854,25 @@ export function createSignIn(d: SignInDeps): SignIn {
     });
   }
 
+  /** Minimal browser status, readable only by the exact registered app origin. No credentials or subject leave Identity. */
+  async function ssoSession(ctx: HttpContext) {
+    ctx.set("Vary", "Origin");
+    ctx.set("Cache-Control", "no-store");
+    const clientId = queryValue(ctx, "client_id");
+    const app = d.apps?.find((app) => app.id === clientId);
+    const allowed = d.ssoOrigins?.get(clientId ?? "") ?? (app ? [new URL(app.href).origin] : []);
+    const origin = ctx.get("Origin");
+    if (!clientId || !origin || !allowed.includes(origin)) return json(ctx, 403, { error: "origin_denied" });
+    ctx.set("Access-Control-Allow-Origin", origin);
+    ctx.set("Access-Control-Allow-Credentials", "true");
+    const me = await requireSession(ctx);
+    if (!me) return json(ctx, 200, { signedIn: false });
+    return json(ctx, 200, {
+      signedIn: true,
+      sessionKey: createHmac("sha256", d.otpSecret).update(`sso:${clientId}:${me.token}`).digest("base64url"),
+    });
+  }
+
   async function passkeyRegisterOptions(ctx: HttpContext) {
     const me = await requireSession(ctx);
     if (!me || !d.passkeys) return json(ctx, 401, { error: msg().flow.signInFirst });
@@ -1005,8 +1026,10 @@ export function createSignIn(d: SignInDeps): SignIn {
     );
   }
 
-  async function endAuthSession(ctx: HttpContext) {
+  async function endAuthSession(ctx: HttpContext, expectedPrincipalId?: string) {
     const current = await currentSession(ctx);
+    // The provider also uses end-session internally during account switching. Keep the newly proved account.
+    if (expectedPrincipalId && current && current.session.principalId !== expectedPrincipalId) return;
     if (current) {
       await d.sessions.destroy(current.token);
       await audit({ event: "logout", principalId: current.session.principalId });
@@ -1178,6 +1201,9 @@ export function createSignIn(d: SignInDeps): SignIn {
           return true;
         case "/account":
           await showAccount(ctx);
+          return true;
+        case "/sso/session":
+          await ssoSession(ctx);
           return true;
         case "/whoami":
           await whoami(ctx);

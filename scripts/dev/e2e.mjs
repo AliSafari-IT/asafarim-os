@@ -66,12 +66,24 @@ const GATEWAY_URL = `http://notes.localhost:${DEV.gatewayPort}`;
 const TOKEN_TTL = Number(process.env.E2E_TOKEN_TTL ?? 6);
 // `pnpm screenshots` (#70): the same stack, then core/site's screenshot spec instead of the e2e suites.
 const SCREENSHOTS = process.argv.includes("--screenshots");
+const CENTRAL_ONLY = process.argv.includes("--central-sessions");
 const children = [];
+const appEnv = (id, extra = {}) => ({
+  ...process.env,
+  // Dev clients are public; never inherit a production client credential from Next’s .env.production.
+  OIDC_CLIENT_SECRET: "",
+  ...readEnvFile(path.join(DEV_DIR, "app.env")),
+  ...readEnvFile(path.join(DEV_DIR, `${id}.env`)),
+  ...extra,
+});
 
 function start(name, args, cwd = ROOT, env = process.env) {
   const child = spawn(process.execPath, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
   child.stdout.on("data", (d) => process.env.E2E_VERBOSE && process.stdout.write(`[${name}] ${d}`));
   child.stderr.on("data", (d) => process.stdout.write(`[${name}] ${d}`));
+  child.once("exit", (code, signal) => {
+    if (code || signal) console.error(`[${name}] exited (${signal ?? code})`);
+  });
   children.push(child);
   return child;
 }
@@ -87,7 +99,7 @@ try {
   checkGatewayEnv();
   compose("up", "-d", "--wait");
   await bootstrap(dbEnv());
-  buildExternalApp();
+  if (!CENTRAL_ONLY) buildExternalApp();
 
   service("identity", "identity.env", "core/identity/src/server.ts");
   service("core-api", "core-api.env", "core/core-api/src/server.ts", {
@@ -102,40 +114,58 @@ try {
   console.log(`${green("✔")} identity, core-api and the dev login stub are ready`);
 
   await installDevApps({ activate: false });
-  await runExternalApp();
+  if (!CENTRAL_ONLY) await runExternalApp();
 
-  const next = path.join(NOTES_DIR, "node_modules/next/dist/bin/next");
-  console.log(bold("Building notes…"));
-  const build = spawnSync(process.execPath, [next, "build"], { cwd: NOTES_DIR, stdio: "inherit" });
-  if (build.status !== 0) throw new Error("next build failed");
-  start("notes", [next, "start", "--port", String(DEV.apps.notes)], NOTES_DIR);
-  await waitFor(`${NOTES_URL}/api/health`);
-  console.log(`${green("✔")} notes is up at ${NOTES_URL}`);
-  // The whole gateway chain: Caddy → core-api's /authz/check (installed but not active → 503).
-  await waitForGateway(DEV.gatewayPort, `notes.localhost:${DEV.gatewayPort}`, "/api/health", 503);
-  console.log(`${green("✔")} the gateway answers for notes at ${GATEWAY_URL}`);
+  if (!CENTRAL_ONLY) {
+    const next = path.join(NOTES_DIR, "node_modules/next/dist/bin/next");
+    console.log(bold("Building notes…"));
+    const build = spawnSync(process.execPath, [next, "build"], {
+      cwd: NOTES_DIR,
+      stdio: "inherit",
+      env: appEnv("notes"),
+    });
+    if (build.status !== 0) throw new Error("next build failed");
+    start("notes", [next, "start", "--port", String(DEV.apps.notes)], NOTES_DIR, appEnv("notes"));
+    await waitFor(`${NOTES_URL}/api/health`);
+    console.log(`${green("✔")} notes is up at ${NOTES_URL}`);
+    // The whole gateway chain: Caddy → core-api's /authz/check (installed but not active → 503).
+    await waitForGateway(DEV.gatewayPort, `notes.localhost:${DEV.gatewayPort}`, "/api/health", 503);
+    console.log(`${green("✔")} the gateway answers for notes at ${GATEWAY_URL}`);
 
-  // The Admin console (P3.3b): a core service on its own port and its own gateway host.
-  console.log(bold("Building the Admin console…"));
-  const adminNext = path.join(ADMIN_DIR, "node_modules/next/dist/bin/next");
-  const adminBuild = spawnSync(process.execPath, [adminNext, "build"], { cwd: ADMIN_DIR, stdio: "inherit" });
-  if (adminBuild.status !== 0) throw new Error("next build (admin) failed");
-  start("admin", [adminNext, "start", "--port", String(DEV.adminPort)], ADMIN_DIR);
-  await waitFor(`${ADMIN_URL}/api/health`);
-  await waitForGateway(DEV.gatewayPort, `core.localhost:${DEV.gatewayPort}`, "/api/health", 200);
-  console.log(`${green("✔")} the Admin console is up at ${ADMIN_URL} and at ${ADMIN_GATEWAY_URL}`);
+    // The Admin console (P3.3b): a core service on its own port and its own gateway host.
+    console.log(bold("Building the Admin console…"));
+    const adminNext = path.join(ADMIN_DIR, "node_modules/next/dist/bin/next");
+    const adminBuild = spawnSync(process.execPath, [adminNext, "build"], {
+      cwd: ADMIN_DIR,
+      stdio: "inherit",
+      env: appEnv("admin"),
+    });
+    if (adminBuild.status !== 0) throw new Error("next build (admin) failed");
+    start("admin", [adminNext, "start", "--port", String(DEV.adminPort)], ADMIN_DIR, appEnv("admin"));
+    await waitFor(`${ADMIN_URL}/api/health`);
+    await waitForGateway(DEV.gatewayPort, `core.localhost:${DEV.gatewayPort}`, "/api/health", 200);
+    console.log(`${green("✔")} the Admin console is up at ${ADMIN_URL} and at ${ADMIN_GATEWAY_URL}`);
+  }
 
   // Docs (#80): a production build reading the fixtures from disk (no GitHub token in the e2e).
   console.log(bold("Building Docs…"));
   const docsNext = path.join(DOCS_DIR, "node_modules/next/dist/bin/next");
-  const docsBuild = spawnSync(process.execPath, [docsNext, "build"], { cwd: DOCS_DIR, stdio: "inherit" });
+  const docsBuild = spawnSync(process.execPath, [docsNext, "build"], {
+    cwd: DOCS_DIR,
+    stdio: "inherit",
+    env: appEnv("docs"),
+  });
   if (docsBuild.status !== 0) throw new Error("next build (docs) failed");
   const startDocs = async (extraEnv = {}) => {
-    const child = start("docs", [docsNext, "start", "--port", String(DEV.apps.docs)], DOCS_DIR, {
-      ...process.env,
-      DOCS_SOURCE_DIR: path.join(DOCS_DIR, "fixtures"),
-      ...extraEnv,
-    });
+    const child = start(
+      "docs",
+      [docsNext, "start", "--port", String(DEV.apps.docs)],
+      DOCS_DIR,
+      appEnv("docs", {
+        DOCS_SOURCE_DIR: path.join(DOCS_DIR, "fixtures"),
+        ...extraEnv,
+      }),
+    );
     await waitFor(`${DOCS_URL}/api/health`);
     return child;
   };
@@ -151,25 +181,29 @@ try {
     const flowBuild = spawnSync(process.execPath, [flowNext, "build"], {
       cwd: FLOW_DIR,
       stdio: "inherit",
-      env: { ...process.env, FLOW_E2E_BUILD: "1" },
+      env: appEnv("flow", { FLOW_E2E_BUILD: "1" }),
     });
     if (flowBuild.status !== 0) throw new Error("next build (flow) failed");
     // A credentials key of its own (none in .dev/): the specs add credentials and hook secrets. And the
     // e2e's routes (apps/flow/lib/egress/e2e.ts): GitHub, the email server and the webhook receiver are
     // the local mocks (apps/flow/e2e/mocks.mjs), behind a certificate made for this run only.
-    const flow = start("flow", [flowNext, "start", "--port", String(DEV.apps.flow)], FLOW_DIR, {
-      ...process.env,
-      FLOW_CREDENTIALS_KEY: process.env.FLOW_CREDENTIALS_KEY ?? randomBytes(32).toString("base64"),
-      FLOW_E2E_EGRESS: [
-        `api.github.com:443=${GITHUB_TLS_PORT}`,
-        `hooks.e2e.test:443=${RECEIVER_PORT}`,
-        `smtp.e2e.test:465=${SMTP_PORT}`,
-        `api.anthropic.com:443=${ANTHROPIC_TLS_PORT}`,
-      ].join(","),
-      // "Generate from issue" (#283) against the Claude mock: a placeholder, never a real key.
-      FLOW_AI_API_KEY: "e2e-placeholder-not-a-key",
-      FLOW_E2E_EGRESS_CA: e2eTls.cert,
-    });
+    const flow = start(
+      "flow",
+      [flowNext, "start", "--port", String(DEV.apps.flow)],
+      FLOW_DIR,
+      appEnv("flow", {
+        FLOW_CREDENTIALS_KEY: process.env.FLOW_CREDENTIALS_KEY ?? randomBytes(32).toString("base64"),
+        FLOW_E2E_EGRESS: [
+          `api.github.com:443=${GITHUB_TLS_PORT}`,
+          `hooks.e2e.test:443=${RECEIVER_PORT}`,
+          `smtp.e2e.test:465=${SMTP_PORT}`,
+          `api.anthropic.com:443=${ANTHROPIC_TLS_PORT}`,
+        ].join(","),
+        // "Generate from issue" (#283) against the Claude mock: a placeholder, never a real key.
+        FLOW_AI_API_KEY: "e2e-placeholder-not-a-key",
+        FLOW_E2E_EGRESS_CA: e2eTls.cert,
+      }),
+    );
     // Flow's own answer, not another process that holds the port.
     const live = await (await waitFor(`${FLOW_URL}/health/live`)).json();
     if (flow.exitCode !== null || flow.signalCode !== null || live.app !== "flow")
@@ -212,8 +246,10 @@ try {
       shell: process.platform === "win32",
       env,
     }).status ?? 1;
-  const results = runs.map((r) => run(r));
-  if (!SCREENSHOTS) {
+  const results = CENTRAL_ONLY ? [] : runs.map((r) => run(r));
+  if (CENTRAL_ONLY) {
+    results.push(run(["@asafarim/flow", "e2e", "central-session.spec.ts"]));
+  } else if (!SCREENSHOTS) {
     const stopDocs = async () => {
       if (docs.exitCode !== null) return;
       await new Promise((resolve) => {
@@ -227,12 +263,13 @@ try {
     docs = await startDocs();
     // Its own output and report folders: Playwright empties the ones it writes to, and the first
     // run's screenshots, Lighthouse scores and report must stay.
-    results.push(
-      run(["@asafarim/docs", "e2e", "--grep", "@after-restart", "--output", "test-results/after-restart"], {
-        ...e2eEnv,
-        PLAYWRIGHT_HTML_OUTPUT_DIR: "playwright-report/after-restart",
-      }),
-    );
+    if (!CENTRAL_ONLY)
+      results.push(
+        run(["@asafarim/docs", "e2e", "--grep", "@after-restart", "--output", "test-results/after-restart"], {
+          ...e2eEnv,
+          PLAYWRIGHT_HTML_OUTPUT_DIR: "playwright-report/after-restart",
+        }),
+      );
     // Last: it writes notes in Docs, which the Docs suites don't expect. Docs drafts and creates
     // issues there, against local mocks of GitHub and Claude (never the real ones; fake credentials).
     start("mocks", [path.join(FLOW_DIR, "e2e/mocks.mjs")], ROOT, {
@@ -249,7 +286,12 @@ try {
       DOCS_E2E_GITHUB_API_URL: GITHUB_MOCK_URL,
       DOCS_E2E_AI_API_URL: AI_MOCK_URL,
     });
-    results.push(run(["@asafarim/flow", "e2e"], { ...e2eEnv, E2E_GITHUB_MOCK_URL: GITHUB_MOCK_URL }));
+    results.push(
+      run(["@asafarim/flow", "e2e", ...(CENTRAL_ONLY ? ["central-session.spec.ts"] : [])], {
+        ...e2eEnv,
+        E2E_GITHUB_MOCK_URL: GITHUB_MOCK_URL,
+      }),
+    );
   }
   exitCode = results.find((code) => code !== 0) ?? 0;
   const label = SCREENSHOTS ? "screenshots" : "e2e";
@@ -258,7 +300,7 @@ try {
   console.error(red(`\ne2e setup FAILED: ${err.message}`));
 } finally {
   for (const c of children) c.kill();
-  stopExternalApp();
+  if (!CENTRAL_ONLY) stopExternalApp();
   if (process.argv.includes("--down")) compose("down", "--volumes", "--remove-orphans");
 }
 process.exit(exitCode);

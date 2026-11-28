@@ -55,7 +55,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
 
   return (
     <>
-      <header className="topbar os-topbar">
+      <header data-asafarim-session="active" className="topbar os-topbar">
         <div className="topbar-inner">
           <div className="brand">
             <AppBrand name="Notes" glyph="NT" as="h1" />

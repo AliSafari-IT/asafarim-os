@@ -5,7 +5,8 @@
     "outDir": "dist",
     "rewriteRelativeImportExtensions": true,
     "types": ["node"],
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    "lib": ["ES2023", "DOM"]
   },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts", "src/__fixtures__"]

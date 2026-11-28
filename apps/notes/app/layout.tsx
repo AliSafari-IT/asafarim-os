@@ -1,3 +1,5 @@
+import { CentralSession } from "@asafarim/app-sdk/react";
+import { signInAction } from "./actions";
 import { getLocale } from "@asafarim/locale/next";
 import { parseTheme, THEME_COOKIE } from "@asafarim/theme";
 import { LegalFooter } from "@asafarim/theme/react";
@@ -15,6 +17,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang={locale} data-theme={theme}>
       <body>
+        <CentralSession
+          issuer={process.env.OIDC_ISSUER ?? "http://localhost:4010"}
+          clientId={process.env.ASAFARIM_APP_ID ?? "notes"}
+          signIn={signInAction}
+        />
         {children}
         <LegalFooter app="Notes" locale={locale} />
       </body>

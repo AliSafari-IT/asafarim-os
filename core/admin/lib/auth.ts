@@ -1,5 +1,6 @@
+import { asafarimCentralAuthConfig, centralAuth } from "@asafarim/app-sdk/central-auth";
 /** Sign-in through core/identity (Auth.js generic OIDC, via @asafarim/app-sdk), for the Admin console. */
-import { asafarimAuthConfig, endSessionUrl, visitorOrigin } from "@asafarim/app-sdk";
+import { endSessionUrl, visitorOrigin } from "@asafarim/app-sdk";
 import NextAuth from "next-auth";
 import { headers } from "next/headers";
 
@@ -11,8 +12,9 @@ export const ADMIN_CLIENT_ID = process.env.ADMIN_OIDC_CLIENT_ID ?? "core-admin";
 /** identity's ID tokens live one hour; the session is capped to match, so the console never holds a dead one. */
 export const SESSION_SECONDS = 3600;
 
-export const { handlers, auth, signIn, signOut } = NextAuth(
-  asafarimAuthConfig({
+const nextAuth = NextAuth(
+  asafarimCentralAuthConfig({
+    origin: "https://admin.asafarim.site",
     issuer,
     clientId: ADMIN_CLIENT_ID,
     clientSecret: process.env.OIDC_CLIENT_SECRET || undefined,
@@ -36,3 +38,6 @@ export async function endSessionHref(): Promise<string> {
   const origin = visitorOrigin(await headers());
   return endSessionUrl({ issuer, clientId: ADMIN_CLIENT_ID, postLogoutRedirectUri: origin ? `${origin}/` : null });
 }
+
+export const { handlers, signIn, signOut } = nextAuth;
+export const auth = centralAuth(() => nextAuth.auth());

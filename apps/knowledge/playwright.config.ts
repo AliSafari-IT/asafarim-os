@@ -33,17 +33,22 @@ export default defineConfig({
       },
     },
   ],
-  webServer: {
-    command: `next start --port ${PORT}`,
-    url: `http://localhost:${PORT}/health/live`,
-    reuseExistingServer: false,
-    timeout: 60_000,
-    env: {
-      DATABASE_URL: E2E_DATABASE_URL,
-      AUTH_SECRET: "knowledge-e2e-only-not-a-secret",
-      AUTH_URL: `http://localhost:${PORT}`,
-      // Likes and comments on lessons are on (lib/engagement.ts).
-      ENGAGEMENT_SALT: "knowledge-e2e-only-engagement-salt",
+  webServer: [
+    { command: "node e2e/identity-fixture.mjs", url: "http://localhost:4198/health", reuseExistingServer: false },
+    {
+      command: `next start --port ${PORT}`,
+      url: `http://localhost:${PORT}/health/live`,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      env: {
+        DATABASE_URL: E2E_DATABASE_URL,
+        OIDC_ISSUER: "http://localhost:4198",
+        AUTH_SESSION_REDIS_URL: process.env.KNOWLEDGE_E2E_REDIS_URL ?? "redis://localhost:6379/10",
+        AUTH_SECRET: "knowledge-e2e-only-not-a-secret",
+        AUTH_URL: `http://localhost:${PORT}`,
+        // Likes and comments on lessons are on (lib/engagement.ts).
+        ENGAGEMENT_SALT: "knowledge-e2e-only-engagement-salt",
+      },
     },
-  },
+  ],
 });

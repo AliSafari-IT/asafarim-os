@@ -1,3 +1,5 @@
+import { CentralSession } from "@asafarim/app-sdk/react";
+import { signInAction } from "./actions";
 import { parseTheme, THEME_COOKIE } from "@asafarim/theme";
 import { Toaster } from "@asafarim/notify/react";
 import { LegalFooter } from "@asafarim/theme/react";
@@ -34,6 +36,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <Umami />
       </head>
       <body>
+        <CentralSession
+          issuer={process.env.OIDC_ISSUER ?? "http://localhost:4010"}
+          clientId={process.env.ASAFARIM_APP_ID ?? "knowledge"}
+          signIn={signInAction}
+        />
         {children}
         <p className="version muted" data-testid="app-version">
           ASafariM Knowledge {manifest.version}

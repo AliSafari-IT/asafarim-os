@@ -44,6 +44,7 @@ import type {
   StoredSession,
   StoreReadResult,
   ValidatedClaims,
+  ValidatedIdentity,
 } from "./types.js";
 
 export interface SessionRuntimeOptions<A = unknown> {
@@ -114,6 +115,8 @@ export type LogoutEverywhereResult = { scope: "provider"; redirect: string };
 
 export interface SessionRuntime {
   readonly bounds: ResolvedBounds;
+  /** Trusted adapters only: identity must come from a verified OIDC code exchange, never browser input. */
+  adopt(identity: ValidatedIdentity, previousSessionId?: string): Promise<{ sessionId: string; maxAgeSec: number }>;
   start(input?: StartInput): Promise<StartResult>;
   callback(input: {
     query: string | URLSearchParams;
@@ -285,10 +288,31 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
       verifier: flow.verifier,
       maxAge: Math.floor((flow.fresh ? bounds.freshMs : bounds.absoluteMs) / 1000),
     });
-    // The claims are checked again here; the browser's `fresh` choice was only a request, never evidence.
+    if (flow.fresh && !isFresh(identity.authTime, t, bounds.freshMs)) throw new StepUpRequiredError();
+    const adopted = await adopt(identity, input.previousSessionId);
+    return {
+      ...adopted,
+      returnTo: flow.returnTo,
+      ...(flow.locale ? { locale: flow.locale } : {}),
+      ...(flow.intent ? { intent: flow.intent } : {}),
+    };
+  }
+
+  async function adopt(identity: ValidatedIdentity, previousSessionId?: string) {
+    const t = now();
+    if (
+      identity.identityKey.iss !== oidc.issuer ||
+      !identity.identityKey.sub ||
+      !Number.isFinite(identity.authTime) ||
+      !Number.isFinite(identity.issuedAt) ||
+      !Number.isFinite(identity.expiresIn) ||
+      identity.expiresIn <= 0 ||
+      !identity.accessToken
+    )
+      throw new TokenValidationError("auth_time");
+    // The trusted adapter has verified the code exchange; enforce the central lifetime here.
     if (identity.authTime * 1000 > t + 5000 || identity.issuedAt * 1000 > t + 5000)
       throw new TokenValidationError("auth_time");
-    if (flow.fresh && !isFresh(identity.authTime, t, bounds.freshMs)) throw new StepUpRequiredError();
     const expiresAt = identity.authTime * 1000 + bounds.absoluteMs;
     if (t >= expiresAt) throw new SessionExpiredError("absolute");
 
@@ -321,14 +345,11 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
     // A new id for every sign-in (no session fixation); a previous session of this browser is ended.
     const sessionId = newId();
     if (!(await store.create(sessionId, session, { now: t }))) throw new SessionExpiredError("revoked");
-    if (validId(input.previousSessionId)) await store.destroy(input.previousSessionId).catch(() => undefined);
+    if (validId(previousSessionId)) await store.destroy(previousSessionId).catch(() => undefined);
     audit("signin.ok", { sub: identity.identityKey.sub });
     return {
       sessionId,
       maxAgeSec: Math.max(1, Math.floor((expiresAt - t) / 1000)),
-      returnTo: flow.returnTo,
-      ...(flow.locale ? { locale: flow.locale } : {}),
-      ...(flow.intent ? { intent: flow.intent } : {}),
     };
   }
 
@@ -593,6 +614,7 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
     logoutLocal,
     logoutEverywhere,
     backchannelLogout,
+    adopt,
     verifyCsrf,
   };
 }

@@ -158,6 +158,25 @@ describe("local sign-in", () => {
     expect(page).not.toContain('href="/admin"');
   });
 
+  it("/sso/session exposes only a non-credential session fingerprint to the exact registered app origin", async () => {
+    const b = new Browser();
+    const origin = { headers: { origin: "https://docs.example.test" } };
+    const out = await go(b, "GET", "/sso/session?client_id=docs", undefined, origin);
+    expect(JSON.parse(out.body)).toEqual({ signedIn: false });
+    await emailSignIn(b, ADMIN);
+    const first = await go(b, "GET", "/sso/session?client_id=docs", undefined, origin);
+    expect(JSON.parse(first.body)).toEqual({ signedIn: true, sessionKey: expect.any(String) });
+    expect(first.body).not.toContain(ADMIN);
+    expect(first.headers["access-control-allow-origin"]).toBe("https://docs.example.test");
+    const evil = await go(b, "GET", "/sso/session?client_id=docs", undefined, {
+      headers: { origin: "https://docs.example.test.evil.example" },
+    });
+    expect(evil.status).toBe(403);
+    expect(evil.headers["access-control-allow-origin"]).toBeUndefined();
+    expect((await go(b, "GET", "/sso/session?client_id=missing", undefined, origin)).status).toBe(403);
+    expect((await go(b, "GET", "/sso/session?client_id=docs")).status).toBe(403);
+  });
+
   it("/whoami: signed out, or who is signed in; CORS only for the home page's origin", async () => {
     const out = await go(new Browser(), "GET", "/whoami", undefined, {
       headers: { origin: "https://home.example.test" },

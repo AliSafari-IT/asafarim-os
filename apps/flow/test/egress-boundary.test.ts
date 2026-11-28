@@ -12,7 +12,16 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 // eslint.config.mjs names what it bans.
-const EXEMPT = ["lib/egress/", "test/", "e2e/", "node_modules/", ".next/", "eslint.config.mjs"];
+const EXEMPT = [
+  "lib/egress/",
+  "test/",
+  "e2e/",
+  "playwright-report/",
+  "test-results/",
+  "node_modules/",
+  ".next/",
+  "eslint.config.mjs",
+];
 
 const files = readdirSync(ROOT, { recursive: true })
   .map((f) => String(f).split(path.sep).join("/"))

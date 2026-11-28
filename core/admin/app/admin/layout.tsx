@@ -27,7 +27,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <a className="skip" href="#main">
         {m.skipToContent}
       </a>
-      <header className="top os-topbar">
+      <header data-asafarim-session="active" className="top os-topbar">
         <div className="top-inner">
           <div className="brand">
             <h1>

@@ -1,10 +1,12 @@
 "use server";
 
+import { safeNext } from "@asafarim/app-sdk";
+
 import { ACCESS_COOKIE_NAME } from "@asafarim/app-sdk";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { signIn, signOut } from "@/lib/auth";
+import { endSessionHref, signIn, signOut } from "@/lib/auth";
 import { z } from "zod";
 import { buildCatalog } from "@/lib/builder/catalog";
 import { builderProblems, checkDataOf, dataProblems } from "@/lib/builder/checks";
@@ -33,8 +35,8 @@ import type { Problem } from "@/lib/workflow/definition";
 import { manualInputOf } from "@/lib/workflow/manual";
 import { workflowKey } from "@/lib/workflow/schema";
 
-export async function signInAction() {
-  await signIn("asafarim", { redirectTo: "/" });
+export async function signInAction(form?: FormData) {
+  await signIn("asafarim", { redirectTo: form ? safeNext(String(form.get("next") ?? "/")) : "/" });
 }
 
 export async function signOutAction() {
@@ -47,7 +49,8 @@ export async function signOutAction() {
     httpOnly: true,
     sameSite: "lax",
   });
-  await signOut({ redirectTo: "/" });
+  await signOut({ redirect: false });
+  redirect(await endSessionHref());
 }
 
 /** Retry or cancel a run (flow.runs.start); back to the Run page, with the refusal if there was one. */

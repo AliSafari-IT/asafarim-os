@@ -94,7 +94,7 @@ export default async function NotesPage({
       <a className="skip" href="#all-notes">
         {m.skipToNotes}
       </a>
-      <header className="topbar os-topbar">
+      <header data-asafarim-session="active" className="topbar os-topbar">
         <div className="brand">
           <AppBrand name="Docs" glyph="DC" />
         </div>

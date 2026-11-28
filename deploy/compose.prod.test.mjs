@@ -103,6 +103,7 @@ test("the file renders as the asafarim-os project with exactly identity, os-redi
     "igs-site",
     "os-docs",
     "os-redis",
+    "os-session-redis",
     "os-site",
   ]);
 });
@@ -490,6 +491,7 @@ test("the core profile adds exactly os-core-api and os-postgres", () => {
     "os-docs",
     "os-postgres",
     "os-redis",
+    "os-session-redis",
     "os-site",
   ]);
   assert.deepEqual(coreApi.profiles, ["core"]);
@@ -947,7 +949,7 @@ test("only core-api's side of the stack, the database and the apps core-api serv
     .filter(([, service]) => networkNames(service).includes("os_core"))
     .map(([name]) => name)
     .sort();
-  assert.deepEqual(onCore, ["os-core-api", "os-docs", "os-nats", "os-postgres"]);
+  assert.deepEqual(onCore, ["os-core-api", "os-docs", "os-nats", "os-postgres", "os-session-redis"]);
   assert.ok(!networkNames(natsConfig.services.identity).includes("os_core"));
   assert.ok(!networkNames(natsConfig.services["os-redis"]).includes("os_core"));
 });
@@ -1040,5 +1042,17 @@ test("core-api's login on the bus is a secret: it is in .env.core-api, never in 
   for (const name of ["CORE_API_NATS_USER", "CORE_API_NATS_PASSWORD", "CORE_API_NATS_ISSUER_SEED"]) {
     assert.ok(!(name in natsConfig.services["os-core-api"].environment), `${name} belongs in .env.core-api`);
     assert.doesNotMatch(composeText.replace(/^\s*#.*$/gm, ""), new RegExp(name));
+  }
+});
+
+test("central app sessions use a separate encrypted-record Redis, never Identity Redis", () => {
+  const service = config.services["os-session-redis"];
+  assert.deepEqual(networkNames(service), ["os_core"]);
+  assert.equal(service.ports, undefined);
+  assert.ok(service.command.includes("noeviction"));
+  for (const name of ["os-docs", "os-flow", "os-knowledge"]) {
+    const services =
+      name === "os-flow" ? flowConfig.services : name === "os-knowledge" ? knowledgeConfig.services : config.services;
+    assert.equal(services[name].environment.AUTH_SESSION_REDIS_URL, "redis://os-session-redis:6379/0");
   }
 });

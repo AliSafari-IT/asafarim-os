@@ -1,3 +1,4 @@
+import { auth, ADMIN_CLIENT_ID } from "./auth";
 /**
  * Who is looking at the console, and may they? Resolved once per request:
  *   signed-out  no session, or the ID token has expired → sign-in starts (/signin/start)
@@ -6,7 +7,7 @@
  * The ID token stays on the server: it is read from the encrypted session cookie, never from
  * the session object that Auth.js sends to the browser.
  */
-import { SESSION_COOKIE_NAME } from "@asafarim/app-sdk";
+import { centralSessionCookieName } from "@asafarim/app-sdk/central-auth";
 import { cookies } from "next/headers";
 import { forbidden, redirect } from "next/navigation";
 import { getToken } from "next-auth/jwt";
@@ -21,10 +22,11 @@ export type AdminState =
 
 export const adminState = cache(async (): Promise<AdminState> => {
   const jar = await cookies();
+  if (!(await auth())?.user) return { state: "signed-out" };
   const token = await getToken({
     req: { headers: new Headers({ cookie: jar.toString() }) },
     secret: process.env.AUTH_SECRET,
-    cookieName: SESSION_COOKIE_NAME,
+    cookieName: centralSessionCookieName(ADMIN_CLIENT_ID),
   });
   const idToken = typeof token?.idToken === "string" ? token.idToken : undefined;
   if (!token || !idToken || idTokenExpired(idToken)) return { state: "signed-out" };

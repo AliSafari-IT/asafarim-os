@@ -81,7 +81,8 @@ function readIfExists(file) {
 export async function appState(id) {
   const { baseUrl, token } = coreApiAdmin();
   const res = await fetch(`${baseUrl}/admin/v1/apps/${id}`, {
-    headers: { authorization: `Bearer ${token}` },
+    // Manifest compilation uses spawnSync; do not reuse a socket whose close event was queued while blocked.
+    headers: { authorization: `Bearer ${token}`, connection: "close" },
     signal: AbortSignal.timeout(5000),
   });
   if (res.status === 404) return null;
