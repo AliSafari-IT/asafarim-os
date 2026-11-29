@@ -297,9 +297,13 @@ test("the site file serves id.asafarim.site, asafarim.site and its www redirect,
     "docs.asafarim.site",
     "id.asafarim.site",
     "igs.asafarim.site",
+    "mail.asafarim.site",
     "www.asafarim.site",
   ]);
   assert.match(siteBlock("www.asafarim.site"), /redir https:\/\/asafarim\.site\{uri\} 301/);
+  // The domain's mail is Hostinger Email: mail.asafarim.site only sends a browser to its webmail, and serves nothing.
+  assert.match(siteBlock("mail.asafarim.site"), /^\s*redir https:\/\/mail\.hostinger\.com\/ 302$/m);
+  assert.doesNotMatch(siteBlock("mail.asafarim.site"), /reverse_proxy/);
 });
 
 test("asafarim.site proxies to os-site's edge_net alias on the port its nginx listens on", () => {
@@ -442,6 +446,7 @@ test("the site-only file serves asafarim.site, its www redirect, docs.asafarim.s
     "breinhap.asafarim.site",
     "docs.asafarim.site",
     "igs.asafarim.site",
+    "mail.asafarim.site",
     "www.asafarim.site",
   ]);
   // No block or upstream for identity (the landing page's CSP may still name it as connect-src).
@@ -456,6 +461,7 @@ test("the site-only file's landing, docs, Breinhap and IGS-Pharma blocks are ide
     "docs.asafarim.site",
     "breinhap.asafarim.site",
     "igs.asafarim.site",
+    "mail.asafarim.site",
   ]) {
     assert.equal(
       siteBlock(address, activeSiteOnly),

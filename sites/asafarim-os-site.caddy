@@ -31,6 +31,12 @@ www.asafarim.site {
   redir https://asafarim.site{uri} 301
 }
 
+# mail.asafarim.site: the domain's mail is Hostinger Email (MX mx1/mx2.hostinger.com), so this name only sends a
+# browser to Hostinger's webmail. A 302, not a 301: if mail ever moves to this VPS, the name gets a real site.
+mail.asafarim.site {
+  redir https://mail.hostinger.com/ 302
+}
+
 # The Docs app (#83): a Next.js server at os-docs:3000 (apps/docs). Private: every page but /api/health asks
 # for a sign-in, and the app sends X-Robots-Tag itself. No Content-Security-Policy here on purpose: Next's
 # pages need their inline scripts, and the app sets a sandboxing CSP of its own on the SVG images it serves
