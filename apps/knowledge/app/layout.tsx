@@ -32,7 +32,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" data-theme={theme}>
       <head>
-        {/* Umami Cloud page views on the public pages; never the studio (lib/umami.ts). */}
+        {/* Umami page views (analytics.asafarim.site) on the public pages; never the studio (lib/umami.ts). */}
         <Umami />
       </head>
       <body>

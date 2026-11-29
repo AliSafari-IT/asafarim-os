@@ -6,7 +6,7 @@ import {
   umamiWebsiteId,
 } from "@/lib/umami";
 
-/** Umami Cloud on the public pages (lib/umami.ts). Server-rendered, so the tags exist only in the HTML. */
+/** Our own Umami (analytics.asafarim.site) on the public pages (lib/umami.ts). Server-rendered, so the tags exist only in the HTML. */
 export function Umami() {
   const websiteId = umamiWebsiteId();
   if (!websiteId) return null;

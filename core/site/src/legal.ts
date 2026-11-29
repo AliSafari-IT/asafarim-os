@@ -13,7 +13,7 @@
 
 export const CONTACT_EMAIL = "privacy@asafarim.site";
 /** The day the text last changed in substance (YYYY-MM-DD). */
-export const LEGAL_UPDATED = "2026-11-06";
+export const LEGAL_UPDATED = "2026-11-29";
 
 export type LegalSlug = "privacy" | "cookies" | "terms";
 
@@ -99,7 +99,7 @@ const privacy: LegalDoc = {
                 "Legitimate interest (6(1)(f))",
               ],
               [
-                "Page-view statistics through Umami Cloud (asafarim.site and the public pages of ASafariM Knowledge, never the Knowledge studio or the signed-in apps): the page address and title, the website you came from, your browser, device type, screen size and language, and your country worked out from your IP address. Umami sets no cookie and keeps no IP address; it groups a visit with a one-way code that changes regularly, so it cannot follow you over time or across websites.",
+                "Page-view statistics through Umami, which we run on our own server at analytics.asafarim.site (asafarim.site and the public pages of ASafariM Knowledge, never the Knowledge studio or the signed-in apps): the page address and title, the website you came from, your browser, device type, screen size and language, and your country worked out from your IP address. Umami sets no cookie and keeps no IP address; it groups a visit with a one-way code that changes regularly, so it cannot follow you over time or across websites.",
                 "To see how many people visit and which pages they read.",
                 "Legitimate interest (6(1)(f))",
               ],
@@ -128,7 +128,6 @@ const privacy: LegalDoc = {
           list: [
             "<strong>Our hosting provider</strong>, which runs the servers the OS and its databases are on.",
             "<strong>Our email provider</strong>, which delivers your sign-in codes.",
-            "<strong>Umami Software (Umami Cloud)</strong>, which counts page views for us on asafarim.site and the public pages of ASafariM Knowledge, in its EU region. It processes the statistics above on our behalf only.",
             "<strong>Administrators of ASafariM OS</strong>, who see account and access records to approve access and keep the system safe. They do not read your private notes.",
             "<strong>Only if you choose to turn a note into a GitHub issue in Docs:</strong> the note and the quoted text go to Anthropic (Claude), which drafts the issue, and the issue is published on GitHub. Both companies are in the United States. Nothing is sent unless you start this yourself.",
           ],
@@ -156,7 +155,7 @@ const privacy: LegalDoc = {
             "<strong>Security log:</strong> kept for accountability. It cannot be changed afterwards, and it holds no email address or IP address in plain text.",
             "<strong>Server logs:</strong> a short time, then they are overwritten.",
             "<strong>Anonymous visit counts:</strong> 800 days; search terms 90 days. They hold no personal data.",
-            "<strong>Umami page-view statistics:</strong> as long as Umami Cloud keeps them under our plan, and deleted when we close the account.",
+            "<strong>Umami page-view statistics:</strong> on our own server, as long as we need them to see how the sites are used. They are never shared or sold.",
           ],
         },
       ],
@@ -300,7 +299,7 @@ const cookies: LegalDoc = {
       id: "storage",
       heading: "Other storage on your device",
       blocks: [
-        "The OS's pages keep nothing in your browser's local storage or session storage, and load no third-party fonts or pixels. The one third-party script is Umami's page-view counter on asafarim.site and the public pages of ASafariM Knowledge: it sets no cookie and stores nothing on your device (it only reads <code>umami.disabled</code> from local storage, which you can set to opt out). Anonymous visit counting on ASafariM Knowledge uses neither cookies nor storage either; see the <a href=\"/privacy\">privacy policy</a>.",
+        "The OS's pages keep nothing in your browser's local storage or session storage, and load no third-party fonts or pixels. The one script from another address is our own Umami page-view counter (analytics.asafarim.site) on asafarim.site and the public pages of ASafariM Knowledge: it sets no cookie and stores nothing on your device (it only reads <code>umami.disabled</code> from local storage, which you can set to opt out). Anonymous visit counting on ASafariM Knowledge uses neither cookies nor storage either; see the <a href=\"/privacy\">privacy policy</a>.",
       ],
     },
     {

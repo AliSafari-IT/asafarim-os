@@ -66,7 +66,7 @@ describe("buildSite", () => {
     for (const [, src] of html.matchAll(/<img src="\/([^"]+)"/g)) expect(written).toContain(src);
     for (const [, src] of html.matchAll(/<script src="\/([^"]+)"/g)) expect(written).toContain(src);
     // Umami's page-view counter is the one script from another origin (the CSP allows it by name).
-    expect(html.match(/<(?:img|script) src="(?!\/|https:\/\/cloud\.umami\.is\/script\.js")/g)).toBeNull();
+    expect(html.match(/<(?:img|script) src="(?!\/|https:\/\/analytics\.asafarim\.site\/script\.js")/g)).toBeNull();
     expect(html).toContain('data-testid="theme-toggle"');
   });
 
