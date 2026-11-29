@@ -1,0 +1,40 @@
+# The QA stack (deploy/compose.qa.yml), published by deploy/qa-deploy.sh under its own edge site name
+# (asafarim-os-qa), never inside production's asafarim-os file. Every QA host says noindex: QA is for Testora and the
+# team, not for search engines.
+
+learn.qa.asafarim.site {
+  header {
+    defer
+    Strict-Transport-Security "max-age=31536000"
+    X-Content-Type-Options nosniff
+    Referrer-Policy strict-origin-when-cross-origin
+    X-Frame-Options DENY
+    X-Robots-Tag "noindex, nofollow"
+    -Server
+    -X-Powered-By
+  }
+  reverse_proxy qa-os-knowledge:3000
+}
+
+# Like production's id.asafarim.site: no CSP from the edge (identity sets a strict one per page) and no-referrer.
+id.qa.asafarim.site {
+  header {
+    Strict-Transport-Security "max-age=31536000"
+    X-Content-Type-Options nosniff
+    Referrer-Policy no-referrer
+    X-Robots-Tag "noindex, nofollow"
+  }
+  reverse_proxy qa-os-identity:3000
+}
+
+# The mail sink's UI and API: basic auth inside Mailpit itself (MP_UI_AUTH, .env.qa.mailpit), so Testora can read a
+# synthetic account's sign-in code and nobody else can.
+mail.qa.asafarim.site {
+  header {
+    Strict-Transport-Security "max-age=31536000"
+    X-Content-Type-Options nosniff
+    X-Robots-Tag "noindex, nofollow"
+    -Server
+  }
+  reverse_proxy qa-os-mailpit:8025
+}

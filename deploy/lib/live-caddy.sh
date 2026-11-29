@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # asafarim.site before the edge cutover (#97), sourced by deploy/vps-deploy.sh (not executed).
 #
-#   publish_live_site <site-file>
+#   publish_live_site <site-file> [<name>]   (name: the file name in sites.local/, default asafarim-os; the QA
+#                                            stack, deploy/qa-deploy.sh, uses asafarim-os-qa)
 #
 # Until the shared edge's phase 3 cutover (asafarim-platform #770), the Caddy that owns 80/443 is
 # asafarim-com's own (compose project asafarim-com, service caddy, config in
@@ -18,7 +19,7 @@
 # Expects LIVE_REPO_DIR (the asafarim-com checkout, default /var/repos/asafarim-com).
 
 publish_live_site() {
-  local site_file="$1" live_dir live_id edge_id
+  local site_file="$1" live_name="${2:-asafarim-os}" live_dir live_id edge_id
   live_dir="${LIVE_REPO_DIR:-/var/repos/asafarim-com}/infra/caddy"
   live_id="$(docker ps -q --filter label=com.docker.compose.project=asafarim-com --filter label=com.docker.compose.service=caddy | head -n 1)"
   if [[ -z "$live_id" ]]; then
@@ -38,7 +39,7 @@ publish_live_site() {
   [[ -f "${live_dir}/Caddyfile" ]] || { echo "live: ${live_dir}/Caddyfile is missing (set LIVE_REPO_DIR to the asafarim-com checkout)." >&2; return 1; }
 
   (
-    local dest="${live_dir}/sites.local/asafarim-os.caddy" prev candidate image had_prev=false host_sum live_sum
+    local dest="${live_dir}/sites.local/${live_name}.caddy" prev candidate image had_prev=false host_sum live_sum
     prev="${dest}.prev"
     # The same lock igs-deploy.sh takes for the live Caddy's sites.local/: one swap and reload at a time.
     exec 9>"${LIVE_REPO_DIR:-/var/repos/asafarim-com}/.igs-live-site.lock"
@@ -49,7 +50,7 @@ publish_live_site() {
     trap 'rm -rf "$candidate" "$candidate.log"' EXIT
     cp -R "${live_dir}/." "$candidate/"
     mkdir -p "$candidate/sites.local"
-    cp "$site_file" "$candidate/sites.local/asafarim-os.caddy"
+    cp "$site_file" "$candidate/sites.local/${live_name}.caddy"
     image="$(docker inspect -f '{{.Config.Image}}' "$live_id")"
     if ! docker run --rm -v "$candidate:/etc/caddy:ro" "$image" \
         caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >"$candidate.log" 2>&1; then
@@ -75,8 +76,8 @@ publish_live_site() {
     # 3. Graceful reload, then prove the running Caddy reads this exact file.
     docker exec "$live_id" caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile || restore "caddy reload failed"
     host_sum="$(sha256sum "$dest" | awk '{print $1}')"
-    live_sum="$(docker exec "$live_id" sha256sum /etc/caddy/sites.local/asafarim-os.caddy | awk '{print $1}' || true)"
+    live_sum="$(docker exec "$live_id" sha256sum /etc/caddy/sites.local/${live_name}.caddy | awk '{print $1}' || true)"
     [[ "$host_sum" == "$live_sum" ]] || restore "the live Caddy does not see the new file"
-    echo "live: the live Caddy serves sites.local/asafarim-os.caddy (sha256 ${host_sum:0:16})"
+    echo "live: the live Caddy serves sites.local/${live_name}.caddy (sha256 ${host_sum:0:16})"
   )
 }

@@ -327,8 +327,24 @@ export function parseLocalLogin(env: Env, opts: { local: boolean }): LocalLoginC
       const from = required(env, "IDENTITY_SMTP_FROM");
       if (!/^[^\r\n]+$/.test(from) || !normalizeEmail(/<([^<>]+)>\s*$/.exec(from)?.[1] ?? from))
         throw new ConfigError("IDENTITY_SMTP_FROM must be an address or Name <address>");
+      // A private CA to trust for this mail server (a PEM file), e.g. a QA stack's mail sink with its own
+      // certificate. TLS is still required and still verified, against that CA instead of the public roots.
+      const caFile = env.IDENTITY_SMTP_CA_FILE;
+      let ca: string | undefined;
+      if (caFile) {
+        try {
+          ca = readFileSync(caFile, "utf8");
+        } catch {
+          throw new ConfigError("IDENTITY_SMTP_CA_FILE could not be read");
+        }
+        if (!ca.includes("-----BEGIN CERTIFICATE-----"))
+          throw new ConfigError("IDENTITY_SMTP_CA_FILE must hold a PEM certificate");
+      }
       email = {
-        mailer: { kind: "smtp", smtp: { host, port, security, from, ...(user && password ? { user, password } : {}) } },
+        mailer: {
+          kind: "smtp",
+          smtp: { host, port, security, from, ...(user && password ? { user, password } : {}), ...(ca ? { ca } : {}) },
+        },
         dailyLimit,
       };
     }
