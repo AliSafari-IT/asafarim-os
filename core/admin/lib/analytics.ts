@@ -1,6 +1,6 @@
 /**
  * The Analytics page's source: the self-hosted Umami at analytics.asafarim.site (core/analytics/README.md), read on
- * the server with `os-admin-reader`, a view-only Umami account that can read the ASafariM team's websites and nothing
+ * the server with `os-admin-reader`, a view-only Umami account that can read the ASafariM.SITE team's websites and nothing
  * else. Its password (UMAMI_READER_PASSWORD) and its token never reach the browser.
  *
  * The pure parts (periods, buckets, totals, formatting) are unit-tested in test/analytics.test.ts.

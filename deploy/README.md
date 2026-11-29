@@ -211,7 +211,7 @@ no sha to pass, nothing for `redeploy.sh`.
    optionally turn on two-factor authentication (Profile). With two-factor on, a deploy can no longer sign in as you,
    so it leaves the team, the websites and the read-only account as they are and says so in its log (the default
    login stays gone). To add a website from `deploy/analytics/websites.json` later, turn two-factor off, deploy, and
-   turn it back on. The dashboard lists every website of the `ASafariM` team. The Admin
+   turn it back on. The dashboard lists every website of the `ASafariM.SITE` team. The Admin
    console's **Analytics** tab shows the same numbers per app.
 4. **Check:** `curl -fsS https://analytics.asafarim.site/api/heartbeat` answers `{"ok":true}`, and
    `curl -fsSI https://analytics.asafarim.site/script.js` answers 200.
