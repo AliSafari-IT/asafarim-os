@@ -147,15 +147,20 @@ function claimReason(e: OauthErrorShape): TokenValidationReason {
 /** Map anything the library throws to a typed error without carrying its message (which can contain request data). */
 export function mapProviderError(err: unknown): Error {
   const e = (err ?? {}) as OauthErrorShape;
-  if (e.name === "AuthorizationResponseError") return new AuthorizationError(safeOauthCode(e.error));
-  if (e.name === "ResponseBodyError") {
+  // Matched on oauth4webapi's `code`, never only on `name`: the library sets `name` from `this.constructor.name`,
+  // which a minifying bundler (a Next.js production build) renames. A revoked token's 401 challenge then looked like
+  // an unknown error, i.e. an Identity outage, and a signed-out app kept its session in an "unavailable" state.
+  if (e.code === "OAUTH_AUTHORIZATION_RESPONSE_ERROR" || e.name === "AuthorizationResponseError")
+    return new AuthorizationError(safeOauthCode(e.error));
+  if (e.code === "OAUTH_RESPONSE_BODY_ERROR" || e.name === "ResponseBodyError") {
     const status = typeof e.status === "number" ? e.status : 0;
     if (status >= 500 || status === 0) return new IdentityUnavailableError();
     if (e.error === "invalid_grant") return new ProviderRejectedError("invalid_grant");
     if (e.error === "invalid_client") return new ProviderRejectedError("client_rejected");
     return new ProviderRejectedError("invalid_token");
   }
-  if (e.name === "WWWAuthenticateChallengeError") return new ProviderRejectedError("invalid_token");
+  if (e.code === "OAUTH_WWW_AUTHENTICATE_CHALLENGE" || e.name === "WWWAuthenticateChallengeError")
+    return new ProviderRejectedError("invalid_token");
   const code = e.code ?? "";
   if (code === "OAUTH_JWT_TIMESTAMP_CHECK_FAILED") return new TokenValidationError("expired");
   if (code === "OAUTH_JWT_CLAIM_COMPARISON_FAILED") return new TokenValidationError(claimReason(e));
