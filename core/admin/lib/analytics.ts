@@ -220,11 +220,13 @@ export function analyticsApi(config: AnalyticsConfig, fetchImpl: typeof fetch = 
     return (await res.json()) as T;
   }
 
-  const range = (period: Period, now: number) => {
-    // A minute past now: Umami rounds the end of a range down.
-    const endAt = now + 60_000;
-    return { startAt: endAt - period.ms, endAt };
-  };
+  // From the start of the chart's first bucket to now, so the numbers and the chart count the same page views (and
+  // "7 days" is today plus the 6 days before, as in Umami's own dashboard). An end in the future would make Umami
+  // compare only the elapsed part of the previous period.
+  const range = (period: Period, now: number) => ({
+    startAt: Date.parse(bucketStarts(period, new Date(now))[0]!),
+    endAt: now,
+  });
   const qs = (o: Record<string, string | number>) =>
     new URLSearchParams(Object.entries(o).map(([k, v]) => [k, String(v)]));
 
@@ -252,9 +254,16 @@ export function analyticsApi(config: AnalyticsConfig, fetchImpl: typeof fetch = 
       );
       return { pageviews: body.pageviews ?? [], sessions: body.sessions ?? [] };
     },
-    async top(id: string, type: "path" | "referrer" | "country" | "browser", period: Period, now = Date.now()) {
+    /** Umami cuts each site's list at `limit`: ask for more when several sites' lists are added up and cut again. */
+    async top(
+      id: string,
+      type: "path" | "referrer" | "country" | "browser",
+      period: Period,
+      now = Date.now(),
+      limit = 10,
+    ) {
       const r = range(period, now);
-      const body = await get<Point[]>(`/api/websites/${id}/metrics?${qs({ ...r, type, limit: 10 })}`);
+      const body = await get<Point[]>(`/api/websites/${id}/metrics?${qs({ ...r, type, limit })}`);
       return Array.isArray(body) ? body : [];
     },
   };

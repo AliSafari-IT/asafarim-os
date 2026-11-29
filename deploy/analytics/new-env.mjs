@@ -13,7 +13,7 @@
 // the Admin console's env already names UMAMI_READER_PASSWORD: two different passwords would never match. It changes
 // nothing unless it can write both.
 import { randomBytes } from "node:crypto";
-import { closeSync, fstatSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, ftruncateSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,6 +52,7 @@ export function writeEnv({
   adminEmail,
   analyticsFile = path.join(root, "core/analytics/.env.production"),
   adminFile = path.join(root, "core/admin/.env.production"),
+  fs = { writeSync }, // for the tests: a failing append
 } = {}) {
   const rel = (p) => path.relative(root, p);
   if (!EMAIL.test(adminEmail ?? "")) return "--admin-email must be an email address (the Umami super admin's sign-in).";
@@ -74,11 +75,19 @@ export function writeEnv({
       return `${rel(analyticsFile)} already exists: not overwriting it. Delete it first only if no deploy has used it.`;
     }
     const separator = adminText === "" || adminText.endsWith("\n") ? "" : "\n";
-    writeSync(
-      fd,
-      `${separator}# The Analytics page's read-only Umami account (core/analytics/README.md).\n${env.admin}`,
-      fstatSync(fd).size,
-    );
+    const length = fstatSync(fd).size;
+    try {
+      fs.writeSync(
+        fd,
+        `${separator}# The Analytics page's read-only Umami account (core/analytics/README.md).\n${env.admin}`,
+        length,
+      );
+    } catch (err) {
+      // Leave both files as they were, so a second run can start over.
+      ftruncateSync(fd, length);
+      rmSync(analyticsFile, { force: true });
+      throw err;
+    }
     return undefined;
   } finally {
     closeSync(fd);

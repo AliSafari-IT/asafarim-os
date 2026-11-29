@@ -67,10 +67,17 @@ export function client(baseUrl, fetchImpl = fetch) {
   };
 }
 
+/**
+ * One sign-in: { token, userId } when it works, "rejected" when Umami refuses the login (401/403), "two-factor" when the
+ * account has two-factor on (Umami answers requiresTwoFactor and no token). Anything else (a 500 while the database is
+ * down, a 200 without a token) is an error: the deploy must stop rather than conclude the default login is gone.
+ */
 async function login(call, username, password) {
   const r = await call("POST", "/api/auth/login", { body: { username, password } });
   if (r.ok && r.json?.token) return { token: r.json.token, userId: r.json.user?.id };
-  return null;
+  if (r.ok && r.json?.requiresTwoFactor) return "two-factor";
+  if (r.status === 401 || r.status === 403) return "rejected";
+  throw new BootstrapError(`Umami answered the sign-in with HTTP ${r.status}${r.ok ? " and no token" : ""}.`);
 }
 
 /** Runs every step; returns a summary. `log` receives plain lines. */
@@ -79,9 +86,18 @@ export async function bootstrap({ call, settings, registry, log = () => {} }) {
 
   // 1. The admin account.
   let admin = await login(call, settings.adminUsername, settings.adminPassword);
-  if (!admin) {
+  if (typeof admin === "string") {
     const first = await login(call, DEFAULT_ADMIN.username, DEFAULT_ADMIN.password);
-    if (!first) {
+    if (admin === "two-factor") {
+      // The owner's account, with two-factor on: the deploy can't sign in as it, and must not try to get around it.
+      if (typeof first !== "string")
+        throw new BootstrapError("the default admin login still works next to the owner's account: not publishing.");
+      log(
+        `${settings.adminUsername} has two-factor authentication on, so this deploy can't sign in as it: the team, the websites in websites.json and the read-only account were left as they are (the default login is gone). To add a website, turn two-factor off in Umami, deploy, and turn it back on.`,
+      );
+      return { ...summary, signedIn: false, twoFactor: true };
+    }
+    if (typeof first === "string") {
       log(
         `Could not sign in as ${settings.adminUsername}, and the default admin login is already gone. If you changed the admin password in Umami, put it in core/analytics/.env.production as ANALYTICS_ADMIN_PASSWORD. Nothing was changed.`,
       );
@@ -95,7 +111,8 @@ export async function bootstrap({ call, settings, registry, log = () => {} }) {
     summary.renamedDefaultAdmin = true;
     log(`Renamed Umami's default admin to ${settings.adminUsername} and set its password; the default login is gone.`);
     admin = await login(call, settings.adminUsername, settings.adminPassword);
-    if (!admin) throw new BootstrapError("signing in with the new admin login failed right after setting it.");
+    if (typeof admin === "string")
+      throw new BootstrapError("signing in with the new admin login failed right after setting it.");
   }
   const token = admin.token;
 
