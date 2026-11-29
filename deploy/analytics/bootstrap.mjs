@@ -178,12 +178,22 @@ export async function bootstrap({ call, settings, registry, log = () => {} }) {
   const members = await call("GET", `/api/teams/${team.id}/users?pageSize=200`, { token });
   if (!members.ok) throw new BootstrapError(`listing the team's members failed (HTTP ${members.status}).`);
   const list = Array.isArray(members.json) ? members.json : (members.json?.data ?? []);
-  if (!list.some((m) => (m.userId ?? m.user?.id) === registry.readerUserId)) {
+  const membership = list.find((m) => (m.userId ?? m.user?.id) === registry.readerUserId);
+  if (!membership) {
     const r = await call("POST", `/api/teams/${team.id}/users`, {
       token,
       body: { userId: registry.readerUserId, role: "team-view-only" },
     });
     if (!r.ok) throw new BootstrapError(`adding the read-only account to the team failed (HTTP ${r.status}).`);
+  } else if (membership.role !== "team-view-only") {
+    // A team member can change and delete the team's websites: put the reader back to view-only.
+    const r = await call("POST", `/api/teams/${team.id}/users/${registry.readerUserId}`, {
+      token,
+      body: { role: "team-view-only" },
+    });
+    if (!r.ok)
+      throw new BootstrapError(`making the read-only account view-only in the team failed (HTTP ${r.status}).`);
+    log(`${registry.readerUsername} was a ${membership.role} of the team; it is view-only again.`);
   }
   log(
     `The Admin console's read-only account ${registry.readerUsername} is ${summary.reader} and a view-only team member.`,
