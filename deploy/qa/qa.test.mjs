@@ -123,11 +123,12 @@ test("the QA site file serves only *.qa.asafarim.site, every host noindex, each 
   }
 });
 
-test("the QA identity client is knowledge on learn.qa only", () => {
+test("the QA identity client is knowledge on learn.qa only, open to any synthetic account (public admission)", () => {
   const { clients } = JSON.parse(readFileSync(path.join(root, "deploy/qa/clients.json"), "utf8"));
   assert.deepEqual(
     clients.map((c) => [c.client_id, c.primary_domain, c.client_secret_env]),
     [["knowledge", "learn.qa.asafarim.site", "IDENTITY_CLIENT_SECRET_KNOWLEDGE"]],
   );
+  assert.equal(clients[0].admission, "public");
   assert.ok(clients[0].redirect_uris.every((u) => u.startsWith("https://learn.qa.asafarim.site/")));
 });

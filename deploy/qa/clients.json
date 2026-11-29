@@ -5,7 +5,8 @@
       "primary_domain": "learn.qa.asafarim.site",
       "redirect_uris": ["https://learn.qa.asafarim.site/api/auth/callback/asafarim"],
       "post_logout_redirect_uris": ["https://learn.qa.asafarim.site/"],
-      "client_secret_env": "IDENTITY_CLIENT_SECRET_KNOWLEDGE"
+      "client_secret_env": "IDENTITY_CLIENT_SECRET_KNOWLEDGE",
+      "admission": "public"
     }
   ]
 }

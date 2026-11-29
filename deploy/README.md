@@ -219,7 +219,7 @@ the VPS (`deploy/qa/new-env.mjs`, run in the knowledge image) into `.env.qa.post
 4. **Testora.** On testora.asafarim.com/run, app "ASafariM · Knowledge", target **QA**: add the secrets
    `KNOWLEDGE_QA_MAIL_USER` (`testora`) and `KNOWLEDGE_QA_MAIL_PASSWORD` (from `.env.qa.mailpit`).
 5. **An author on QA** (for studio fixtures): sign in once at `https://learn.qa.asafarim.site/studio` as
-   `qa-admin@qa.asafarim.site` (the code arrives in Mailpit), copy the account id from `https://id.qa.asafarim.site/account`,
+   `qa-admin@qa.asafarim.site` (the code arrives in Mailpit; any address may sign in on QA, the `knowledge` client is `public` there), copy the account id from `https://id.qa.asafarim.site/account`,
    then `CORE_API_ADMIN_URL=http://127.0.0.1:4021 CORE_API_ENV_FILE=.env.qa.core-api deploy/core-api/admin.sh grant knowledge.author <id>`.
 
 **Start over** (wipes QA's data, never production's): `docker compose -p asafarim-os-qa -f deploy/compose.qa.yml down -v`,
