@@ -1,0 +1,113 @@
+{
+  "$comment": "Every website on analytics.asafarim.site (self-hosted Umami). The ids are fixed here and created with these exact ids by deploy/analytics/bootstrap.mjs, so each app's tracker can carry its id in code. A website id is public (it is in every page's HTML). Add an app: a new entry with a fresh uuid, then use the same id in that app's tracker. See core/analytics/README.md.",
+  "team": "ASafariM",
+  "readerUserId": "6ea7947c-2a04-4129-be84-22242301ca99",
+  "readerUsername": "os-admin-reader",
+  "websites": [
+    {
+      "key": "web",
+      "id": "952bdcd3-c288-4a6a-bc1d-506cca34848c",
+      "name": "ASafariM",
+      "domain": "asafarim.com",
+      "repo": "asafarim-platform"
+    },
+    {
+      "key": "hub",
+      "id": "05969ee7-dae3-462c-86b0-b8abe1cc9471",
+      "name": "Hub",
+      "domain": "hub.asafarim.com",
+      "repo": "asafarim-platform"
+    },
+    {
+      "key": "showcase",
+      "id": "1c958ee1-74d5-411f-91c2-453de6e4302b",
+      "name": "Showcase",
+      "domain": "showcase.asafarim.com",
+      "repo": "asafarim-platform"
+    },
+    {
+      "key": "admin",
+      "id": "61402a29-ef92-4414-9b43-0472237a1d4d",
+      "name": "Platform admin",
+      "domain": "admin.asafarim.com",
+      "repo": "asafarim-platform"
+    },
+    {
+      "key": "vionto",
+      "id": "522d9643-858e-4761-a052-39323462003e",
+      "name": "Vionto",
+      "domain": "vionto.asafarim.com",
+      "repo": "asafarim-platform"
+    },
+    {
+      "key": "testora",
+      "id": "84fa1b4e-61a8-4fbe-b882-a46a1baa22bb",
+      "name": "Testora",
+      "domain": "testora.asafarim.com",
+      "repo": "asafarim-platform"
+    },
+    {
+      "key": "appbuilder",
+      "id": "b7dfce7f-59f4-4955-8880-3afb03ce4d87",
+      "name": "AppBuilder",
+      "domain": "appbuilder.asafarim.com",
+      "repo": "asafarim-platform"
+    },
+    {
+      "key": "edumatch",
+      "id": "f022c519-0c3d-442c-9ab3-34ae90b46b48",
+      "name": "EduMatch",
+      "domain": "edumatch.asafarim.com",
+      "repo": "asafarim-platform"
+    },
+    {
+      "key": "timelineai",
+      "id": "f1cfe6cc-db77-44b8-bb22-51e97c5a8c42",
+      "name": "TimelineAI",
+      "domain": "tlai.asafarim.com",
+      "repo": "asafarim-platform"
+    },
+    {
+      "key": "labs",
+      "id": "62ee032d-5dc5-4788-bb37-8086a2cec62b",
+      "name": "Labs",
+      "domain": "labs.asafarim.com",
+      "repo": "asafarim-platform"
+    },
+    {
+      "key": "resumatch",
+      "id": "3b6a72fd-37a0-44fe-8a25-8b15e2bc6dcd",
+      "name": "ResuMatch",
+      "domain": "resumatch.asafarim.com",
+      "repo": "asafarim-platform"
+    },
+    {
+      "key": "tasks-ai",
+      "id": "01b9cd61-648a-4bba-b3a9-e23482f3238e",
+      "name": "Tasks AI",
+      "domain": "tasks-ai.asafarim.com",
+      "repo": "asafarim-platform"
+    },
+    {
+      "key": "os-site",
+      "id": "326c4ac9-76a0-4e3a-ba0f-7c90306b2232",
+      "name": "ASafariM OS",
+      "domain": "asafarim.site",
+      "repo": "asafarim-os"
+    },
+    {
+      "key": "knowledge",
+      "id": "07183cbc-f0aa-47f1-8e0f-c9639f9277eb",
+      "name": "ASafariM Knowledge",
+      "domain": "learn.asafarim.site",
+      "repo": "asafarim-os"
+    },
+    {
+      "key": "devtools",
+      "id": "2ffe0686-ad5b-4854-9a55-f426021f4e2c",
+      "name": "ASafariM DevTools",
+      "domain": "asafarim.be",
+      "repo": "asafarim-devtools"
+    }
+  ]
+}

@@ -24,6 +24,8 @@ holds a plaintext secret.
 | `sites/asafarim-os-flow.caddy`       | `flow.asafarim.site` → `os-flow:3000`. Appended to the full site file **only** by a deploy with Flow ([below](#flowasafarimsite)).        |
 | `apps/flow/.env.production.age`      | **Not committed yet.** `os-flow`'s secrets; committing it is what turns Flow on. Decrypted on the VPS into `.env.flow`.                   |
 | `sites/asafarim-os-knowledge.caddy`  | `learn.asafarim.site` → `os-knowledge:3000`. Appended **only** by a deploy with Knowledge ([below](#learnasafarimsite)).                  |
+| `sites/asafarim-os-analytics.caddy`  | `analytics.asafarim.site` → `os-analytics:3000`. Appended **only** by a deploy with analytics ([below](#analyticsasafarimsite)).          |
+| `deploy/analytics/`                  | `websites.json` (every website, fixed ids), `bootstrap.mjs` (run in `os-analytics` by the deploy), `new-env.mjs`.                         |
 | `apps/knowledge/.env.production.age` | **Not committed yet.** `os-knowledge`'s secrets; committing it is what turns Knowledge on. Decrypted into `.env.knowledge`.               |
 | `deploy/knowledge/new-env.mjs`       | Writes `apps/knowledge/.env.production` (and identity's `IDENTITY_CLIENT_SECRET_KNOWLEDGE`) with generated secrets.                       |
 | `deploy/flow/new-env.mjs`            | Writes `apps/flow/.env.production` (and identity's `IDENTITY_CLIENT_SECRET_FLOW`) with generated secrets.                                 |
@@ -178,6 +180,45 @@ knowledge`. It writes the one-time credential and database URL to `.env.core-api
    `learn.asafarim.site`), then
    `COMPOSE_PROFILES=core,knowledge IMAGE_TAG=rollback SITE_IMAGE_TAG=rollback DOCS_IMAGE_TAG=rollback CORE_API_IMAGE_TAG=rollback ADMIN_IMAGE_TAG=rollback FLOW_IMAGE_TAG=rollback KNOWLEDGE_IMAGE_TAG=rollback docker compose -p asafarim-os -f deploy/compose.prod.yml rm -sf os-knowledge`.
    The database on `os-postgres` stays.
+
+## analytics.asafarim.site
+
+`os-analytics` is a self-hosted Umami, with its own Postgres `os-analytics-db`: the page-view counts of every tracked
+ASafariM site and app in one dashboard, and the source of the Admin console's **Analytics** page
+([core/analytics/README.md](../core/analytics/README.md)). It is **off until `core/analytics/.env.production.age` is
+committed**. It needs nothing from core-api. Without that file a deploy has no `.env.analytics`, no `analytics`
+profile, no containers, and the published site file is what it was before. With it, the full deploy (never
+`--site-only`) decrypts it into `.env.analytics`, checks the names `core/analytics/.env.production.example` lists,
+starts both containers, waits up to 120 seconds for `/api/heartbeat`, runs `deploy/analytics/bootstrap.mjs` inside
+`os-analytics` (it replaces Umami's default `admin`/`umami` login and creates the websites of
+`deploy/analytics/websites.json`), and only then appends `sites/asafarim-os-analytics.caddy` (last) to the published
+site file. A failed bootstrap stops the deploy before the host is published.
+
+The image is Umami's own (`ghcr.io/umami-software/umami`), pinned to a release and its digest in `compose.prod.yml`:
+no sha to pass, nothing for `redeploy.sh`.
+
+**For the owner, in order:**
+
+1. **DNS.** `dig +short analytics.asafarim.site` answers the same address as `dig +short asafarim.site`.
+2. **The env file.** On your PC, in the repository: `pnpm env:decrypt:production` (the Admin console's env must be
+   there), then `node deploy/analytics/new-env.mjs --admin-email <your email>`. It writes
+   `core/analytics/.env.production` (every value generated; mode 600), adds the read-only account's password to
+   `core/admin/.env.production` as `UMAMI_READER_PASSWORD`, prints only file names, and refuses to overwrite either.
+   Copy `ANALYTICS_ADMIN_PASSWORD` from `core/analytics/.env.production` into your password manager. Then
+   `pnpm env:encrypt:production` and commit **only** `core/analytics/.env.production.age` and
+   `core/admin/.env.production.age`, on a branch, and merge them with a pull request.
+3. **After the automatic deploy:** sign in at <https://analytics.asafarim.site> with your email and that password, and
+   turn on two-factor authentication (Profile). The dashboard lists every website of the `ASafariM` team. The Admin
+   console's **Analytics** tab shows the same numbers per app.
+4. **Check:** `curl -fsS https://analytics.asafarim.site/api/heartbeat` answers `{"ok":true}`, and
+   `curl -fsSI https://analytics.asafarim.site/script.js` answers 200.
+5. **If you change your Umami password** in Umami itself, also put it in `core/analytics/.env.production` as
+   `ANALYTICS_ADMIN_PASSWORD` (decrypt, edit, encrypt, PR). Until then each deploy logs that the bootstrap cannot sign
+   in and changes nothing; analytics keeps running.
+6. **Rollback.** Revert the commit that added `core/analytics/.env.production.age` and let it deploy (the site file
+   loses `analytics.asafarim.site`), then
+   `COMPOSE_PROFILES=analytics IMAGE_TAG=rollback SITE_IMAGE_TAG=rollback DOCS_IMAGE_TAG=rollback CORE_API_IMAGE_TAG=rollback ADMIN_IMAGE_TAG=rollback FLOW_IMAGE_TAG=rollback KNOWLEDGE_IMAGE_TAG=rollback docker compose -p asafarim-os -f deploy/compose.prod.yml rm -sf os-analytics os-analytics-db`.
+   The `os_analytics_pg_data` volume (every page view) stays.
 
 ## The event bus (os-nats)
 

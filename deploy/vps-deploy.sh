@@ -78,6 +78,13 @@
 # writes them), and sets OS_NATS_URL, which compose gives to os-core-api (CORE_API_NATS_URL), os-docs and os-flow
 # (ASAFARIM_NATS_URL). Without that file the deploy is exactly what it was before: no .env.nats, no nats profile, no
 # os-nats, and OS_NATS_URL unset, so all three get an empty address and run without a bus.
+# Analytics (analytics.asafarim.site, os-analytics: self-hosted Umami and its own Postgres os-analytics-db; full mode only):
+# gated on core/analytics/.env.production.age, and independent of core-api: decrypted into .env.analytics,
+# core/analytics/.env.production.example's names checked, both started (profile "analytics"), Umami's /api/heartbeat
+# awaited, then deploy/analytics/bootstrap.mjs run inside os-analytics (it replaces Umami's default admin login and
+# creates the websites in deploy/analytics/websites.json) BEFORE step 7 appends sites/asafarim-os-analytics.caddy (after
+# Flow's and Knowledge's blocks). The image is pinned in deploy/compose.prod.yml and takes no sha. Without that file
+# nothing about analytics changes.
 # asafarim.site cutover: remove the asafarim.site and www.asafarim.site blocks from asafarim-com.caddy first
 # (deploy/README.md); until then step 7's validation refuses the duplicate host and keeps the old config.
 #
@@ -88,7 +95,7 @@ set -euo pipefail
 # replace this very file while bash is still reading it; bash has parsed all of main() by then.
 main() {
   local usage="usage: deploy/vps-deploy.sh <commit> [<image-commit>] [<site-image-commit>] [<docs-image-commit>] [<core-api-image-commit>] [<admin-image-commit>] [<flow-image-commit>] [<knowledge-image-commit>] | --site-only <commit> [<site-image-commit>] [<docs-image-commit>]"
-  local site_only=false with_core_api=false with_admin=false with_flow=false with_knowledge=false with_nats=false
+  local site_only=false with_core_api=false with_admin=false with_flow=false with_knowledge=false with_nats=false with_analytics=false
   if [[ "${1:-}" == "--site-only" ]]; then
     site_only=true
     shift
@@ -285,6 +292,22 @@ main() {
     else
       log "No core/nats/.env.production.age in this commit: the event bus is not part of this deploy."
     fi
+
+    # Analytics joins once its encrypted env is committed. It needs nothing from core-api: its own Postgres, its own
+    # accounts.
+    if [[ -f core/analytics/.env.production.age ]]; then
+      with_analytics=true
+      log "Decrypting core/analytics/.env.production.age..."
+      ( umask 077 && age -d -i .age/key.txt core/analytics/.env.production.age > .env.analytics.tmp ) \
+        || { rm -f .env.analytics.tmp; fatal "age could not decrypt core/analytics/.env.production.age."; }
+      mv -f .env.analytics.tmp .env.analytics
+      chmod 600 .env.analytics
+      log "Checking the analytics environment (names only)..."
+      require_env_vars .env.analytics core/analytics/.env.production.example \
+        || fatal "fill the variables named above in core/analytics/.env.production (node deploy/analytics/new-env.mjs writes them all), re-encrypt it, commit the .age file, and deploy that commit."
+    else
+      log "No core/analytics/.env.production.age in this commit: analytics is not part of this deploy."
+    fi
   fi
   docker network inspect edge_net >/dev/null 2>&1 \
     || fatal "the edge_net network does not exist. The shared edge is not installed on this host."
@@ -300,12 +323,16 @@ main() {
   export ADMIN_IMAGE_TAG="$admin_image_commit"
   export FLOW_IMAGE_TAG="$flow_image_commit"
   export KNOWLEDGE_IMAGE_TAG="$knowledge_image_commit"
+  local profiles=""
   if [[ "$with_core_api" == true ]]; then
-    local profiles=core
+    profiles=core
     [[ "$with_admin" == true ]] && profiles+=",admin"
     [[ "$with_flow" == true ]] && profiles+=",flow"
     [[ "$with_knowledge" == true ]] && profiles+=",knowledge"
     [[ "$with_nats" == true ]] && profiles+=",nats"
+  fi
+  [[ "$with_analytics" == true ]] && profiles+="${profiles:+,}analytics"
+  if [[ -n "$profiles" ]]; then
     export COMPOSE_PROFILES="$profiles"
   else
     unset COMPOSE_PROFILES
@@ -335,7 +362,7 @@ main() {
   else
     log "Checking the compose file..."
     "${compose[@]}" config -q
-    log "Pulling ghcr.io/alisafari-it/asafarim-os:identity-${IMAGE_TAG}, :site-${SITE_IMAGE_TAG} and :docs-${DOCS_IMAGE_TAG}$([[ "$with_core_api" == true ]] && echo ", :core-api-${CORE_API_IMAGE_TAG} and postgres:16-alpine")$([[ "$with_admin" == true ]] && echo ", :admin-${ADMIN_IMAGE_TAG}")$([[ "$with_flow" == true ]] && echo ", :flow-${FLOW_IMAGE_TAG}")$([[ "$with_knowledge" == true ]] && echo ", :knowledge-${KNOWLEDGE_IMAGE_TAG}")$([[ "$with_nats" == true ]] && echo " and nats:2.11-alpine")..."
+    log "Pulling ghcr.io/alisafari-it/asafarim-os:identity-${IMAGE_TAG}, :site-${SITE_IMAGE_TAG} and :docs-${DOCS_IMAGE_TAG}$([[ "$with_core_api" == true ]] && echo ", :core-api-${CORE_API_IMAGE_TAG} and postgres:16-alpine")$([[ "$with_admin" == true ]] && echo ", :admin-${ADMIN_IMAGE_TAG}")$([[ "$with_flow" == true ]] && echo ", :flow-${FLOW_IMAGE_TAG}")$([[ "$with_knowledge" == true ]] && echo ", :knowledge-${KNOWLEDGE_IMAGE_TAG}")$([[ "$with_nats" == true ]] && echo " and nats:2.11-alpine")$([[ "$with_analytics" == true ]] && echo ", Umami and its postgres:16-alpine")..."
     if ! pull_with_retry "${compose[@]}" pull; then
       fatal "the pull failed. If the package is private, run 'docker login ghcr.io' on this host first; if an image does not exist, ${IMAGE_TAG} has no identity image, ${SITE_IMAGE_TAG} no site image, ${DOCS_IMAGE_TAG} no docs image or ${CORE_API_IMAGE_TAG} no core-api image, ${ADMIN_IMAGE_TAG} no admin image, ${FLOW_IMAGE_TAG} no flow image or ${KNOWLEDGE_IMAGE_TAG} no knowledge image (see the 'Identity image', 'Site image', 'Docs image', 'Core API image', 'Admin image', 'Flow image' and 'Knowledge image' workflow runs), or a landing page image pinned in deploy/compose.prod.yml is not published (the 'Site image' run in AliSafari-IT/breinhap, or the 'Landing page image' run in AliSafari-IT/igs-pharma)."
     fi
@@ -440,6 +467,28 @@ main() {
       fi
       log "os-knowledge is ready."
     fi
+
+    if [[ "$with_analytics" == true ]]; then
+      # The first start creates the database and runs Umami's migrations: allow two minutes.
+      log "Waiting for os-analytics's /api/heartbeat..."
+      local analytics_ready=false
+      for _ in $(seq 1 60); do
+        if "${compose[@]}" exec -T os-analytics wget -qO- http://127.0.0.1:3000/api/heartbeat >/dev/null 2>&1; then
+          analytics_ready=true
+          break
+        fi
+        sleep 2
+      done
+      if [[ "$analytics_ready" != true ]]; then
+        fatal "os-analytics did not become ready within 120s. The site was NOT published. Look at: ${compose[*]} logs --tail 50 os-analytics-db os-analytics"
+      fi
+      log "os-analytics is ready."
+      # Before analytics.asafarim.site is public: replaces Umami's default admin login, creates the websites and the
+      # Admin console's read-only account. It prints names and counts, never a password.
+      log "Setting up analytics (deploy/analytics/bootstrap.mjs)..."
+      "${compose[@]}" exec -T os-analytics node /opt/asafarim-analytics/bootstrap.mjs \
+        || fatal "deploy/analytics/bootstrap.mjs failed (see above). analytics.asafarim.site was NOT published."
+    fi
   fi
 
   # os-site (asafarim.site) is static files: ready as soon as nginx answers /healthz.
@@ -507,12 +556,13 @@ main() {
   local site_file=sites/asafarim-os.caddy
   if [[ "$site_only" == true ]]; then
     site_file=sites/asafarim-os-site.caddy
-  elif [[ "$with_flow" == true || "$with_knowledge" == true ]]; then
-    # flow.asafarim.site and learn.asafarim.site only now that their containers run and are ready: the full file with
-    # each one's block appended, Flow's first.
+  elif [[ "$with_flow" == true || "$with_knowledge" == true || "$with_analytics" == true ]]; then
+    # flow.asafarim.site, learn.asafarim.site and analytics.asafarim.site only now that their containers run and are
+    # ready: the full file with each one's block appended, Flow's first, analytics last.
     local -a site_parts=(sites/asafarim-os.caddy)
     [[ "$with_flow" == true ]] && site_parts+=(sites/asafarim-os-flow.caddy)
     [[ "$with_knowledge" == true ]] && site_parts+=(sites/asafarim-os-knowledge.caddy)
+    [[ "$with_analytics" == true ]] && site_parts+=(sites/asafarim-os-analytics.caddy)
     cat "${site_parts[@]}" > .vps-deploy-site.caddy.tmp
     mv -f .vps-deploy-site.caddy.tmp .vps-deploy-site.caddy
     site_file=.vps-deploy-site.caddy
@@ -530,7 +580,7 @@ main() {
   if [[ "$site_only" == true ]]; then
     log "Done. Check: curl -fsSI https://asafarim.site/ && curl -fsS https://docs.asafarim.site/api/health && curl -fsSI https://breinhap.asafarim.site/ && curl -fsSI https://igs.asafarim.site/"
   else
-    log "Done. Check: curl -fsS https://id.asafarim.site/.well-known/openid-configuration && curl -fsSI https://asafarim.site/ && curl -fsS https://docs.asafarim.site/api/health && curl -fsSI https://breinhap.asafarim.site/ && curl -fsSI https://igs.asafarim.site/$([[ "$with_flow" == true ]] && echo " && curl -fsS https://flow.asafarim.site/health/live")$([[ "$with_knowledge" == true ]] && echo " && curl -fsS https://learn.asafarim.site/health/live")"
+    log "Done. Check: curl -fsS https://id.asafarim.site/.well-known/openid-configuration && curl -fsSI https://asafarim.site/ && curl -fsS https://docs.asafarim.site/api/health && curl -fsSI https://breinhap.asafarim.site/ && curl -fsSI https://igs.asafarim.site/$([[ "$with_flow" == true ]] && echo " && curl -fsS https://flow.asafarim.site/health/live")$([[ "$with_knowledge" == true ]] && echo " && curl -fsS https://learn.asafarim.site/health/live")$([[ "$with_analytics" == true ]] && echo " && curl -fsS https://analytics.asafarim.site/api/heartbeat")"
   fi
 }
 
