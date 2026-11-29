@@ -61,6 +61,8 @@ services:
       CORE_API_APP_DB_HOST: qa-os-postgres
       CORE_API_APP_DB_PORT: "5432"
       OS_APP_KNOWLEDGE_UPSTREAM: qa-os-knowledge:3000
+      # The launcher opens apps on QA's host, never the production domain in the installed manifest.
+      CORE_API_APP_URL_TEMPLATE: https://learn.qa.asafarim.site
     volumes:
       - qa_core_api_backups:/var/lib/core-api/backups
     # The admin API for deploy/qa-deploy.sh and deploy/core-api/admin.sh on the VPS: loopback only, and 4021, not

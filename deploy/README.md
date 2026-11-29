@@ -213,18 +213,24 @@ the VPS (`deploy/qa/new-env.mjs`, run in the knowledge image) into `.env.qa.post
    each certificate by itself once the names resolve.
 2. **Deploy**, on the VPS in `/var/repos/asafarim-os` once this commit is there: `bash deploy/qa-deploy.sh`. With no
    arguments it runs the images production runs now. To try newer builds on QA first, pass their three full shas
-   (identity, core-api, knowledge). The first run also installs and activates knowledge in QA's core-api.
+   (identity, core-api, knowledge). The first run also installs and activates knowledge in QA's core-api (a run that stopped halfway picks up there).
 3. **Check:** `curl -fsS https://learn.qa.asafarim.site/health/live` answers `{"ok":true,"app":"knowledge",...}`, and
-   `https://mail.qa.asafarim.site` asks for a login (user `testora`, password = `MP_UI_AUTH` in `.env.qa.mailpit`).
+   `https://mail.qa.asafarim.site` asks for a login (user `testora`; the password is the part of `MP_UI_AUTH` after
+   `testora:` in `.env.qa.mailpit`).
 4. **Testora.** On testora.asafarim.com/run, app "ASafariM · Knowledge", target **QA**: add the secrets
-   `KNOWLEDGE_QA_MAIL_USER` (`testora`) and `KNOWLEDGE_QA_MAIL_PASSWORD` (from `.env.qa.mailpit`).
+   `KNOWLEDGE_QA_MAIL_USER` (`testora`) and `KNOWLEDGE_QA_MAIL_PASSWORD` (the part of `MP_UI_AUTH` after `testora:`).
 5. **An author on QA** (for studio fixtures): sign in once at `https://learn.qa.asafarim.site/studio` as
    `qa-admin@qa.asafarim.site` (the code arrives in Mailpit; any address may sign in on QA, the `knowledge` client is `public` there), copy the account id from `https://id.qa.asafarim.site/account`,
    then `CORE_API_ADMIN_URL=http://127.0.0.1:4021 CORE_API_ENV_FILE=.env.qa.core-api deploy/core-api/admin.sh grant knowledge.author <id>`.
 
+The compose file needs the three image tags even to stop the stack; for `down` any value works:
+`export IMAGE_TAG=x CORE_API_IMAGE_TAG=x KNOWLEDGE_IMAGE_TAG=x` in the shell first.
+
 **Start over** (wipes QA's data, never production's): `docker compose -p asafarim-os-qa -f deploy/compose.qa.yml down -v`,
-then `rm -rf .env.qa.* .qa-certs` and deploy again. **Take QA off the edge:** publish `deploy/rollback.caddy` as
-`asafarim-os-qa` (`bash /var/repos/edge/scripts/edge-deploy-site.sh asafarim-os-qa deploy/rollback.caddy`), then
+then `rm -rf .env.qa.* .qa-certs` and deploy again. **Take QA off the edge and the live Caddy:** publish
+`deploy/rollback.caddy` as `asafarim-os-qa` (`bash /var/repos/edge/scripts/edge-deploy-site.sh asafarim-os-qa deploy/rollback.caddy`).
+Before the edge cutover, also `rm /var/repos/asafarim-com/infra/caddy/sites.local/asafarim-os-qa.caddy` and
+`docker exec asafarim-com-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile`. Then
 `docker compose -p asafarim-os-qa -f deploy/compose.qa.yml down`.
 
 ## analytics.asafarim.site

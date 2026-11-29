@@ -13,9 +13,9 @@
 #   1. secrets: on the first deploy only, deploy/qa/new-env.mjs writes the .env.qa.* files (mode 600, never in git);
 #   2. the mail sink's certificate: on the first deploy only, a self-signed one for qa-mailpit in .qa-certs/;
 #   3. Postgres, core-api, the Redis pair and Mailpit up; core-api's /readyz;
-#   4. first deploy only: QA core-api installs knowledge (its database and credential go into .env.qa.knowledge);
+#   4. until it is done: QA core-api installs knowledge (its database and credential go into .env.qa.knowledge);
 #   5. identity and Knowledge up; identity's /readyz and Knowledge's /health/ready;
-#   6. first deploy only: QA core-api activates knowledge (Knowledge registers on its next try and gets its roles);
+#   6. while it is not active: QA core-api activates knowledge (Knowledge registers on its next try and gets its roles);
 #   7. publish sites/asafarim-os-qa.caddy on the shared edge (and, before the edge cutover, the live Caddy).
 #
 # Production is never touched: other compose project, other volumes, other env files, other core-api port (4021).
@@ -77,8 +77,8 @@ main() {
   done
 
   # 2. The mail sink's certificate. Identity trusts exactly this certificate for qa-mailpit (IDENTITY_SMTP_CA_FILE).
-  # The key is world-readable on purpose: Mailpit runs with no capabilities, so root inside cannot bypass file modes,
-  # and the key protects nothing but the QA mail sink's own STARTTLS.
+  # The key is world-readable on purpose: Mailpit runs with no capabilities, so root inside cannot bypass file modes.
+  # It secures the STARTTLS between QA identity and the QA mail sink, which only ever carries synthetic accounts' codes.
   if [[ ! -f .qa-certs/smtp.pem ]]; then
     log "First QA deploy: making qa-mailpit's certificate..."
     mkdir -p .qa-certs
@@ -109,14 +109,19 @@ main() {
   # 4. First deploy only: install knowledge in QA's core-api.
   local -a admin=(env CORE_API_ADMIN_URL=http://127.0.0.1:4021 CORE_API_ENV_FILE=.env.qa.core-api
     CORE_API_INSTALL_PREFIX=.env.qa.core-api-install- bash deploy/core-api/admin.sh)
-  local first_install=false
+  local install_file=.env.qa.core-api-install-knowledge
   if ! grep -q '^DATABASE_URL=' .env.qa.knowledge; then
-    first_install=true
-    log "Installing knowledge in QA's core-api..."
-    "${admin[@]}" install knowledge >/dev/null
-    grep -E '^(DATABASE_URL|ASAFARIM_REGISTRY_CREDENTIAL)=' .env.qa.core-api-install-knowledge >> .env.qa.knowledge
-    rm -f .env.qa.core-api-install-knowledge
-    grep -q '^DATABASE_URL=' .env.qa.knowledge || fatal "QA core-api's install of knowledge gave no DATABASE_URL."
+    if [[ -f "$install_file" ]]; then
+      # An earlier run installed knowledge but stopped before copying its one-time credential: use that output.
+      log "Using the saved output of an earlier install of knowledge (${install_file})..."
+    else
+      log "Installing knowledge in QA's core-api..."
+      "${admin[@]}" install knowledge >/dev/null
+    fi
+    grep -q '^DATABASE_URL=' "$install_file" && grep -q '^ASAFARIM_REGISTRY_CREDENTIAL=' "$install_file" \
+      || fatal "${install_file} has no DATABASE_URL or ASAFARIM_REGISTRY_CREDENTIAL. Remove knowledge from QA's core-api (or start over) and deploy again."
+    grep -E '^(DATABASE_URL|ASAFARIM_REGISTRY_CREDENTIAL)=' "$install_file" >> .env.qa.knowledge
+    rm -f "$install_file"
   fi
 
   # 5. Identity and Knowledge.
@@ -126,11 +131,18 @@ main() {
   wait_for qa-os-identity http://127.0.0.1:3000/readyz 45 \
     || fatal "qa-os-identity did not become ready within 90s. Nothing was published. Look at: ${compose[*]} logs --tail 50 qa-os-identity"
 
-  # 6. First deploy only: activate knowledge; it registers on its next retry (that creates its roles).
-  if [[ "$first_install" == true ]]; then
-    log "Activating knowledge in QA's core-api..."
-    "${admin[@]}" activate knowledge >/dev/null
-  fi
+  # 6. Activate knowledge while QA core-api says it is installed or inactive (the first deploy, or a run that stopped
+  # before this step); it registers on its next retry, which creates its roles. An active app is left as it is.
+  local state
+  state="$("${admin[@]}" apps | awk '$1 == "knowledge" { print $2 }')"
+  case "$state" in
+    active) ;;
+    installed|inactive)
+      log "Activating knowledge in QA's core-api (it was ${state})..."
+      "${admin[@]}" activate knowledge >/dev/null
+      ;;
+    *) fatal "QA core-api lists knowledge as '${state:-not installed}'. Start over (deploy/README.md, \"learn.qa.asafarim.site\")." ;;
+  esac
   log "Waiting for qa-os-knowledge's /health/ready..."
   wait_for qa-os-knowledge http://127.0.0.1:3000/health/ready 45 \
     || fatal "qa-os-knowledge did not become ready within 90s. Nothing was published. Look at: ${compose[*]} logs --tail 50 qa-os-knowledge"
@@ -143,7 +155,7 @@ main() {
     || fatal "the live Caddy did not take sites/asafarim-os-qa.caddy (see above). The edge has it."
 
   log "Done. Check: curl -fsS https://learn.qa.asafarim.site/health/live && curl -fsS https://id.qa.asafarim.site/.well-known/openid-configuration"
-  log "Mailpit's login for Testora (user testora) is MP_UI_AUTH in .env.qa.mailpit; put it in Testora's QA target secrets."
+  log "Mailpit's login for Testora: user testora, password = the part of MP_UI_AUTH after 'testora:' in .env.qa.mailpit. Put both in Testora's QA target secrets."
 }
 
 main "$@"; exit $?
