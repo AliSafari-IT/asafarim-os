@@ -72,6 +72,12 @@ function fakeUmami({
       state.members.push({ teamId: m[1], userId: data.userId, role: data.role });
       return reply(200, {});
     }
+    if ((m = pathname.match(/^\/api\/teams\/([^/]+)\/users\/([^/]+)$/)) && method === "POST") {
+      const member = state.members.find((x) => x.teamId === m[1] && x.userId === m[2]);
+      if (!member) return reply(404, { error: "not found" });
+      member.role = data.role;
+      return reply(200, {});
+    }
     if ((m = pathname.match(/^\/api\/websites\/([^/]+)$/)) && method === "GET") {
       const w = state.websites.get(m[1]);
       return w ? reply(200, w) : reply(404, { error: "not found" });
@@ -143,6 +149,17 @@ test("a second run changes nothing but the reader's password, which it keeps in 
   assert.equal(state.teams.length, 1);
   assert.equal(state.members.length, 1);
   assert.ok(!state.calls.slice(before).includes("POST /api/websites"));
+});
+
+test("a reader that became a team member (it could change websites) is put back to view-only", async () => {
+  const { state, call } = fakeUmami();
+  await bootstrap({ call, settings: SETTINGS, registry });
+  state.members[0].role = "team-member";
+  const lines = [];
+  await bootstrap({ call, settings: SETTINGS, registry, log: (l) => lines.push(l) });
+  assert.equal(state.members[0].role, "team-view-only");
+  assert.equal(state.members.length, 1);
+  assert.match(lines.join("\n"), /view-only again/);
 });
 
 test("a website added to the registry later is created; one that exists outside the team is left alone", async () => {
