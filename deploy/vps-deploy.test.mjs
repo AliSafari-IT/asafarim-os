@@ -1560,7 +1560,7 @@ test("without core/analytics/.env.production.age: no analytics env, no analytics
     assert.ok(!r.calls.some((c) => /^profiles=\S*analytics/.test(c)), "the analytics profile is off");
     assert.equal(r.envAnalyticsWritten, false);
     assert.equal(r.liveSite, site);
-    assert.doesNotMatch(r.liveSite ?? "", /analytics\.asafarim\.site/);
+    assert.doesNotMatch(r.liveSite ?? "", /^analytics\.asafarim\.site \{/m);
   }
 });
 

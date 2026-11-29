@@ -26,6 +26,11 @@ async function whoami(page: Page, me: object = { signedIn: false }) {
 
 test.beforeEach(async ({ page }) => {
   await whoami(page);
+  // The Umami tracker (analytics.asafarim.site), answered here: the test never counts a page view, and
+  // never depends on that host answering.
+  await page.route("https://analytics.asafarim.site/**", (route) =>
+    route.fulfill({ status: 200, contentType: "text/javascript", body: "" }),
+  );
 });
 
 function collectErrors(page: Page): string[] {
