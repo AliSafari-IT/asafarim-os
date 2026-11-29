@@ -1665,7 +1665,7 @@ test("deploy/analytics/new-env.mjs fills the analytics example, gives the Admin 
     const analyticsFile = path.join(dir, "analytics.env");
     const adminFile = path.join(dir, "admin.env");
     assert.match(writeEnv({ adminEmail: "o@example.com", analyticsFile, adminFile }), /does not exist/);
-    assert.equal(existsSync(analyticsFile), false);
+    assert.throws(() => readFileSync(analyticsFile), { code: "ENOENT" }, "nothing written");
     writeFileSync(adminFile, "AUTH_SECRET=x");
     assert.match(writeEnv({ analyticsFile, adminFile }), /--admin-email/);
     assert.equal(writeEnv({ adminEmail: "o@example.com", analyticsFile, adminFile }), undefined);
