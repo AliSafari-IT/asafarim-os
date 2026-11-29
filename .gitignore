@@ -42,3 +42,6 @@ playwright-report/
 .age/*
 !.age/key.pub
 # --- end envage ---
+
+# The QA stack's mail-sink certificate (deploy/qa-deploy.sh makes it on the VPS)
+.qa-certs/

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { SmtpError, addressOf, buildMessage } from "@asafarim/smtp";
 import { createServer, type Socket } from "node:net";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { decodeCbor } from "../src/cbor.ts";
 import { ConfigError, parseLocalLogin } from "../src/config.ts";
 import { maskEmail, normalizeEmail } from "../src/email.ts";
@@ -269,6 +272,23 @@ describe("local sign-in config", () => {
     expect(parseLocalLogin({ ...base, IDENTITY_SMTP_PORT: "587" }, { local: false }).email).toMatchObject({
       mailer: { smtp: { security: "starttls" } },
     });
+  });
+
+  it("trusts a private CA for the mail server from IDENTITY_SMTP_CA_FILE, and refuses a file that is not PEM", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "identity-ca-"));
+    const pem = path.join(dir, "ca.pem");
+    writeFileSync(pem, "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n");
+    const c = parseLocalLogin({ ...base, IDENTITY_SMTP_CA_FILE: pem }, { local: false });
+    expect(c.email).toMatchObject({ mailer: { smtp: { ca: expect.stringContaining("BEGIN CERTIFICATE") } } });
+    expect(parseLocalLogin(base, { local: false }).email).not.toMatchObject({
+      mailer: { smtp: { ca: expect.anything() } },
+    });
+    const junk = path.join(dir, "junk.txt");
+    writeFileSync(junk, "not a certificate");
+    expect(() => parseLocalLogin({ ...base, IDENTITY_SMTP_CA_FILE: junk }, { local: false })).toThrow(/PEM/);
+    expect(() =>
+      parseLocalLogin({ ...base, IDENTITY_SMTP_CA_FILE: path.join(dir, "missing.pem") }, { local: false }),
+    ).toThrow(/could not be read/);
   });
 
   it("keeps the first version's IDENTITY_LOGIN_METHOD=sms meaning SMS only", () => {

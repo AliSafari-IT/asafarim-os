@@ -1,0 +1,241 @@
+# The QA copy of ASafariM Knowledge (learn.qa.asafarim.site) and the services it signs in and registers with
+# (id.qa.asafarim.site, a core-api of its own), plus a mail sink (mail.qa.asafarim.site). Compose project
+# `asafarim-os-qa`, next to production's `asafarim-os` on the same VPS: it shares NOTHING with production but the
+# edge's network and the images. Its own Postgres, its own Redis, its own identity with its own accounts, its own
+# secrets (generated on the VPS by deploy/qa-deploy.sh, never in git). No email leaves it: identity's codes land in
+# qa-os-mailpit. Testora runs every fixture here, including the ones that create and change data
+# (asafarim-platform, "QA" targets). The owner deploys it with deploy/qa-deploy.sh; see deploy/README.md,
+# "learn.qa.asafarim.site".
+#
+# Cookies: every auth cookie in this stack is host-only (identity's on id.qa…, Knowledge's on learn.qa…), so a
+# production session cookie never reaches a QA host and the reverse; only the theme and locale cookies are shared
+# across *.asafarim.site, and those hold no identity.
+#
+# Paths here are relative to THIS file (deploy/), not to the repository root.
+name: asafarim-os-qa
+
+services:
+  qa-os-postgres:
+    # The QA stack's only Postgres: core-api's `core` database, identity's own `identity` database (local sign-in), and
+    # one database per installed app (core-api's provisioner creates Knowledge's). Never production's os-postgres.
+    image: postgres:16-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.5
+    # POSTGRES_PASSWORD, CORE_API_DB_PASSWORD and IDENTITY_DB_PASSWORD, written by deploy/qa-deploy.sh.
+    env_file:
+      - ../.env.qa.postgres
+    volumes:
+      - qa_pg_data:/var/lib/postgresql/data
+      # First start only (an empty volume): core-api's role and database, then identity's.
+      - ./core-api/initdb/10-core.sh:/docker-entrypoint-initdb.d/10-core.sh:ro
+      - ./qa/initdb/20-identity.sh:/docker-entrypoint-initdb.d/20-identity.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "core"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - qa_core
+
+  qa-os-core-api:
+    image: ghcr.io/alisafari-it/asafarim-os:core-api-${CORE_API_IMAGE_TAG:?set CORE_API_IMAGE_TAG to the core-api image's commit sha}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 256m
+    cpus: 0.5
+    depends_on:
+      qa-os-postgres:
+        condition: service_healthy
+    env_file:
+      - ../.env.qa.core-api
+    environment:
+      CORE_API_IDENTITY_ISSUER: https://id.qa.asafarim.site
+      CORE_API_APP_DB_HOST: qa-os-postgres
+      CORE_API_APP_DB_PORT: "5432"
+      OS_APP_KNOWLEDGE_UPSTREAM: qa-os-knowledge:3000
+      # The launcher opens apps on QA's host, never the production domain in the installed manifest.
+      CORE_API_APP_URL_TEMPLATE: https://learn.qa.asafarim.site
+    volumes:
+      - qa_core_api_backups:/var/lib/core-api/backups
+    # The admin API for deploy/qa-deploy.sh and deploy/core-api/admin.sh on the VPS: loopback only, and 4021, not
+    # production's 4020.
+    ports:
+      - "127.0.0.1:4021:4020"
+    networks:
+      qa_core:
+        aliases:
+          - qa-os-core-api
+
+  qa-os-redis:
+    # Identity's sessions and grants.
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "32mb", "--maxmemory-policy", "noeviction"]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    cpus: 0.25
+    volumes:
+      - qa_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - qa_net
+
+  qa-os-session-redis:
+    # Knowledge's sessions (AUTH_SESSION_REDIS_URL).
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "32mb", "--maxmemory-policy", "noeviction"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    user: "999:999"
+    mem_limit: 64m
+    cpus: 0.25
+    volumes:
+      - qa_session_data:/data
+    networks: [qa_core]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  qa-os-mailpit:
+    # Every email the QA stack sends ends here and nowhere else: identity's sign-in codes for the synthetic accounts.
+    # SMTP on 1025 with STARTTLS required (identity refuses plain SMTP to a non-loopback host), on a certificate
+    # deploy/qa-deploy.sh makes; identity trusts exactly that certificate (IDENTITY_SMTP_CA_FILE). The web UI and API
+    # (8025) are behind basic auth, published as mail.qa.asafarim.site so Testora can read a code.
+    image: axllent/mailpit:v1.21
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 128m
+    cpus: 0.25
+    env_file:
+      - ../.env.qa.mailpit
+    environment:
+      MP_SMTP_TLS_CERT: /certs/smtp.pem
+      MP_SMTP_TLS_KEY: /certs/smtp.key
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "false"
+      MP_MAX_MESSAGES: "2000"
+      MP_DATABASE: /data/mailpit.db
+    volumes:
+      - ../.qa-certs:/certs:ro
+      - qa_mail_data:/data
+    networks:
+      edge_net:
+        aliases:
+          - qa-os-mailpit
+      qa_net:
+        aliases:
+          - qa-mailpit
+
+  qa-os-identity:
+    image: ghcr.io/alisafari-it/asafarim-os:identity-${IMAGE_TAG:?set IMAGE_TAG to the identity image's commit sha}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 128m
+    cpus: 0.5
+    depends_on:
+      qa-os-postgres:
+        condition: service_healthy
+      qa-os-redis:
+        condition: service_healthy
+    # Local sign-in (email codes into qa-os-mailpit), its own `identity` database, its own keys: written by
+    # deploy/qa-deploy.sh. QA's accounts are synthetic and exist only here.
+    env_file:
+      - ../.env.qa.identity
+    environment:
+      IDENTITY_ISSUER: https://id.qa.asafarim.site
+      IDENTITY_CLIENTS_FILE: /etc/identity/clients.json
+      IDENTITY_REDIS_URL: redis://qa-os-redis:6379/3
+      IDENTITY_LOGIN_METHOD: local
+      IDENTITY_SIGN_IN_METHODS: email
+      IDENTITY_HOME_URL: https://learn.qa.asafarim.site/
+      IDENTITY_SMTP_HOST: qa-mailpit
+      IDENTITY_SMTP_PORT: "1025"
+      IDENTITY_SMTP_SECURITY: starttls
+      IDENTITY_SMTP_FROM: ASafariM QA <no-reply@qa.asafarim.site>
+      IDENTITY_SMTP_CA_FILE: /etc/identity/smtp-ca.pem
+    volumes:
+      - ./qa/clients.json:/etc/identity/clients.json:ro
+      - ../.qa-certs/smtp.pem:/etc/identity/smtp-ca.pem:ro
+    networks:
+      edge_net:
+        aliases:
+          - qa-os-identity
+      qa_net:
+      qa_core:
+
+  qa-os-knowledge:
+    image: ghcr.io/alisafari-it/asafarim-os:knowledge-${KNOWLEDGE_IMAGE_TAG:?set KNOWLEDGE_IMAGE_TAG to the knowledge image's commit sha}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+      - /app/apps/knowledge/.next/cache:size=32m,uid=1000,gid=1000
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 256m
+    cpus: 0.5
+    # AUTH_SECRET, OIDC_CLIENT_SECRET and ENGAGEMENT_SALT from deploy/qa-deploy.sh, then DATABASE_URL and
+    # ASAFARIM_REGISTRY_CREDENTIAL from QA core-api's install of knowledge (the deploy does that too, once).
+    env_file:
+      - ../.env.qa.knowledge
+    environment:
+      AUTH_SESSION_REDIS_URL: redis://qa-os-session-redis:6379/0
+      HOSTNAME: 0.0.0.0
+      ASAFARIM_APP_ID: knowledge
+      OIDC_ISSUER: https://id.qa.asafarim.site
+      CORE_API_URL: http://qa-os-core-api:4020
+    depends_on:
+      - qa-os-session-redis
+      - qa-os-core-api
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health/live"]
+      interval: 30s
+      timeout: 3s
+      start_period: 20s
+      retries: 3
+    networks:
+      edge_net:
+        aliases:
+          - qa-os-knowledge
+      qa_core:
+
+networks:
+  edge_net:
+    external: true
+    name: edge_net
+  # identity, its Redis and the mail sink.
+  qa_net:
+  # core-api, Postgres, identity (its database), Knowledge and its session Redis.
+  qa_core:
+
+volumes:
+  qa_pg_data:
+  qa_core_api_backups:
+  qa_redis_data:
+  qa_session_data:
+  qa_mail_data:
