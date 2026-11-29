@@ -3,6 +3,9 @@
     {
       "path": ".",
     },
+    {
+      "path": "..",
+    },
   ],
   "settings": {
     "chat.tools.terminal.autoApprove": {
