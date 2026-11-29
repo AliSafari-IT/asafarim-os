@@ -208,6 +208,8 @@ describe("analyticsApi", () => {
     expect(r.previous.pageviews).toBe(2);
     const q = new URL(asked).searchParams;
     expect(q.get("compare")).toBe("prev");
-    expect(Number(q.get("endAt")) - Number(q.get("startAt"))).toBe(86_400_000);
+    // From the first hour of the chart (13:00 the day before) to now, never later.
+    expect(Number(q.get("startAt"))).toBe(Date.UTC(2026, 10, 28, 13));
+    expect(Number(q.get("endAt"))).toBe(Date.UTC(2026, 10, 29, 12));
   });
 });

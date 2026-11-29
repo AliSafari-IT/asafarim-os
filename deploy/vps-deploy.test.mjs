@@ -1689,3 +1689,23 @@ test("deploy/analytics/new-env.mjs fills the analytics example, gives the Admin 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("deploy/analytics/new-env.mjs: a failed append to the Admin env leaves both files as they were", async () => {
+  const { writeEnv } = await import("./analytics/new-env.mjs");
+  const dir = mkdtempSync(path.join(tmpdir(), "analytics-new-env-"));
+  try {
+    const analyticsFile = path.join(dir, "analytics.env");
+    const adminFile = path.join(dir, "admin.env");
+    writeFileSync(adminFile, "AUTH_SECRET=x");
+    const fs = {
+      writeSync: () => {
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      },
+    };
+    assert.throws(() => writeEnv({ adminEmail: "o@example.com", analyticsFile, adminFile, fs }), /disk full/);
+    assert.equal(readFileSync(adminFile, "utf8"), "AUTH_SECRET=x");
+    assert.throws(() => readFileSync(analyticsFile), { code: "ENOENT" }, "the analytics env is removed again");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -19,7 +19,12 @@ const SETTINGS = {
 };
 
 /** A fake Umami: users, teams, team members and websites, as `fetch`. */
-function fakeUmami({ adminRenamed = false, adminPassword = SETTINGS.adminPassword } = {}) {
+function fakeUmami({
+  adminRenamed = false,
+  adminPassword = SETTINGS.adminPassword,
+  twoFactor = false,
+  loginStatus,
+} = {}) {
   const state = {
     users: new Map([
       [
@@ -47,7 +52,10 @@ function fakeUmami({ adminRenamed = false, adminPassword = SETTINGS.adminPasswor
     const data = body ? JSON.parse(body) : {};
     state.calls.push(`${method} ${pathname}`);
     if (method === "POST" && pathname === "/api/auth/login") {
+      if (loginStatus) return reply(loginStatus, { error: "database" });
       const user = [...state.users.values()].find((u) => u.username === data.username && u.password === data.password);
+      if (user && twoFactor && user.username === SETTINGS.adminUsername)
+        return reply(200, { requiresTwoFactor: true, partialToken: "partial" });
       return user ? reply(200, { token: tokenFor(user.id), user: { id: user.id } }) : reply(401, { error: "no" });
     }
     const me = userFor(headers);
@@ -161,6 +169,26 @@ test("a password changed in Umami: it says so and changes nothing", async () => 
   assert.equal(state.websites.size, 0);
   assert.match(lines.join("\n"), /ANALYTICS_ADMIN_PASSWORD/);
   assert.doesNotMatch(lines.join("\n"), /changed-in-the-ui|password-123/);
+});
+
+test("two-factor on the owner's account: it says so, changes nothing, and never gets around it", async () => {
+  const { state, call } = fakeUmami({ adminRenamed: true, twoFactor: true });
+  const lines = [];
+  const r = await bootstrap({ call, settings: SETTINGS, registry, log: (l) => lines.push(l) });
+  assert.equal(r.signedIn, false);
+  assert.equal(r.twoFactor, true);
+  assert.equal(state.websites.size, 0);
+  assert.ok(!state.calls.some((c) => c !== "POST /api/auth/login"), state.calls.join("\n"));
+  assert.match(lines.join("\n"), /two-factor/);
+});
+
+test("a sign-in Umami can't answer (HTTP 500) stops the deploy instead of passing for a gone default login", async () => {
+  const { state, call } = fakeUmami({ loginStatus: 500 });
+  await assert.rejects(
+    bootstrap({ call, settings: SETTINGS, registry }),
+    (e) => e instanceof BootstrapError && /HTTP 500/.test(e.message),
+  );
+  assert.equal(state.websites.size, 0);
 });
 
 test("settingsFrom names what is missing, never a value, and refuses short passwords", () => {

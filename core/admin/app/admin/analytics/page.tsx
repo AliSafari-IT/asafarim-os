@@ -73,6 +73,8 @@ export default async function AnalyticsPage({
     sites = await api.websites();
     focus = sites.find((s) => s.id === params.site);
     const scope = focus ? [focus] : sites;
+    // Each site's list is cut by Umami: with all apps, take more per site so the added-up top 10 is right.
+    const perSite = focus ? 10 : 100;
     const [statRows, series, topPages, topReferrers, extra] = await Promise.all([
       Promise.all(
         sites.map(async (site) => {
@@ -83,10 +85,13 @@ export default async function AnalyticsPage({
       Promise.all(scope.map((s) => api.series(s.id, period, now))),
       Promise.all(
         scope.map(async (s) =>
-          (await api.top(s.id, "path", period, now)).map((p) => ({ x: focus ? p.x : `${s.domain}${p.x}`, y: p.y })),
+          (await api.top(s.id, "path", period, now, perSite)).map((p) => ({
+            x: focus ? p.x : `${s.domain}${p.x}`,
+            y: p.y,
+          })),
         ),
       ),
-      Promise.all(scope.map((s) => api.top(s.id, "referrer", period, now))),
+      Promise.all(scope.map((s) => api.top(s.id, "referrer", period, now, perSite))),
       focus
         ? Promise.all([api.top(focus.id, "country", period, now), api.top(focus.id, "browser", period, now)])
         : Promise.resolve([[], []] as Point[][]),

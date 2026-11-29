@@ -17,8 +17,9 @@ production env example; the pieces are:
 
 - **The owner (super admin)** signs in at `https://analytics.asafarim.site` with `ANALYTICS_ADMIN_USERNAME` (an email
   address) and `ANALYTICS_ADMIN_PASSWORD`. That is Umami's own admin account: every website, every report, user
-  management. Umami's free edition has no single sign-on, so it is a separate password; turn on two-factor
-  authentication in Umami's profile settings.
+  management. Umami's free edition has no single sign-on, so it is a separate password. Two-factor authentication (Umami's
+  profile settings) is supported, but while it is on a deploy can't add websites or update the read-only password:
+  it says so in the deploy log and changes nothing (deploy/README.md, "analytics.asafarim.site").
 - **The Admin console** reads with `os-admin-reader`, a **view-only** Umami account that is a view-only member of the
   `ASafariM` team. It can read the statistics of the team's websites and nothing else: it cannot create, change or
   delete anything, and cannot see users. Its password is `UMAMI_READER_PASSWORD` in the console's env.
