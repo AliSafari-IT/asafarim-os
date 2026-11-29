@@ -21,7 +21,7 @@ production env example; the pieces are:
   profile settings) is supported, but while it is on a deploy can't add websites or update the read-only password:
   it says so in the deploy log and changes nothing (deploy/README.md, "analytics.asafarim.site").
 - **The Admin console** reads with `os-admin-reader`, a **view-only** Umami account that is a view-only member of the
-  `ASafariM` team. It can read the statistics of the team's websites and nothing else: it cannot create, change or
+  `ASafariM.SITE` team. It can read the statistics of the team's websites and nothing else: it cannot create, change or
   delete anything, and cannot see users. Its password is `UMAMI_READER_PASSWORD` in the console's env.
 - **Visitors' browsers** load `https://analytics.asafarim.site/script.js` and post to
   `https://analytics.asafarim.site/api/send`. Umami sets no cookie and stores no IP address.

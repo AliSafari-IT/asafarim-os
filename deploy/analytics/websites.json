@@ -1,6 +1,6 @@
 {
   "$comment": "Every website on analytics.asafarim.site (self-hosted Umami). The ids are fixed here and created with these exact ids by deploy/analytics/bootstrap.mjs, so each app's tracker can carry its id in code. A website id is public (it is in every page's HTML). Add an app: a new entry with a fresh uuid, then use the same id in that app's tracker. See core/analytics/README.md.",
-  "team": "ASafariM",
+  "team": "ASafariM.SITE",
   "readerUserId": "6ea7947c-2a04-4129-be84-22242301ca99",
   "readerUsername": "os-admin-reader",
   "websites": [
