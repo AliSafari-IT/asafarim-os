@@ -1,0 +1,21 @@
+# analytics.asafarim.site: self-hosted Umami at os-analytics:3000 (core/analytics). NOT a site file of its own: the full
+# deploy (deploy/vps-deploy.sh) appends this block to sites/asafarim-os.caddy (after Flow's and Knowledge's, when they
+# are deployed too), and publishes the result under the same edge site name (asafarim-os), ONLY when the commit has
+# core/analytics/.env.production.age, os-analytics answers its heartbeat and deploy/analytics/bootstrap.mjs has
+# replaced Umami's default admin login. Without that file the published site file is what it was before.
+#
+# Two kinds of visitors: every tracked site's browsers (GET /script.js, POST /api/send, from any origin; Umami sends
+# its own CORS headers) and the owner signing in to the dashboard. Not indexed. No Content-Security-Policy here: Umami
+# is a Next.js app whose pages need their inline scripts, and an edge CSP under `defer` would replace its own headers.
+analytics.asafarim.site {
+  header {
+    defer
+    Strict-Transport-Security "max-age=31536000"
+    X-Content-Type-Options nosniff
+    Referrer-Policy strict-origin-when-cross-origin
+    X-Robots-Tag "noindex, nofollow"
+    -Server
+    -X-Powered-By
+  }
+  reverse_proxy os-analytics:3000
+}

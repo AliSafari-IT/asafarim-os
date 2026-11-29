@@ -89,14 +89,14 @@ describe("renderPage", () => {
       '<script src="/theme.js">',
       '<script src="/selector.js" defer>',
       '<script src="/session.js" defer>',
-      '<script src="https://cloud.umami.is/script.js" data-website-id="e7efaf01-0f6e-466a-98d5-05cd9bf580e5" data-domains="asafarim.site" defer>',
+      '<script src="https://analytics.asafarim.site/script.js" data-website-id="326c4ac9-76a0-4e3a-ba0f-7c90306b2232" data-domains="asafarim.site" defer>',
     ]);
     expect(html.replace(/<script type="application\/ld\+json">[^<]*<\/script>/, "")).not.toMatch(
       /<script[^>]*>[^<]|\sstyle=|<style|\son[a-z]+=/i,
     );
     for (const [, url] of html.matchAll(/(?:src|href)="(https?:[^"]+)"/g)) {
       expect(url).toMatch(
-        /^https:\/\/(cloud\.umami\.is|github\.com|asafarim\.com|igs-pharma\.be|(?:management\.)?breinhap\.com|((docs|flow|learn|id|breinhap|igs|observatory)\.)?asafarim\.site)\//,
+        /^https:\/\/(github\.com|asafarim\.com|igs-pharma\.be|(?:management\.)?breinhap\.com|((docs|flow|learn|id|breinhap|igs|observatory|analytics)\.)?asafarim\.site)\//,
       );
     }
     // Stylesheets and icon are this origin's own; only the canonical and language links name a full URL.

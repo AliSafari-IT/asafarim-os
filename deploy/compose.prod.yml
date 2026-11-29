@@ -368,6 +368,11 @@ services:
       OIDC_ISSUER: https://id.asafarim.site
       # Every page and action calls core-api's admin API as the signed-in administrator (ID token as Bearer).
       CORE_API_URL: http://os-core-api:4020
+      # The Analytics page (core/analytics/README.md): Umami's API on edge_net, read with the view-only account whose
+      # password is UMAMI_READER_PASSWORD in .env.admin. Without that password, or while os-analytics is not deployed,
+      # the page says analytics is not connected; nothing else changes.
+      UMAMI_API_URL: http://os-analytics:3000
+      UMAMI_DASHBOARD_URL: https://analytics.asafarim.site
     depends_on:
       - os-session-redis
       - os-core-api
@@ -489,6 +494,79 @@ services:
       # core-api and the app's own database (os-postgres). Not os_net: Knowledge never reaches identity's Redis.
       os_core:
 
+  os-analytics-db:
+    # analytics.asafarim.site's OWN Postgres (never os-postgres, never the platform's): Umami's page views and its
+    # accounts. Its own "analytics" profile, which deploy/vps-deploy.sh turns on once core/analytics/.env.production.age
+    # is committed: without it the env_file below would not exist, and a deploy is what it was before. Only on
+    # os_analytics: nothing but os-analytics reaches it.
+    image: postgres:16-alpine
+    profiles: [analytics]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.5
+    # POSTGRES_PASSWORD, decrypted from core/analytics/.env.production.age by deploy/vps-deploy.sh.
+    env_file:
+      - ../.env.analytics
+    environment:
+      POSTGRES_USER: umami
+      POSTGRES_DB: umami
+    volumes:
+      - os_analytics_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "umami", "-d", "umami"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - os_analytics
+
+  os-analytics:
+    # analytics.asafarim.site: self-hosted Umami, the page-view counts of every ASafariM site and app in one place
+    # (core/analytics/README.md). The upstream image, pinned to a release AND its digest: a moved tag can never change
+    # what runs. To upgrade, change both in a PR (the new digest is on the release's package page). Its first start
+    # runs Umami's database migrations; deploy/vps-deploy.sh then runs deploy/analytics/bootstrap.mjs inside this
+    # container (mounted below) before analytics.asafarim.site is published.
+    image: ghcr.io/umami-software/umami:3.5.0@sha256:b64f40400d77bcadd39cf5c62a1e368c99524ca442024f96e1133355a19a5dbc
+    profiles: [analytics]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 384m
+    cpus: 0.5
+    # APP_SECRET and DATABASE_URL for Umami; ANALYTICS_ADMIN_* and ANALYTICS_READER_PASSWORD for the bootstrap
+    # (core/analytics/.env.production.example).
+    env_file:
+      - ../.env.analytics
+    environment:
+      HOSTNAME: 0.0.0.0
+      # The edge's Caddy is the only proxy in front, on a private docker network: trust its X-Forwarded-For hop and
+      # nothing a client sends before it.
+      TRUSTED_PROXIES: private
+      # No phoning home: no telemetry, no update check.
+      DISABLE_TELEMETRY: "1"
+      DISABLE_UPDATES: "1"
+    volumes:
+      - ./analytics:/opt/asafarim-analytics:ro
+    depends_on:
+      os-analytics-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/heartbeat"]
+      interval: 30s
+      timeout: 3s
+      start_period: 60s
+      retries: 3
+    networks:
+      edge_net:
+        # Unique on the shared edge_net; sites/asafarim-os-analytics.caddy proxies analytics.asafarim.site to it, and
+        # the Admin console (on edge_net too) reads its API here.
+        aliases:
+          - os-analytics
+      os_analytics:
+
 networks:
   # The shared edge's network, created with the edge. identity joins it to be reachable by the edge's Caddy.
   edge_net:
@@ -504,6 +582,8 @@ networks:
   # os-knowledge).
   # identity and os-redis are not on it.
   os_core:
+  # os-analytics and its own Postgres, and nothing else.
+  os_analytics:
 
 volumes:
   os_session_data:
@@ -511,3 +591,4 @@ volumes:
   os_pg_data:
   os_core_api_backups:
   os_nats_data:
+  os_analytics_pg_data:

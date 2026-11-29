@@ -352,13 +352,13 @@ function renderApps(progress: Progress, t: SiteText): string {
 }
 
 /**
- * Umami Cloud page-view counting (the shared "ASafariM" website in Umami's EU region). Cookie-less; the
- * tracker posts to gateway.umami.is, which is why the CSP allows that origin. `data-domains` keeps
- * local and CI runs of the built page from counting.
+ * Page-view counting by our own Umami at analytics.asafarim.site (the "ASafariM OS" website of
+ * deploy/analytics/websites.json). Cookie-less; the tracker loads from and posts to that origin, which is
+ * why the CSP allows it. `data-domains` keeps local and CI runs of the built page from counting.
  */
 export const UMAMI = {
-  script: "https://cloud.umami.is/script.js",
-  websiteId: "e7efaf01-0f6e-466a-98d5-05cd9bf580e5",
+  script: "https://analytics.asafarim.site/script.js",
+  websiteId: "326c4ac9-76a0-4e3a-ba0f-7c90306b2232",
   domains: "asafarim.site",
 } as const;
 

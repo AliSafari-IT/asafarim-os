@@ -11,7 +11,7 @@
 # The OS landing page (#70): static files from os-site:8080 (core/site). Its one script and stylesheet
 # are this origin's own, and the script only asks identity who is signed in (session.js -> /whoami), so
 # the CSP allows this origin's script, stylesheet and images, and connections to identity. The one
-# exception is Umami Cloud page-view counting: its script from cloud.umami.is, posting to gateway.umami.is. The
+# exception is page-view counting by our own Umami: its script from, and its posts to, analytics.asafarim.site. The
 # container sends the same headers itself (core/site/nginx.conf; deploy/compose.prod.test.mjs checks
 # that the two CSPs match); `defer` makes the edge's values replace the upstream's instead of
 # sending each header twice.
@@ -21,7 +21,7 @@ asafarim.site {
     Strict-Transport-Security "max-age=31536000"
     X-Content-Type-Options nosniff
     Referrer-Policy strict-origin-when-cross-origin
-    Content-Security-Policy "default-src 'none'; script-src 'self' https://cloud.umami.is; style-src 'self'; img-src 'self'; connect-src https://id.asafarim.site https://gateway.umami.is; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    Content-Security-Policy "default-src 'none'; script-src 'self' https://analytics.asafarim.site; style-src 'self'; img-src 'self'; connect-src https://id.asafarim.site https://analytics.asafarim.site; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     -Server
   }
   reverse_proxy os-site:8080

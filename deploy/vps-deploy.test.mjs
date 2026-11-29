@@ -6,10 +6,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  closeSync,
   cpSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -35,6 +38,7 @@ const adminExample = path.join(root, "core", "admin", ".env.production.example")
 const flowExample = path.join(root, "apps", "flow", ".env.production.example");
 const knowledgeExample = path.join(root, "apps", "knowledge", ".env.production.example");
 const natsExample = path.join(root, "core", "nats", ".env.production.example");
+const analyticsExample = path.join(root, "core", "analytics", ".env.production.example");
 
 /** Run require_env_vars on two fixture files; returns { status, output } with stdout and stderr together. */
 function check(envText, exampleText) {
@@ -349,6 +353,9 @@ function runDeploy(
     knowledgeEnvEmpty = false,
     natsEnv = false,
     natsEnvEmpty = false,
+    analyticsEnv = false,
+    analyticsEnvEmpty = false,
+    bootstrapFails = false,
     coreApiNatsMissing = false,
     pullFails = 0,
     pullAttempts = "",
@@ -371,6 +378,7 @@ function runDeploy(
       "sites/asafarim-os-site.caddy",
       "sites/asafarim-os-flow.caddy",
       "sites/asafarim-os-knowledge.caddy",
+      "sites/asafarim-os-analytics.caddy",
       "core/identity/.env.production.example",
       "apps/docs/.env.production.example",
       "core/core-api/.env.production.example",
@@ -378,6 +386,7 @@ function runDeploy(
       "apps/flow/.env.production.example",
       "apps/knowledge/.env.production.example",
       "core/nats/.env.production.example",
+      "core/analytics/.env.production.example",
     ]) {
       cpSync(path.join(root, file), path.join(repo, file), { recursive: true });
     }
@@ -395,6 +404,7 @@ function runDeploy(
     if (flowEnv) writeFileSync(path.join(repo, "apps/flow/.env.production.age"), "stand-in ciphertext\n");
     if (knowledgeEnv) writeFileSync(path.join(repo, "apps/knowledge/.env.production.age"), "stand-in ciphertext\n");
     if (natsEnv) writeFileSync(path.join(repo, "core/nats/.env.production.age"), "stand-in ciphertext\n");
+    if (analyticsEnv) writeFileSync(path.join(repo, "core/analytics/.env.production.age"), "stand-in ciphertext\n");
     const fill = (example) =>
       readFileSync(example, "utf8")
         .match(/^[A-Z][A-Z0-9_]*(?==)/gm)
@@ -424,6 +434,9 @@ function runDeploy(
       `elif [[ "$*" == *core/nats/* ]]; then`,
       `  [[ -n "$NATS_ENV_EMPTY" ]] && exit 0`,
       fill(natsExample),
+      `elif [[ "$*" == *core/analytics/* ]]; then`,
+      `  [[ -n "$ANALYTICS_ENV_EMPTY" ]] && exit 0`,
+      fill(analyticsExample),
       `else`,
       fill(realExample),
       `fi`,
@@ -445,6 +458,7 @@ function runDeploy(
           // What the bus address was when the stack was started (compose reads OS_NATS_URL; unset = empty).
           `  "compose "*" up "*) echo "natsurl=\${OS_NATS_URL-unset}" >> "$CALLS" ;;`,
           `  *"ps -q identity"*) printf '%s' "$IDENTITY_RUNNING" ;;`,
+          `  *"exec -T os-analytics node "*) [[ -n "$BOOTSTRAP_FAILS" ]] && exit 1 ;;`,
           `  "ps -q --filter label=com.docker.compose.project=asafarim-com"*) printf '%s\\n' "$LIVE_ID" ;;`,
           `  "compose -p edge ps -q caddy") printf '%s\\n' "$EDGE_ID" ;;`,
           `  "inspect -f {{range"*) echo "$LIVE_NETWORKS" ;;`,
@@ -484,6 +498,8 @@ function runDeploy(
         FLOW_ENV_EMPTY: flowEnvEmpty ? "1" : "",
         KNOWLEDGE_ENV_EMPTY: knowledgeEnvEmpty ? "1" : "",
         NATS_ENV_EMPTY: natsEnvEmpty ? "1" : "",
+        ANALYTICS_ENV_EMPTY: analyticsEnvEmpty ? "1" : "",
+        BOOTSTRAP_FAILS: bootstrapFails ? "1" : "",
         CORE_API_NATS_MISSING: coreApiNatsMissing ? "1" : "",
         PULL_FAILS: String(pullFails),
         PULL_COUNT: path.join(dir, "pull-count"),
@@ -503,6 +519,7 @@ function runDeploy(
       envFlowWritten: existsSync(path.join(repo, ".env.flow")),
       envKnowledgeWritten: existsSync(path.join(repo, ".env.knowledge")),
       envNatsWritten: existsSync(path.join(repo, ".env.nats")),
+      envAnalyticsWritten: existsSync(path.join(repo, ".env.analytics")),
       generatedSite: existsSync(path.join(repo, ".vps-deploy-site.caddy"))
         ? readFileSync(path.join(repo, ".vps-deploy-site.caddy"), "utf8")
         : null,
@@ -1528,4 +1545,147 @@ test("--site-only never gives anything a bus address, even when the bus env is c
     r.calls.filter((c) => c.startsWith("natsurl=")),
     ["natsurl=unset"],
   );
+});
+
+// Analytics (analytics.asafarim.site, self-hosted Umami): gated on core/analytics/.env.production.age, independent of
+// core-api, published only after Umami is up AND the bootstrap replaced its default login.
+const analyticsSite = readFileSync(path.join(root, "sites", "asafarim-os-analytics.caddy"), "utf8");
+
+test("without core/analytics/.env.production.age: no analytics env, no analytics profile, os-analytics never touched, the site file unchanged", () => {
+  for (const [opts, site] of [
+    [{ full: true }, fullSite],
+    [{ full: true, coreApiEnv: true }, fullSite],
+    [{ full: true, coreApiEnv: true, knowledgeEnv: true }, fullSite + knowledgeSite],
+  ]) {
+    const r = runDeploy([SHA, SHA, SITE_SHA, DOCS_SHA, CORE_SHA, SHA, SHA, KNOWLEDGE_SHA], opts);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!r.calls.some((c) => c.includes("core/analytics") || c.includes("os-analytics")), r.calls.join("\n"));
+    assert.ok(!r.calls.some((c) => /^profiles=\S*analytics/.test(c)), "the analytics profile is off");
+    assert.equal(r.envAnalyticsWritten, false);
+    assert.equal(r.liveSite, site);
+    assert.doesNotMatch(r.liveSite ?? "", /^analytics\.asafarim\.site \{/m);
+  }
+});
+
+test("with core/analytics/.env.production.age and no core-api: only the analytics profile, heartbeat, bootstrap, then analytics.asafarim.site", () => {
+  const r = runDeploy([SHA], { full: true, analyticsEnv: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.calls.includes("age -d -i .age/key.txt core/analytics/.env.production.age"));
+  assert.equal(r.envAnalyticsWritten, true, ".env.analytics is the env_file of os-analytics and its database");
+  const profiled = r.calls
+    .filter((c) => c.startsWith("profiles=analytics "))
+    .map((c) => c.slice("profiles=analytics ".length).replace(`${compose.slice("docker ".length)} `, ""));
+  assert.deepEqual(profiled, [
+    "config -q",
+    "pull",
+    "up -d --remove-orphans",
+    "exec -T identity wget -qO- http://127.0.0.1:3000/readyz",
+    "exec -T os-analytics wget -qO- http://127.0.0.1:3000/api/heartbeat",
+    "exec -T os-analytics node /opt/asafarim-analytics/bootstrap.mjs",
+    "exec -T os-site wget -qO- http://127.0.0.1:8080/healthz",
+    "exec -T breinhap-site wget -qO- http://127.0.0.1:8080/healthz",
+    "exec -T igs-site wget -qO- http://127.0.0.1:8080/healthz",
+    "exec -T os-docs wget -qO- http://127.0.0.1:3000/api/health",
+  ]);
+  const bootAt = r.calls.findIndex((c) =>
+    c.endsWith("exec -T os-analytics node /opt/asafarim-analytics/bootstrap.mjs"),
+  );
+  const edgeAt = r.calls.findIndex((c) => c.startsWith("edge-deploy-site.sh"));
+  assert.ok(bootAt >= 0 && edgeAt > bootAt, "the site is published only after the bootstrap");
+  assert.equal(r.generatedSite, fullSite + analyticsSite);
+  assert.equal(r.liveSite, fullSite + analyticsSite);
+  assert.match(r.stdout, /curl -fsS https:\/\/analytics\.asafarim\.site\/api\/heartbeat/);
+});
+
+test("with core-api, Admin, Flow, Knowledge and analytics: analytics is the last profile and the last site block", () => {
+  const r = runDeploy([SHA, SHA, SITE_SHA, DOCS_SHA, CORE_SHA, SHA, FLOW_SHA, KNOWLEDGE_SHA], {
+    full: true,
+    coreApiEnv: true,
+    adminEnv: true,
+    flowEnv: true,
+    knowledgeEnv: true,
+    analyticsEnv: true,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(
+    r.calls.some((c) => c.startsWith("profiles=core,admin,flow,knowledge,analytics ")),
+    r.calls.join("\n"),
+  );
+  assert.equal(r.liveSite, fullSite + flowSite + knowledgeSite + analyticsSite);
+});
+
+test("a failed analytics bootstrap stops the deploy: analytics.asafarim.site (Umami's default login) is never published", () => {
+  const r = runDeploy([SHA], { full: true, analyticsEnv: true, bootstrapFails: true });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /bootstrap\.mjs failed/);
+  assert.ok(!r.calls.some((c) => c.startsWith("edge-deploy-site.sh")), r.calls.join("\n"));
+  assert.equal(r.liveSite, null);
+});
+
+test("an analytics env with a variable missing stops the deploy before pulling, naming it and never a value", () => {
+  const r = runDeploy([SHA], { full: true, analyticsEnv: true, analyticsEnvEmpty: true });
+  assert.equal(r.status, 1);
+  assert.match(
+    r.stderr,
+    /missing or empty in \.env\.analytics: APP_SECRET TWO_FACTOR_ENCRYPTION_KEY POSTGRES_PASSWORD DATABASE_URL ANALYTICS_ADMIN_USERNAME ANALYTICS_ADMIN_PASSWORD ANALYTICS_READER_PASSWORD$/m,
+  );
+  assert.match(r.stderr, /node deploy\/analytics\/new-env\.mjs/);
+  assert.ok(!r.calls.some((c) => / (pull|up) /.test(c) || c.startsWith("edge-deploy-site.sh")), r.calls.join("\n"));
+});
+
+test("--site-only never touches analytics, even when its env is committed", () => {
+  const r = runDeploy(["--site-only", SHA], { analyticsEnv: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!r.calls.some((c) => c.includes("core/analytics") || c.includes("os-analytics")), r.calls.join("\n"));
+  assert.equal(r.envAnalyticsWritten, false);
+});
+
+test("deploy/analytics/new-env.mjs fills the analytics example, gives the Admin console the same reader password, and overwrites nothing", async () => {
+  const { newEnv, writeEnv, ADMIN_READER_NAME } = await import("./analytics/new-env.mjs");
+  assert.equal(ADMIN_READER_NAME, "UMAMI_READER_PASSWORD");
+  const parse = (text) =>
+    Object.fromEntries(
+      text
+        .split("\n")
+        .filter((l) => /^[A-Z]/.test(l))
+        .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
+    );
+  const generated = newEnv("Owner@Example.com");
+  assert.equal(check(generated.analytics, readFileSync(analyticsExample, "utf8")).status, 0);
+  const env = parse(generated.analytics);
+  assert.equal(env.ANALYTICS_ADMIN_USERNAME, "owner@example.com");
+  assert.equal(parse(generated.admin)[ADMIN_READER_NAME], env.ANALYTICS_READER_PASSWORD);
+  assert.equal(env.DATABASE_URL, `postgresql://umami:${env.POSTGRES_PASSWORD}@os-analytics-db:5432/umami`);
+  assert.ok(env.APP_SECRET.length >= 32 && env.ANALYTICS_ADMIN_PASSWORD.length >= 12);
+  assert.match(env.TWO_FACTOR_ENCRYPTION_KEY, /^[0-9a-f]{64}$/);
+  assert.throws(() => newEnv("not-an-email"));
+
+  const dir = mkdtempSync(path.join(tmpdir(), "analytics-new-env-"));
+  try {
+    const analyticsFile = path.join(dir, "analytics.env");
+    const adminFile = path.join(dir, "admin.env");
+    assert.match(writeEnv({ adminEmail: "o@example.com", analyticsFile, adminFile }), /does not exist/);
+    assert.throws(() => readFileSync(analyticsFile), { code: "ENOENT" }, "nothing written");
+    writeFileSync(adminFile, "AUTH_SECRET=x");
+    assert.match(writeEnv({ analyticsFile, adminFile }), /--admin-email/);
+    assert.equal(writeEnv({ adminEmail: "o@example.com", analyticsFile, adminFile }), undefined);
+    // One open file for the mode and the content, so both describe the same file.
+    const fd = openSync(analyticsFile, "r");
+    let analytics;
+    try {
+      assert.equal(fstatSync(fd).mode & 0o777, 0o600);
+      analytics = readFileSync(fd, "utf8");
+    } finally {
+      closeSync(fd);
+    }
+    const admin = readFileSync(adminFile, "utf8");
+    assert.ok(admin.startsWith("AUTH_SECRET=x\n# "), "appended on a new line");
+    assert.equal(parse(admin)[ADMIN_READER_NAME], parse(analytics).ANALYTICS_READER_PASSWORD);
+    assert.match(
+      writeEnv({ adminEmail: "o@example.com", analyticsFile, adminFile }),
+      /already has UMAMI_READER_PASSWORD/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

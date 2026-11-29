@@ -8,7 +8,7 @@ import type { Locale } from "@asafarim/locale";
 export interface Messages {
   skipToContent: string;
   adminNav: string;
-  nav: { apps: string; status: string; events: string; users: string; roles: string; audit: string };
+  nav: { apps: string; status: string; analytics: string; events: string; users: string; roles: string; audit: string };
   signOut: string;
   signInIntro: string;
   signIn: string;
@@ -20,7 +20,15 @@ export interface Messages {
 const EN: Messages = {
   skipToContent: "Skip to content",
   adminNav: "Admin",
-  nav: { apps: "Apps", status: "Status", events: "Events", users: "Users", roles: "Roles & grants", audit: "Audit" },
+  nav: {
+    apps: "Apps",
+    status: "Status",
+    analytics: "Analytics",
+    events: "Events",
+    users: "Users",
+    roles: "Roles & grants",
+    audit: "Audit",
+  },
   signOut: "Sign out",
   signInIntro: "Sign in with your ASafariM account. Only platform administrators can use the console.",
   signIn: "Sign in",
@@ -35,6 +43,7 @@ const NL: Messages = {
   nav: {
     apps: "Apps",
     status: "Status",
+    analytics: "Statistieken",
     events: "Gebeurtenissen",
     users: "Gebruikers",
     roles: "Rollen & rechten",
@@ -54,6 +63,7 @@ const FR: Messages = {
   nav: {
     apps: "Applications",
     status: "État",
+    analytics: "Statistiques",
     events: "Événements",
     users: "Utilisateurs",
     roles: "Rôles et droits",
@@ -74,6 +84,7 @@ const DE: Messages = {
   nav: {
     apps: "Apps",
     status: "Status",
+    analytics: "Statistiken",
     events: "Ereignisse",
     users: "Benutzer",
     roles: "Rollen & Rechte",
