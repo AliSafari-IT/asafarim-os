@@ -3,13 +3,15 @@ import { asafarimCentralAuthConfig, centralAuth } from "@asafarim/app-sdk/centra
 import { endSessionUrl, visitorOrigin } from "@asafarim/app-sdk";
 import NextAuth from "next-auth";
 import { headers } from "next/headers";
+import { publicOrigin } from "./site";
 
 const issuer = process.env.OIDC_ISSUER ?? "http://localhost:4010";
 const clientId = process.env.ASAFARIM_APP_ID ?? "knowledge";
 
 const nextAuth = NextAuth(
   asafarimCentralAuthConfig({
-    origin: "https://learn.asafarim.site",
+    // The app's own address (KNOWLEDGE_PUBLIC_ORIGIN, else learn.asafarim.site), so a QA copy's sessions stay on QA.
+    origin: publicOrigin(),
     issuer,
     clientId,
     clientSecret: process.env.OIDC_CLIENT_SECRET || undefined,
