@@ -8,6 +8,7 @@ import type { Locale } from "@asafarim/locale";
 const LINKS = [
   { href: "/admin/apps", key: "apps" },
   { href: "/admin/status", key: "status" },
+  { href: "/admin/analytics", key: "analytics" },
   { href: "/admin/events", key: "events" },
   { href: "/admin/users", key: "users" },
   { href: "/admin/roles", key: "roles" },

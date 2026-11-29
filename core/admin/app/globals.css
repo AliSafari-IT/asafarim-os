@@ -968,3 +968,24 @@ ul.plain {
 ul.plain li + li {
   margin-top: 4px;
 }
+
+/* Analytics (/admin/analytics): the trend chart's one series, the period and scope row, and the change column. */
+.s-views {
+  background: var(--series-access);
+}
+.analytics-controls {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.analytics-scope {
+  margin: 0;
+}
+.trend-up {
+  color: var(--good);
+}
+.trend-down {
+  color: var(--bad);
+}
+tr[aria-current="true"] > * {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
