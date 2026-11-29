@@ -6,10 +6,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  closeSync,
   cpSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -1666,10 +1669,18 @@ test("deploy/analytics/new-env.mjs fills the analytics example, gives the Admin 
     writeFileSync(adminFile, "AUTH_SECRET=x");
     assert.match(writeEnv({ analyticsFile, adminFile }), /--admin-email/);
     assert.equal(writeEnv({ adminEmail: "o@example.com", analyticsFile, adminFile }), undefined);
-    assert.equal(statSync(analyticsFile).mode & 0o777, 0o600);
+    // One open file for the mode and the content, so both describe the same file.
+    const fd = openSync(analyticsFile, "r");
+    let analytics;
+    try {
+      assert.equal(fstatSync(fd).mode & 0o777, 0o600);
+      analytics = readFileSync(fd, "utf8");
+    } finally {
+      closeSync(fd);
+    }
     const admin = readFileSync(adminFile, "utf8");
     assert.ok(admin.startsWith("AUTH_SECRET=x\n# "), "appended on a new line");
-    assert.equal(parse(admin)[ADMIN_READER_NAME], parse(readFileSync(analyticsFile, "utf8")).ANALYTICS_READER_PASSWORD);
+    assert.equal(parse(admin)[ADMIN_READER_NAME], parse(analytics).ANALYTICS_READER_PASSWORD);
     assert.match(
       writeEnv({ adminEmail: "o@example.com", analyticsFile, adminFile }),
       /already has UMAMI_READER_PASSWORD/,
