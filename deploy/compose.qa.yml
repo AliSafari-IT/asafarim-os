@@ -208,6 +208,8 @@ services:
       HOSTNAME: 0.0.0.0
       ASAFARIM_APP_ID: knowledge
       OIDC_ISSUER: https://id.qa.asafarim.site
+      # Share, canonical and sign-in links point at QA itself, never production (QA hosts are noindex).
+      KNOWLEDGE_PUBLIC_ORIGIN: https://learn.qa.asafarim.site
       CORE_API_URL: http://qa-os-core-api:4020
     depends_on:
       - qa-os-session-redis

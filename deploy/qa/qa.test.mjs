@@ -107,6 +107,7 @@ test("compose.qa: its own project, volumes and networks; only edge_net is shared
   assert.equal(c.services["qa-os-identity"].environment.IDENTITY_ISSUER, "https://id.qa.asafarim.site");
   assert.equal(c.services["qa-os-identity"].environment.IDENTITY_LOGIN_METHOD, "local");
   assert.equal(c.services["qa-os-knowledge"].environment.OIDC_ISSUER, "https://id.qa.asafarim.site");
+  assert.equal(c.services["qa-os-knowledge"].environment.KNOWLEDGE_PUBLIC_ORIGIN, "https://learn.qa.asafarim.site");
   assert.equal(c.services["qa-os-knowledge"].image, `ghcr.io/alisafari-it/asafarim-os:knowledge-${SHA}`);
 });
 
