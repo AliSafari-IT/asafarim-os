@@ -43,11 +43,16 @@ export function createMemoryStore(o: { clock?: () => number } = {}): MemoryStore
     }
     return v.iat;
   };
+  /**
+   * #444. A `sid` marker revokes that provider session outright: no time comparison, so no clock decides it. A
+   * subject-wide marker holds the provider `iat` of the logout token and revokes a session whose ID token was issued at
+   * or before it (same second: revoked), or that has no provider time at all (a record from before #444).
+   */
   const revoked = (s: StoredSession): boolean => {
-    const since = Math.floor(s.issuedAt / 1000);
-    const a = marker(bySid, s.sid);
+    if (marker(bySid, s.sid) !== undefined) return true;
     const b = marker(bySub, s.identityKey.sub);
-    return (a !== undefined && a >= since) || (b !== undefined && b >= since);
+    if (b === undefined) return false;
+    return s.providerIssuedAt === undefined || s.providerIssuedAt <= b;
   };
   const liveLock = (id: string) => {
     const l = locks.get(id);
@@ -123,10 +128,8 @@ export function createMemoryStore(o: { clock?: () => number } = {}): MemoryStore
       const seen = jtis.get(r.jti);
       if (seen !== undefined && seen > clock()) return false;
       jtis.set(r.jti, until);
-      for (const [m, k] of [
-        [bySid, r.sid],
-        [bySub, r.sub],
-      ] as const) {
+      // One marker: the session the token names, else (no `sid`) the subject.
+      for (const [m, k] of [r.sid ? ([bySid, r.sid] as const) : ([bySub, r.sub] as const)]) {
         if (!k) continue;
         const prev = m.get(k);
         m.set(k, { iat: Math.max(prev?.iat ?? 0, r.iat), until: Math.max(prev?.until ?? 0, until) });

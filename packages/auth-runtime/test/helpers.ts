@@ -55,6 +55,10 @@ export function fakeOidc(
     expiresIn: init.expiresIn ?? 600,
     withRefresh: init.withRefresh ?? true,
     sub: init.sub ?? "subject-1",
+    /** The provider session a sign-in belongs to. A new provider session has a new sid (#444). */
+    sid: "sid-1",
+    /** Seconds the ID token's iat is BEHIND the app clock (positive) or ahead (negative): provider vs app clock skew. */
+    providerLagSec: 0,
     authAgeSec: init.authAgeSec ?? 0,
     issued: [] as string[],
     counter: 0,
@@ -94,9 +98,9 @@ export function fakeOidc(
       const authTime = Math.floor(c.now() / 1000) - state.authAgeSec;
       return {
         identityKey: { iss: ISSUER, sub: state.sub },
-        sid: "sid-1",
+        sid: state.sid,
         authTime,
-        issuedAt: Math.floor(c.now() / 1000),
+        issuedAt: Math.floor(c.now() / 1000) - state.providerLagSec,
         amr: ["otp"],
         acr: "1",
         emailHint: "person@example.test",
