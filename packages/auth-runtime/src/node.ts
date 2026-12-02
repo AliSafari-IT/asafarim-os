@@ -133,6 +133,8 @@ export function createNodeAuth<A = unknown>(opts: NodeAuthOptions<A>): NodeAuth 
       ...(opts.logoutTokenMaxAgeMs ? { logoutTokenMaxAgeMs: opts.logoutTokenMaxAgeMs } : {}),
       ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
       ...(opts.allowInsecureHttp ? { allowInsecureHttp: true } : {}),
+      // P1d: the adapter's jose checks use the same clock as the runtime (openid-client keeps the wall clock).
+      ...(opts.deps?.now ? { now: opts.deps.now } : {}),
       ...(opts.fetch ? { fetch: opts.fetch } : {}),
     });
   const runtime = createSessionRuntime<A>({

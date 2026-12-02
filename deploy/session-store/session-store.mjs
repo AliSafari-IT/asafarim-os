@@ -345,7 +345,9 @@ export async function reset(
   };
   if (!execute) return report;
   if (inv.stableKeySet !== true)
-    throw new RefusedError("the two passes saw different keys, so writers are still active; nothing deleted");
+    throw new RefusedError(
+      "the two passes saw different keys (an active writer, or keys expiring between the passes); nothing deleted",
+    );
   if (targets.length > maxDelete) throw new RefusedError(`more than --max-delete (${maxDelete}) keys; nothing deleted`);
   let acknowledgedDeleted = 0;
   for (let i = 0; i < targets.length; i += batch) {

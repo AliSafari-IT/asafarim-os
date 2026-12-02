@@ -66,9 +66,11 @@ describe("unit: isFresh (auth_time from the verified ID token)", () => {
     expect(isFresh(s - 301, now, 300_000)).toBe(false);
   });
   it("is never fresh for a missing, non-numeric, zero or future auth_time", () => {
-    for (const v of [undefined, null, "123", Number.NaN, Infinity, 0, -5, s + 6, s + 3600])
+    for (const v of [undefined, null, "123", Number.NaN, Infinity, 0, -5, s + 61, s + 3600])
       expect(isFresh(v, now, 300_000)).toBe(false);
-    expect(isFresh(s + 4, now, 300_000)).toBe(true); // small skew
+    // P1d: a future auth_time within the 60 s clock tolerance (inclusive) counts as age 0.
+    expect(isFresh(s + 4, now, 300_000)).toBe(true);
+    expect(isFresh(s + 60, now, 300_000)).toBe(true);
   });
 });
 

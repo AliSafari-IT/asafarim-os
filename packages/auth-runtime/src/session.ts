@@ -6,7 +6,7 @@
  * Tokens live in the store and nowhere else. The browser holds only an opaque random id.
  */
 import { timingSafeEqual } from "node:crypto";
-import { isFresh, resolveBounds } from "./bounds.js";
+import { CLOCK_TOLERANCE_MS, isFresh, isSessionFresh, resolveBounds } from "./bounds.js";
 import { ID_PATTERN, newId } from "./cookies.js";
 import {
   AuthRuntimeError,
@@ -16,6 +16,8 @@ import {
   InvalidConfigError,
   InvalidStateError,
   LogoutReplayError,
+  LogoutTokenInvalidError,
+  type LogoutTokenTiming,
   ProfileDeniedError,
   ProviderRejectedError,
   RateLimitedError,
@@ -146,6 +148,9 @@ type Resolved =
   { kind: "none" } | { kind: "ended"; reason: SessionExpiredReason } | { kind: "active"; session: StoredSession };
 
 const SAFE_LOCALE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+/** A verified future claim this far ahead or more is worth one (rate-limited) diagnostic even when accepted. */
+const NOTABLE_FUTURE_MS = 5000;
+const DIAGNOSTIC_INTERVAL_MS = 60_000;
 
 export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>): SessionRuntime {
   const bounds = resolveBounds(opts.bounds);
@@ -172,6 +177,47 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
     deps.log?.({ event, ...(err instanceof AuthRuntimeError ? { code: err.code } : {}) });
   const audit = (event: string, detail: Record<string, string | number | boolean | undefined> = {}) =>
     deps.audit?.(event, detail);
+
+  /**
+   * P1d diagnostics (AUTH-P1-R09 F4): only VERIFIED future claims are reported as possible clock skew, never an old
+   * `auth_time` (an earlier SSO login) or an old logout token (delivery delay). Enum fields and a whole-second magnitude
+   * capped at 3600; no token, subject, sid, jti or email. At most one event per key per 60 s, per runtime.
+   */
+  const lastDiagnostic = new Map<string, number>();
+  function rateLimited(key: string, t: number): boolean {
+    const last = lastDiagnostic.get(key);
+    if (last !== undefined && t - last < DIAGNOSTIC_INTERVAL_MS && t >= last) return true;
+    lastDiagnostic.set(key, t);
+    return false;
+  }
+  /**
+   * A refused logout token: a bounded category only. `future_iat` carries a magnitude because the adapter reports it only
+   * for a token whose signature it verified; every other category (too old, expired, not yet valid, invalid) carries none.
+   */
+  function logoutRejected(timing: LogoutTokenTiming | undefined, t: number): void {
+    const category = timing?.category ?? "invalid";
+    if (category === "future_iat" && timing?.aheadSeconds !== undefined) {
+      futureClaim("logout", "iat", "refused", timing.aheadSeconds * 1000, t);
+      return;
+    }
+    if (rateLimited(`logout_rejected:${category}`, t)) return;
+    audit("logout.rejected", { category });
+  }
+  function futureClaim(
+    gate: "adopt" | "logout",
+    claim: "auth_time" | "iat",
+    outcome: "accepted" | "refused",
+    aheadMs: number,
+    t: number,
+  ): void {
+    if (rateLimited(`future:${gate}:${claim}:${outcome}`, t)) return;
+    audit("clock.future_claim", {
+      gate,
+      claim,
+      outcome,
+      seconds: Math.min(3600, Math.max(0, Math.ceil(aheadMs / 1000))),
+    });
+  }
 
   // Any failure of the store that is not already typed is an outage of the store: fail closed.
   async function guard<T>(fn: () => Promise<T>): Promise<T> {
@@ -214,7 +260,7 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
     const h = {
       view: view(s),
       csrf: s.csrf,
-      fresh: isFresh(s.authTime, now(), bounds.freshMs),
+      fresh: isSessionFresh(s, now(), bounds.freshMs),
       accessToken: () => s.accessToken,
     };
     // Methods are not enumerable by JSON.stringify; make the intent explicit for anyone logging the handle.
@@ -312,10 +358,22 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
       !identity.accessToken
     )
       throw new TokenValidationError("auth_time");
-    // The trusted adapter has verified the code exchange; enforce the central lifetime here.
-    if (identity.authTime * 1000 > t + 5000 || identity.issuedAt * 1000 > t + 5000)
-      throw new TokenValidationError("auth_time");
-    const expiresAt = identity.authTime * 1000 + bounds.absoluteMs;
+    // The trusted adapter has verified the code exchange; enforce the central lifetime here. P1d: a verified provider
+    // timestamp may lie at most CLOCK_TOLERANCE_MS (60 s, inclusive) in this app's future.
+    for (const [claim, sec] of [
+      ["auth_time", identity.authTime],
+      ["iat", identity.issuedAt],
+    ] as const) {
+      const ahead = sec * 1000 - t;
+      if (ahead > CLOCK_TOLERANCE_MS) {
+        futureClaim("adopt", claim, "refused", ahead, t);
+        throw new TokenValidationError("auth_time");
+      }
+      if (ahead > NOTABLE_FUTURE_MS) futureClaim("adopt", claim, "accepted", ahead, t);
+    }
+    // AUTH-P1-R09 (a): never more than absoluteMs after adoption on this app's clock, whatever the provider's says. The
+    // raw auth_time is still stored; freshness anchors the same way (isSessionFresh).
+    const expiresAt = Math.min(identity.authTime * 1000, t) + bounds.absoluteMs;
     if (t >= expiresAt) throw new SessionExpiredError("absolute");
 
     const { accessToken, refreshToken, expiresIn, ...claims } = identity;
@@ -656,7 +714,7 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
       sub: s.identityKey.sub,
       ...(s.emailHint ? { displayHint: s.emailHint } : {}),
       authorized,
-      fresh: isFresh(s.authTime, now(), bounds.freshMs),
+      fresh: isSessionFresh(s, now(), bounds.freshMs),
     };
   }
 
@@ -668,7 +726,7 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
     const s = r.session;
     if (!(await evaluate(s, "access"))) throw new ProfileDeniedError("access");
     if (o.policy !== undefined && !(await evaluate(s, o.policy))) throw new ProfileDeniedError("policy");
-    if (o.fresh && !isFresh(s.authTime, now(), bounds.freshMs)) throw new StepUpRequiredError();
+    if (o.fresh && !isSessionFresh(s, now(), bounds.freshMs)) throw new StepUpRequiredError();
     assertAuthzCurrent(s);
     return handleOf(s);
   }
@@ -692,7 +750,17 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
   async function backchannelLogout(token: string): Promise<void> {
     // A cheap cap on unauthenticated garbage first (give it a generous limit), so it cannot starve real notifications ...
     if (deps.budget && !(await deps.budget("backchannel-logout-raw", "global"))) throw new RateLimitedError();
-    const c = await oidc.validateLogoutToken(token);
+    let c: Awaited<ReturnType<typeof oidc.validateLogoutToken>>;
+    try {
+      c = await oidc.validateLogoutToken(token);
+    } catch (err) {
+      if (err instanceof LogoutTokenInvalidError) logoutRejected(err.timing, now());
+      throw err;
+    }
+    // A verified token from the app's future (within the tolerance, or the adapter would have refused it).
+    const t = now();
+    const ahead = c.iat * 1000 - t;
+    if (ahead > NOTABLE_FUTURE_MS) futureClaim("logout", "iat", "accepted", ahead, t);
     // ... then a budget per session or subject, spent only by tokens the provider really signed.
     if (deps.budget && !(await deps.budget("backchannel-logout", (c.sid ?? c.sub)!))) throw new RateLimitedError();
     const fresh = await store.recordLogout({

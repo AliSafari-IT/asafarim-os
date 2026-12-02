@@ -55,9 +55,22 @@ export class TokenValidationError extends AuthRuntimeError {
   }
 }
 
+/**
+ * P1d (AUTH-P1-R09 F4): why a logout token's TIME checks refused it, for bounded diagnostics only. `aheadSeconds` is
+ * set only for `future_iat`, and only after the token's signature was verified; it is whole seconds, capped at 3600.
+ */
+export interface LogoutTokenTiming {
+  readonly category: "future_iat" | "too_old" | "expired" | "not_yet_valid" | "invalid";
+  readonly aheadSeconds?: number;
+}
+
 export class LogoutTokenInvalidError extends AuthRuntimeError {
-  constructor() {
+  /** Internal diagnostic metadata: not enumerable, never in `toJSON()` or the HTTP response. */
+  declare readonly timing: LogoutTokenTiming | undefined;
+
+  constructor(timing?: LogoutTokenTiming) {
     super("logout_token_invalid", "The logout token was not accepted", 400);
+    Object.defineProperty(this, "timing", { value: timing, enumerable: false });
   }
 }
 

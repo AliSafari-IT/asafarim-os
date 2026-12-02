@@ -411,6 +411,26 @@ describe("against real Redis", { skip: !URL_ && "IDENTITY_TEST_REDIS_URL not set
     assert.equal(await count(r, `${P}:s:*`), 8);
   });
 
+  it("AUTH-P1-R08: a key EXPIRING between the passes is refused the same way, and the message does not claim a writer", async () => {
+    await clear();
+    await seed();
+    let scans = 0;
+    const wrapped = {
+      db: r.db,
+      call: async (...a) => {
+        const out = await r.call(...a);
+        // Simulates expiry: a session key disappears between the two passes, with no writer involved.
+        if (a[0] === "SCAN" && out[0] === "0" && ++scans === 1) await r.call("DEL", s("cur1"));
+        return out;
+      },
+    };
+    const err = await reset(wrapped, EXEC()).catch((e) => e);
+    assert.ok(err instanceof RefusedError);
+    assert.match(err.message, /an active writer, or keys expiring between the passes/);
+    assert.doesNotMatch(err.message, /writers are still active/);
+    assert.equal(await count(r, `${P}:s:*`), 7); // only the "expired" key is gone: the reset deleted nothing
+  });
+
   it("an equal key set is NOT proof of quiescence: values changing between passes still give stableKeySet=true", async () => {
     await clear();
     await seed();

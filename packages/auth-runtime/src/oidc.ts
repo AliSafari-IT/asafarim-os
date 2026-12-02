@@ -13,10 +13,12 @@ import {
   InvalidConfigError,
   InvalidStateError,
   LogoutTokenInvalidError,
+  type LogoutTokenTiming,
   ProviderRejectedError,
   TokenValidationError,
   type TokenValidationReason,
 } from "./errors.js";
+import { CLOCK_TOLERANCE_SEC } from "./bounds.js";
 import { endSessionUrl } from "./origin.js";
 import type { IdentityKey, ProviderClaims, ValidatedIdentity } from "./types.js";
 
@@ -46,6 +48,13 @@ export interface OidcClientOptions {
   allowInsecureHttp?: boolean;
   /** Replace the HTTP transport (tests, proxies). Receives the same arguments as `fetch`. */
   fetch?: typeof fetch;
+  /**
+   * The clock (ms) for the checks THIS adapter performs with jose: the ID token's extra signature check (`exp`, `nbf`)
+   * and the whole back-channel logout token check (`iat` age and future, `exp`, `nbf`). Default `Date.now`; pass the
+   * runtime's `deps.now` so both agree. It does NOT move openid-client's own checks during the code exchange and refresh
+   * (`exp`, `nbf`, `auth_time` + `max_age`), which always use the wall clock. All use {@link CLOCK_TOLERANCE_SEC}.
+   */
+  now?: () => number;
 }
 
 export interface AuthorizationRequest {
@@ -234,6 +243,8 @@ export function createOidcClient(opts: OidcClientOptions): OidcClient {
     throw new InvalidConfigError("logoutTokenAlgorithms must be asymmetric");
   const timeoutMs = opts.timeoutMs ?? 5000;
   const logoutMaxAgeSec = Math.ceil((opts.logoutTokenMaxAgeMs ?? 120_000) / 1000);
+  const now = opts.now ?? Date.now;
+  const nowSec = () => Math.floor(now() / 1000);
 
   const customFetch = opts.fetch
     ? (url: string, o: client.CustomFetchOptions) =>
@@ -257,7 +268,8 @@ export function createOidcClient(opts: OidcClientOptions): OidcClient {
         const config = await client.discovery(
           issuerUrl,
           opts.clientId,
-          { id_token_signed_response_alg: idTokenAlg },
+          // P1d: openid-client's own exp / nbf / auth_time + max_age checks use the same tolerance (its default is 30 s).
+          { id_token_signed_response_alg: idTokenAlg, [client.clockTolerance]: CLOCK_TOLERANCE_SEC },
           opts.clientSecret ? client.ClientSecretBasic(opts.clientSecret) : client.None(),
           {
             timeout: Math.ceil(timeoutMs / 1000),
@@ -298,7 +310,8 @@ export function createOidcClient(opts: OidcClientOptions): OidcClient {
         issuer,
         audience: opts.clientId,
         algorithms: [idTokenAlg],
-        clockTolerance: 5,
+        clockTolerance: CLOCK_TOLERANCE_SEC,
+        currentDate: new Date(now()),
       });
     } catch (err) {
       if (err instanceof IdentityUnavailableError || err instanceof TokenValidationError) throw err;
@@ -390,7 +403,7 @@ export function createOidcClient(opts: OidcClientOptions): OidcClient {
         identityKey,
         ...(sid ? { sid } : {}),
         authTime,
-        issuedAt: typeof claims.iat === "number" ? claims.iat : Math.floor(Date.now() / 1000),
+        issuedAt: typeof claims.iat === "number" ? claims.iat : nowSec(),
         ...(amr ? { amr } : {}),
         ...(acr ? { acr } : {}),
         ...(email ? { emailHint: email } : {}),
@@ -465,7 +478,9 @@ export function createOidcClient(opts: OidcClientOptions): OidcClient {
           audience: opts.clientId,
           algorithms: logoutAlgs,
           maxTokenAge: logoutMaxAgeSec,
-          clockTolerance: 5,
+          // P1d: accepted age is therefore up to logoutMaxAgeSec + 60 s (180 s by default), and iat up to 60 s ahead.
+          clockTolerance: CLOCK_TOLERANCE_SEC,
+          currentDate: new Date(now()),
           requiredClaims: ["iat", "jti", "events"],
         });
         // OIDC Back-Channel Logout 1.0 §2.6.
@@ -487,8 +502,24 @@ export function createOidcClient(opts: OidcClientOptions): OidcClient {
         if (err instanceof IdentityUnavailableError) throw err;
         const code = (err as { code?: unknown } | null)?.code;
         if (typeof code !== "string" || code === "ERR_JWKS_TIMEOUT") throw new IdentityUnavailableError();
-        throw new LogoutTokenInvalidError();
+        throw new LogoutTokenInvalidError(logoutTiming(err, nowSec()));
       }
     },
   };
+}
+
+/**
+ * P1d (AUTH-P1-R09 F4): a bounded category for a refused logout token. jose checks claims only AFTER the signature, so a
+ * time-claim error means a provider-signed token; only a future `iat` gets a magnitude. No claim value leaves otherwise.
+ */
+function logoutTiming(err: unknown, nowSec: number): LogoutTokenTiming {
+  const e = err as { code?: unknown; claim?: unknown; payload?: { iat?: unknown } } | null;
+  if (e?.code === "ERR_JWT_EXPIRED") return { category: e.claim === "iat" ? "too_old" : "expired" };
+  if (e?.code === "ERR_JWT_CLAIM_VALIDATION_FAILED") {
+    if (e.claim === "nbf") return { category: "not_yet_valid" };
+    const iat = e.payload?.iat;
+    if (e.claim === "iat" && typeof iat === "number" && Number.isFinite(iat) && iat > nowSec)
+      return { category: "future_iat", aheadSeconds: Math.min(3600, Math.ceil(iat - nowSec)) };
+  }
+  return { category: "invalid" };
 }
