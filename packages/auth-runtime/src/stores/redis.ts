@@ -31,51 +31,54 @@ export interface RedisStoreOptions {
   prefix?: string;
 }
 
-const READ = `
-local h = redis.call('HMGET', KEYS[1], 'rec', 'sidh', 'subh', 'iat', 'seen', 'exp')
+// #444 revocation rule, shared by READ, CREATE and UPDATE. A `sid` marker revokes that provider session outright (no
+// time comparison). A subject marker holds the logout token's provider `iat`; it revokes a session whose ID token was
+// issued at or before it (`piat`, provider seconds; same second: revoked) or that has no `piat` (written before #444).
+const REVOKED = `
+local function revoked(prefix, sidh, subh, piat)
+  if sidh and sidh ~= '' and redis.call('EXISTS', prefix .. 's:' .. sidh) == 1 then return true end
+  local m = redis.call('GET', prefix .. 'u:' .. subh)
+  if not m then return false end
+  local p = piat and tonumber(piat)
+  return (not p) or p <= tonumber(m)
+end
+`;
+
+const READ =
+  REVOKED +
+  `
+local h = redis.call('HMGET', KEYS[1], 'rec', 'sidh', 'subh', 'piat', 'seen', 'exp')
 if not h[1] then return {'missing'} end
 local now = tonumber(ARGV[1])
 if now >= tonumber(h[6]) then redis.call('DEL', KEYS[1]); return {'expired'} end
-local since = tonumber(h[4])
-if h[2] ~= '' then
-  local m = redis.call('GET', ARGV[4] .. 's:' .. h[2])
-  if m and tonumber(m) >= since then redis.call('DEL', KEYS[1]); return {'revoked'} end
-end
-local m2 = redis.call('GET', ARGV[4] .. 'u:' .. h[3])
-if m2 and tonumber(m2) >= since then redis.call('DEL', KEYS[1]); return {'revoked'} end
+if revoked(ARGV[4], h[2], h[3], h[4]) then redis.call('DEL', KEYS[1]); return {'revoked'} end
 local idle = tonumber(ARGV[2])
 if idle > 0 and now - tonumber(h[5]) >= idle then redis.call('DEL', KEYS[1]); return {'idle'} end
 if ARGV[3] == '1' then redis.call('HSET', KEYS[1], 'seen', ARGV[1]) end
 return {'ok', h[1], h[2], h[3]}
 `;
 
-// ARGV: rec, sidh, subh, iat(seconds), seen, exp, ttlMs, markerPrefix
-const CREATE = `
-local since = tonumber(ARGV[4])
-if ARGV[2] ~= '' then
-  local m = redis.call('GET', ARGV[8] .. 's:' .. ARGV[2])
-  if m and tonumber(m) >= since then return 0 end
-end
-local m2 = redis.call('GET', ARGV[8] .. 'u:' .. ARGV[3])
-if m2 and tonumber(m2) >= since then return 0 end
+// ARGV: rec, sidh, subh, piat (provider seconds, '' if unknown), seen, exp, ttlMs, markerPrefix
+const CREATE =
+  REVOKED +
+  `
+local piat = ARGV[4] ~= '' and ARGV[4] or nil
+if revoked(ARGV[8], ARGV[2], ARGV[3], piat) then return 0 end
 redis.call('DEL', KEYS[1])
-redis.call('HSET', KEYS[1], 'rec', ARGV[1], 'sidh', ARGV[2], 'subh', ARGV[3], 'iat', ARGV[4], 'seen', ARGV[5], 'exp', ARGV[6])
+redis.call('HSET', KEYS[1], 'rec', ARGV[1], 'sidh', ARGV[2], 'subh', ARGV[3], 'piat', ARGV[4], 'seen', ARGV[5], 'exp', ARGV[6])
 redis.call('PEXPIRE', KEYS[1], ARGV[7])
 return 1
 `;
 
 // KEYS: session, lock. ARGV: lockToken, rec, markerPrefix
-const UPDATE = `
+const UPDATE =
+  REVOKED +
+  `
 if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end
-local h = redis.call('HMGET', KEYS[1], 'sidh', 'subh', 'iat')
-if not h[3] then return 0 end
-local since = tonumber(h[3])
-if h[1] ~= '' then
-  local m = redis.call('GET', ARGV[3] .. 's:' .. h[1])
-  if m and tonumber(m) >= since then redis.call('DEL', KEYS[1]); return 0 end
-end
-local m2 = redis.call('GET', ARGV[3] .. 'u:' .. h[2])
-if m2 and tonumber(m2) >= since then redis.call('DEL', KEYS[1]); return 0 end
+local h = redis.call('HMGET', KEYS[1], 'sidh', 'subh', 'piat', 'rec')
+if not h[4] then return 0 end
+local piat = (h[3] and h[3] ~= '') and h[3] or nil
+if revoked(ARGV[3], h[1], h[2], piat) then redis.call('DEL', KEYS[1]); return 0 end
 redis.call('HSET', KEYS[1], 'rec', ARGV[2])
 return 1
 `;
@@ -88,6 +91,7 @@ const RELEASE = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call
 // KEYS: jti. ARGV: ttlMs, iat, sidKey ('' if none), subKey ('' if none)
 const LOGOUT = `
 if not redis.call('SET', KEYS[1], '1', 'NX', 'PX', ARGV[1]) then return 0 end
+-- #444: one marker. The caller passes the sid key OR the subject key, never both.
 for i = 3, 4 do
   local k = ARGV[i]
   if k ~= '' then
@@ -145,7 +149,8 @@ export function createRedisStore(o: RedisStoreOptions): SessionStore & FlowStore
   const metaOf = (s: StoredSession) => ({
     sidh: s.sid ? digest("sid", s.sid) : "",
     subh: digest("sub", s.identityKey.sub),
-    since: Math.floor(s.issuedAt / 1000),
+    piat:
+      typeof s.providerIssuedAt === "number" && Number.isFinite(s.providerIssuedAt) ? String(s.providerIssuedAt) : "",
   });
 
   function parse(json: string, sidh: string, subh: string): StoredSession {
@@ -181,7 +186,7 @@ export function createRedisStore(o: RedisStoreOptions): SessionStore & FlowStore
         seal(JSON.stringify(s), key),
         m.sidh,
         m.subh,
-        m.since,
+        m.piat,
         now,
         s.expiresAt,
         ttl,
@@ -215,8 +220,9 @@ export function createRedisStore(o: RedisStoreOptions): SessionStore & FlowStore
         jtiKey(r.jti),
         r.ttlMs,
         r.iat,
+        // #444: a token with a sid revokes exactly that provider session, never the whole subject.
         r.sid ? `${markerPrefix}s:${digest("sid", r.sid)}` : "",
-        r.sub ? `${markerPrefix}u:${digest("sub", r.sub)}` : "",
+        !r.sid && r.sub ? `${markerPrefix}u:${digest("sub", r.sub)}` : "",
       );
       return ok === 1;
     },

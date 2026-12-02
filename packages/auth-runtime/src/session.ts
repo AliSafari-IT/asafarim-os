@@ -331,6 +331,8 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
       ...(identity.sid ? { sid: identity.sid } : {}),
       authTime: identity.authTime,
       issuedAt: t,
+      // #444: the provider's own issue time of the ID token, kept for subject-wide logout; a refresh never changes it.
+      providerIssuedAt: identity.issuedAt,
       expiresAt,
       ...(identity.amr ? { amr: identity.amr } : {}),
       ...(identity.acr ? { acr: identity.acr } : {}),

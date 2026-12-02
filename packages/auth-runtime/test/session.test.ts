@@ -513,25 +513,63 @@ describe("unit: freshness / step-up", () => {
 });
 
 describe("unit: back-channel logout", () => {
-  it("revokes the named session and only sessions created at or before the logout; replays are refused", async () => {
+  it("#444 by sid: revokes that provider session only; replays are refused; a new provider session (new sid) is not touched", async () => {
     const { runtime, c, state } = setup({}, { expiresIn: 100_000 }, { ...BOUNDS, revalidateMs: 3600_000 });
     const a = await signIn(runtime);
+    state.sid = "sid-2"; // the same person in another browser: another provider session
+    const other = await signIn(runtime);
     const nowSec = Math.floor(c.now() / 1000);
-    state.logoutToken = { jti: "j-1", iat: nowSec, sid: "sid-1" };
+    state.logoutToken = { jti: "j-1", iat: nowSec, sid: "sid-1", sub: "subject-1" };
     await runtime.backchannelLogout("valid-logout-token");
     expect(await runtime.current(a.sessionId)).toBeNull();
+    expect(await runtime.current(other.sessionId)).not.toBeNull(); // sid + sub never widens to the subject
     await expect(runtime.backchannelLogout("valid-logout-token")).rejects.toBeInstanceOf(LogoutReplayError);
-
-    c.advance(10_000); // a later sign-in (same sid label from the fake) is NOT revoked by the older logout
+    c.advance(10_000);
+    state.sid = "sid-3"; // signing in again starts a new provider session
     const b = await signIn(runtime);
     expect(await runtime.current(b.sessionId)).not.toBeNull();
   });
 
-  it("revokes by sub", async () => {
+  it("#444 the app clock does not decide: with identity's clock 10 min behind or ahead of the app, a delivered logout still applies", async () => {
+    for (const lagSec of [600, -4]) {
+      // -4: the provider may be at most 5 s ahead, or adopt() refuses the ID token as issued in the future.
+      const { runtime, c, state } = setup({}, { expiresIn: 100_000 }, { ...BOUNDS, revalidateMs: 3600_000 });
+      state.providerLagSec = lagSec;
+      const bySid = await signIn(runtime);
+      state.logoutToken = { jti: `s-${lagSec}`, iat: Math.floor(c.now() / 1000) - lagSec, sid: "sid-1" };
+      await runtime.backchannelLogout("valid-logout-token");
+      expect(await runtime.current(bySid.sessionId), `sid, lag ${lagSec}`).toBeNull();
+      state.sid = "sid-sub";
+      const bySub = await signIn(runtime);
+      c.advance(1000);
+      state.logoutToken = { jti: `u-${lagSec}`, iat: Math.floor(c.now() / 1000) - lagSec, sub: "subject-1" };
+      await runtime.backchannelLogout("valid-logout-token");
+      expect(await runtime.current(bySub.sessionId), `sub, lag ${lagSec}`).toBeNull();
+    }
+  });
+
+  it("#444 a refresh never moves providerIssuedAt, so a subject-wide logout after a refresh still covers the session", async () => {
+    const { runtime, c, state, store } = setup({}, { expiresIn: 60 });
+    const a = await signIn(runtime);
+    const piat = Math.floor(c.now() / 1000);
+    c.advance(55_000); // past the access token (60 s, 10 s skew): refreshed
+    expect(await runtime.current(a.sessionId)).not.toBeNull();
+    expect(state.refreshCalls).toBe(1);
+    const rec = await store.get(a.sessionId, { touch: false, idleMs: null, now: c.now() });
+    if (rec.status !== "ok") throw new Error("session lost");
+    expect(rec.session.providerIssuedAt).toBe(piat);
+    state.logoutToken = { jti: "after-refresh", iat: piat + 10, sub: "subject-1" };
+    await runtime.backchannelLogout("valid-logout-token");
+    expect(await runtime.current(a.sessionId)).toBeNull();
+  });
+
+  it("#444 a missed logout delivery still ends the session within revalidateMs (the provider rejects userinfo)", async () => {
     const { runtime, c, state } = setup({}, { expiresIn: 100_000 });
     const a = await signIn(runtime);
-    state.logoutToken = { jti: "j-2", iat: Math.floor(c.now() / 1000), sub: "subject-1" };
-    await runtime.backchannelLogout("valid-logout-token");
+    state.userinfo = "reject"; // the provider ended the session; the notice never arrived
+    c.advance(BOUNDS.revalidateMs - 1);
+    expect(await runtime.current(a.sessionId)).not.toBeNull(); // inside the documented bound
+    c.advance(2);
     expect(await runtime.current(a.sessionId)).toBeNull();
   });
 

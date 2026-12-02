@@ -468,9 +468,9 @@ describe.skipIf(!CONFIGURED)(
     });
 
     it("5. logout everywhere: the provider's RP-initiated logout emits a signed back-channel token; the installed runtime validates it, revokes the session, and refuses its replay", async () => {
-      // The runtime's clock back in step with the provider's (tests 3 and 4 moved it ahead). Logout markers compare the
-      // provider's logout-token iat with the app's own session start; see the skew note in the P1a PR (#441).
-      clock.offset = 0;
+      // #444: tests 3 and 4 left the runtime's clock about 13 minutes AHEAD of the provider's. It stays that way: a
+      // delivered logout must apply whatever the app's clock says (before #444 this needed a reset to pass).
+      expect(clock.offset).toBeGreaterThan(12 * 60_000);
       const r = await signIn("ext-5@example.test");
       expect((await guarded(r.appJar)).status).toBe(200);
 
@@ -500,6 +500,32 @@ describe.skipIf(!CONFIGURED)(
         body: sent[0]!.body,
       });
       expect(replay.status).toBe(400);
+    });
+
+    it("6. #444 two browsers of one person: logging out in one ends only that browser's app session (the token carries sid and sub)", async () => {
+      const email = "ext-6@example.test";
+      const one = await signIn(email);
+      const two = await signIn(email); // a separate browser: its own provider session, its own sid
+      expect((await guarded(one.appJar)).status).toBe(200);
+      expect((await guarded(two.appJar)).status).toBe(200);
+
+      const from = backchannelSent.length;
+      const end = await get(
+        `${issuer}/session/end?client_id=${APP}&post_logout_redirect_uri=${encodeURIComponent(`${app.base}/`)}`,
+        one.opJar,
+      );
+      const html = await end.text();
+      const xsrf = /name="xsrf" value="([^"]+)"/.exec(html)![1]!;
+      const action = /action="([^"]+)"/.exec(html)![1]!;
+      await post(new URL(action, issuer).href, one.opJar, { xsrf, logout: "yes" });
+      await until(() => backchannelSent.slice(from).some((e) => e.status !== undefined), "a back-channel delivery");
+      const token = new URLSearchParams(backchannelSent.slice(from)[0]!.body).get("logout_token")!;
+      const claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString()) as Record<string, unknown>;
+      expect(typeof claims.sid).toBe("string");
+      expect(typeof claims.sub).toBe("string");
+
+      expect((await guarded(one.appJar)).status).toBe(401);
+      expect((await guarded(two.appJar)).status, "the other browser is not signed out").toBe(200);
     });
   },
 );
