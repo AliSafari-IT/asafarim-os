@@ -96,6 +96,12 @@ jobs:
             dxflrs/garage:v2.1.0
           sh scripts/dev/garage/init.sh || { docker logs garage; exit 1; }
 
+      # #441: the packed @asafarim/auth-runtime, installed with plain npm outside the workspace: dependency closure,
+      # every subpath imported by bare specifier, and a strict consumer typecheck. Publishes nothing. The real-provider
+      # run against that install is core/identity's auth-runtime.external.integration.test.ts, in the unit tests below.
+      - name: auth-runtime installs outside the workspace
+        run: pnpm --filter @asafarim/auth-runtime test:external
+
       - name: Unit tests
         run: pnpm test
 

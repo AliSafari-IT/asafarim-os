@@ -19,6 +19,7 @@ const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"
   type?: string;
   files?: string[];
   publishConfig?: unknown;
+  repository?: unknown;
   scripts: Record<string, string>;
   exports: Record<string, { types: string; default: string }>;
   dependencies: Record<string, string>;
@@ -67,7 +68,7 @@ afterAll(() => rmSync(out, { recursive: true, force: true }));
 describe("packaging: the built package", () => {
   it("is private at 0.1.0 with no registry or publish configuration (publishing is S3)", () => {
     expect(manifest.name).toBe("@asafarim/auth-runtime");
-    expect(manifest.version).toBe("0.1.2");
+    expect(manifest.version).toBe("0.1.3");
     expect(manifest.private).toBe(true);
     expect(manifest.publishConfig).toBeUndefined();
     expect(manifest.scripts.publish).toBeUndefined();
@@ -81,7 +82,13 @@ describe("packaging: the built package", () => {
     expect(readFileSync(path.join(root, "LICENSE"), "utf8")).toBe(
       readFileSync(path.join(root, "..", "..", "LICENSE"), "utf8"),
     );
-    expect(manifest.files).toEqual(["dist"]);
+    expect(manifest.files).toEqual(["dist", "CHANGELOG.md"]);
+    expect(existsSync(path.join(root, "CHANGELOG.md"))).toBe(true);
+    expect(manifest.repository).toEqual({
+      type: "git",
+      url: "git+https://github.com/AliSafari-IT/asafarim-os.git",
+      directory: "packages/auth-runtime",
+    });
     expect(manifest.engines?.node).toMatch(/24/);
     expect(manifest.type).toBe("module");
     expect(Object.keys(manifest.exports).sort()).toEqual([
