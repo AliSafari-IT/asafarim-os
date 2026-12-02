@@ -2,12 +2,26 @@
 import { asafarimAuthConfig, IDENTITY_SESSION_SECONDS, SESSION_COOKIE_NAME, type AuthConfigOptions } from "./authjs.js";
 import { IdentityUnavailableError, StoreUnavailableError } from "./errors.js";
 import type { SessionRuntime } from "./session.js";
+import type { SessionView } from "./types.js";
+
+export interface CentralAuthOptions {
+  /**
+   * #443: with a runtime whose `hooks.refreshAuthorization` is set, map its CURRENT `view.authz` to what the Auth.js
+   * session response shows on `session.user` (for example `(a) => ({ roles: (a as { roles?: string[] })?.roles ?? [] })`).
+   * Called with `undefined` when no fresh runtime read is available, so the mapping must grant nothing then. When set,
+   * the ID token's role claim is no longer copied into the cookie: nothing can read a role snapshot from it.
+   */
+  exposeAuthorization?: (authz: unknown) => Record<string, unknown>;
+}
 
 /** Also isolate clients served on different localhost ports (cookies do not distinguish ports). */
 export const centralSessionCookieName = (clientId: string) => `${SESSION_COOKIE_NAME}.${encodeURIComponent(clientId)}`;
 
-export function centralAuthConfig(opts: AuthConfigOptions, runtime: () => SessionRuntime) {
+export function centralAuthConfig(opts: AuthConfigOptions, runtime: () => SessionRuntime, o: CentralAuthOptions = {}) {
   const base = asafarimAuthConfig(opts);
+  const expose = o.exposeAuthorization;
+  /** The runtime view each token was just resolved to, handed from `jwt` to `session` without entering the cookie. */
+  const fresh = new WeakMap<object, SessionView>();
   return {
     ...base,
     cookies: {
@@ -51,6 +65,8 @@ export function centralAuthConfig(opts: AuthConfigOptions, runtime: () => Sessio
       }) {
         const t = base.callbacks.jwt({ token, profile, account });
         if (!t) return null;
+        // #443: no role snapshot in the cookie when authorization comes from the runtime.
+        if (expose) delete t.roles;
         // Pre-migration cookies cannot become trusted central sessions without an OIDC exchange.
         if (!account && typeof t.centralSessionId !== "string") return null;
         try {
@@ -82,6 +98,7 @@ export function centralAuthConfig(opts: AuthConfigOptions, runtime: () => Sessio
           }
           const current = await runtime().current(t.centralSessionId as string);
           if (!current || current.view.identityKey.sub !== t.sub) return null;
+          fresh.set(t, current.view);
           delete t.centralUnavailable;
           return t;
         } catch (err) {
@@ -101,7 +118,9 @@ export function centralAuthConfig(opts: AuthConfigOptions, runtime: () => Sessio
         if (token.centralUnavailable) {
           return { ...session, user: undefined, error: "IdentityUnavailable" };
         }
-        return base.callbacks.session({ session, token });
+        const out = base.callbacks.session({ session, token });
+        if (expose && out.user) Object.assign(out.user, expose(fresh.get(token)?.authz));
+        return out;
       },
     },
     events: {
@@ -117,6 +136,23 @@ export function centralAuthConfig(opts: AuthConfigOptions, runtime: () => Sessio
       },
     },
   };
+}
+
+/**
+ * #443: for a proxy or middleware. Given the decoded Auth.js token (for example from `getToken`), resolve the runtime
+ * session it points to and return its CURRENT view, `authz` included, or null when there is none or it belongs to
+ * someone else. A proxy decides on this view, never on fields of the decoded cookie. Identity or store outages throw
+ * (`IdentityUnavailableError`, `StoreUnavailableError`, `AuthorizationUnavailableError`): deny on them.
+ */
+export async function centralSessionView(
+  runtime: () => SessionRuntime,
+  token: Record<string, unknown> | null | undefined,
+): Promise<SessionView | null> {
+  const id = token?.centralSessionId;
+  if (typeof id !== "string" || typeof token?.sub !== "string") return null;
+  const current = await runtime().current(id);
+  if (!current || current.view.identityKey.sub !== token.sub) return null;
+  return current.view;
 }
 
 /** Server guards must distinguish an unavailable Identity from a signed-out visitor. */

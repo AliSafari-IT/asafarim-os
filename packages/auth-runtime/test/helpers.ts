@@ -51,6 +51,12 @@ export function fakeOidc(
     refreshDelayMs: 0,
     refreshCalls: 0,
     userinfoCalls: 0,
+    /** #443: what userinfo answers as claims. `undefined` leaves the claim out; any value is sent as is (malformed too). */
+    roles: undefined as unknown,
+    /** #443: when set, every userinfo call awaits it (a test holds a response open), and `userinfoInFlight` counts them. */
+    userinfoGate: undefined as undefined | ((call: number) => Promise<void>),
+    userinfoInFlight: 0,
+    userinfoMaxInFlight: 0,
     exchangeCalls: 0,
     expiresIn: init.expiresIn ?? 600,
     withRefresh: init.withRefresh ?? true,
@@ -115,9 +121,18 @@ export function fakeOidc(
     },
     async userinfo(_at, sub) {
       state.userinfoCalls++;
-      if (state.userinfo === "down") throw new IdentityUnavailableError();
-      if (state.userinfo === "reject") throw new ProviderRejectedError("invalid_token");
-      return { sub };
+      // What the provider knows at the moment it answers (read before any gate: a held response is an old answer).
+      const roles = state.roles;
+      state.userinfoInFlight++;
+      state.userinfoMaxInFlight = Math.max(state.userinfoMaxInFlight, state.userinfoInFlight);
+      try {
+        if (state.userinfoGate) await state.userinfoGate(state.userinfoCalls);
+        if (state.userinfo === "down") throw new IdentityUnavailableError();
+        if (state.userinfo === "reject") throw new ProviderRejectedError("invalid_token");
+        return { sub, claims: { sub, ...(roles !== undefined ? { roles } : {}) } };
+      } finally {
+        state.userinfoInFlight--;
+      }
     },
     async endSessionUrl(o) {
       return o?.postLogoutRedirectUri

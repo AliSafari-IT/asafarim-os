@@ -11,6 +11,7 @@ import { ID_PATTERN, newId } from "./cookies.js";
 import {
   AuthRuntimeError,
   AuthenticationRequiredError,
+  AuthorizationUnavailableError,
   IdentityUnavailableError,
   InvalidConfigError,
   InvalidStateError,
@@ -205,6 +206,7 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
     ...(s.acr ? { acr: s.acr } : {}),
     ...(s.emailHint ? { emailHint: s.emailHint } : {}),
     ...(s.app !== undefined ? { app: s.app } : {}),
+    ...(s.authz !== undefined ? { authz: s.authz } : {}),
     ...(opts.needsTokens ? { tokens: { accessToken: s.accessToken } } : {}),
   });
 
@@ -395,6 +397,14 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
       s = refreshed.session;
     }
 
+    // 1b. Opt-in (#443): the app's authorization data from the provider's CURRENT claims, never older than `revalidateMs`.
+    //     Its own clock: the refresh above does not count. Loaded before the first protected request (absent = stale).
+    if (authzStale(s)) {
+      const checked = await authorizationLocked(id);
+      if (checked.kind !== "active") return checked;
+      s = checked.session;
+    }
+
     // 2. A positive provider check no older than `revalidateMs`. An outage here denies; it never grants and never destroys.
     if (now() - s.lastCheckedAt > bounds.revalidateMs) {
       try {
@@ -452,15 +462,28 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
 
   const needsRefresh = (s: StoredSession) => s.accessExpiresAt - bounds.refreshSkewMs <= now();
 
-  async function refreshLocked(id: string): Promise<Resolved> {
+  const authzEnabled = typeof hooks.refreshAuthorization === "function";
+  const authzStale = (s: StoredSession) =>
+    authzEnabled && (s.authzCheckedAt === undefined || now() - s.authzCheckedAt > bounds.revalidateMs);
+
+  /**
+   * Run `work` on the CURRENT record while holding the session's lock with a renewed lease. `needed` is asked again after
+   * the lock is ours: another request may have done the work just before. Without the lock we wait for the holder's
+   * result, re-reading; when the lock never frees up the request is refused (RefreshBusyError): a waiter never falls back
+   * to the record it read before. Shared by the token refresh and the authorization refresh, so the two never interleave.
+   */
+  async function withSessionLock(
+    id: string,
+    needed: (s: StoredSession) => boolean,
+    work: (s: StoredSession, held: LockToken, lease: { lost: boolean }) => Promise<Resolved>,
+  ): Promise<Resolved> {
     let lock = await store.acquireRefresh(id, bounds.refreshLeaseMs);
     if (!lock) {
-      // Someone else is refreshing. Wait for their result instead of spending the (rotating) refresh token twice.
       for (let i = 0; i < 50; i++) {
         await sleep(100);
         const r = readResult(await store.get(id, { touch: false, idleMs: bounds.idleMs, now: now() }));
         if (r.kind !== "active") return r;
-        if (!needsRefresh(r.session)) return r;
+        if (!needed(r.session)) return r;
         lock = await store.acquireRefresh(id, bounds.refreshLeaseMs);
         if (lock) break;
       }
@@ -484,11 +507,26 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
     };
     renew();
     try {
-      // The lock is ours: look again, another request may have refreshed just before we got it.
       const again = readResult(await store.get(id, { touch: false, idleMs: bounds.idleMs, now: now() }));
       if (again.kind !== "active") return again;
-      if (!needsRefresh(again.session)) return again;
-      const s = again.session;
+      if (!needed(again.session)) return again;
+      return await work(again.session, held, lease);
+    } finally {
+      lease.stopped = true;
+      if (timer) clearTimeout(timer);
+      await store.releaseRefresh(id, held).catch(() => undefined);
+    }
+  }
+
+  /** A failed conditional save: the session ended meanwhile (report that) or the lock was lost (refuse; never serve stale). */
+  async function afterFailedSave(id: string): Promise<Resolved> {
+    const r = readResult(await store.get(id, { touch: false, idleMs: bounds.idleMs, now: now() }));
+    if (r.kind !== "active") return r;
+    throw new RefreshOwnershipLostError();
+  }
+
+  async function refreshLocked(id: string): Promise<Resolved> {
+    return withSessionLock(id, needsRefresh, async (s, held, lease) => {
       if (!s.refreshToken) {
         await store.destroy(id);
         return ended("token_expired");
@@ -512,15 +550,60 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
         accessToken: tokens.accessToken,
         ...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}),
         accessExpiresAt: t + tokens.expiresIn * 1000,
+        // A liveness check, not an authorization check: `authzCheckedAt` is deliberately left as it was.
         lastCheckedAt: t,
       };
       if (!(await store.update(id, next, held, { now: t }))) throw new RefreshOwnershipLostError();
       return { kind: "active", session: next };
-    } finally {
-      lease.stopped = true;
-      if (timer) clearTimeout(timer);
-      await store.releaseRefresh(id, held).catch(() => undefined);
-    }
+    });
+  }
+
+  /**
+   * #443: ask the provider for this session's current claims and let the app map them, under the session's lock, so one
+   * authoritative read and its commit are in flight at a time: an older answer can never land after a newer one. The
+   * commit carries the record re-read under the lock (rotated tokens are kept) and is conditional on the lease and on the
+   * session still existing and not being revoked (a logged-out session is not resurrected).
+   */
+  async function authorizationLocked(id: string): Promise<Resolved> {
+    return withSessionLock(id, authzStale, async (s, held, lease) => {
+      const startedAt = now();
+      let claims;
+      try {
+        const info = await oidc.userinfo(s.accessToken, s.identityKey.sub);
+        claims = info.claims ?? { sub: info.sub };
+        if (claims.sub !== s.identityKey.sub) throw new ProviderRejectedError("subject_mismatch");
+      } catch (err) {
+        if (err instanceof ProviderRejectedError) {
+          await store.destroy(id);
+          audit("session.revoked_by_provider", { sub: s.identityKey.sub });
+          return ended("revoked");
+        }
+        if (err instanceof IdentityUnavailableError) log("identity.unavailable", err);
+        throw err; // outage: the session stays, this request is denied (its authorization is not current)
+      }
+      let authz: unknown;
+      try {
+        authz = await hooks.refreshAuthorization!({ claims, session: view(s) });
+      } catch {
+        audit("authz.mapping_failed", { sub: s.identityKey.sub });
+        throw new AuthorizationUnavailableError("mapping_failed");
+      }
+      if (lease.lost) throw new RefreshOwnershipLostError();
+      const t = now();
+      const { authz: _previous, ...rest } = s;
+      void _previous;
+      const next: StoredSession = {
+        ...rest,
+        ...(authz !== undefined ? { authz } : {}),
+        // Conservative: the data is as old as the moment the read started, not the moment it was saved.
+        authzCheckedAt: startedAt,
+        // The same answer is also a positive liveness check.
+        lastCheckedAt: Math.max(s.lastCheckedAt, startedAt),
+      };
+      if (!(await store.update(id, next, held, { now: t }))) return afterFailedSave(id);
+      audit("authz.refreshed", { sub: s.identityKey.sub });
+      return { kind: "active", session: next };
+    });
   }
 
   // ---- reading the session -----------------------------------------------------------------------------------------

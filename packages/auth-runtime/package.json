@@ -1,6 +1,6 @@
 {
   "name": "@asafarim/auth-runtime",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "private": true,
   "description": "A small, framework-independent OIDC client and server-side session runtime for ASafariM apps: code flow with PKCE, signed back-channel logout validation, refresh locking, step-up checks, and app-owned storage and authorization hooks, with a plain Node adapter and the Auth.js adapter",
   "license": "SEE LICENSE IN LICENSE",

@@ -63,6 +63,31 @@ Routes (prefix `/auth`): `GET start?return=&fresh=1&intent=&locale=`, `GET callb
 - **Single sign-on and consent.** A sign-in sends no `prompt` unless asked, so an existing identity session gives a new app session with no credential step (proved against the real provider in test 4 / 8a). Because the default scope includes `offline_access`, the request also carries `prompt=consent`, which core/identity answers automatically for first-party apps (no screen). An app that only needs the header state and no refresh token can pass `scope: ["openid", "email", "profile"]` and sends no consent prompt at all (its session then ends with its access token).
 - **Authorization policies** are evaluated on every `state()`/`require()`; there is no cache, so the header and a guarded route cannot disagree.
 
+## Authorization from current provider claims (opt-in, 0.2.0)
+
+`hooks.refreshAuthorization({ claims, session })` turns the provider's CURRENT userinfo claims into the app's
+authorization data, kept as `view.authz` and seen by `authorize`, `state()` and `require()`:
+
+```ts
+import { rolesClaim } from "@asafarim/auth-runtime";
+hooks: {
+  refreshAuthorization: async ({ claims }) => ({ roles: rolesClaim(claims) }), // [] when missing or malformed
+  authorize: async (s, policy) => policy === "access" || (s.authz as { roles: string[] }).roles.includes(policy),
+}
+```
+
+- **Freshness:** loaded before the first protected request of a session; re-read whenever older than `revalidateMs`.
+  Its own clock (`authzCheckedAt`, the time the read started): a token refresh does not count. Role changes therefore
+  apply within `revalidateMs` of identity knowing them.
+- **One at a time:** read and commit run under the session's renewable lock. Waiters use the committed result or are
+  refused (`RefreshBusyError`); a lost lease or failed save is refused (`RefreshOwnershipLostError`). Nothing falls back
+  to earlier data.
+- **Failures:** identity unreachable: `IdentityUnavailableError`, session kept. Provider rejects: session ends. The hook
+  throws: `AuthorizationUnavailableError` (503), session kept.
+- `revalidate(view)` still runs on every resolution. Without `refreshAuthorization` nothing changes.
+- Auth.js: pass `{ exposeAuthorization: (authz) => ({ roles: ... }) }` as `centralAuthConfig`'s third argument; a proxy
+  uses `centralSessionView(runtime, decodedToken)`, never role fields of the decoded cookie.
+
 ## The Auth.js adapter
 
 `@asafarim/auth-runtime/authjs` is `asafarimAuthConfig`, `SESSION_COOKIE_NAME`, `IDENTITY_SESSION_SECONDS` and the forwarded-origin helpers exactly as they were in `@asafarim/app-sdk`, which now re-exports them under the same names. It gives Notes, Docs, Admin and Flow **no new guarantees**: a stateless Auth.js JWT session has no idle bound, no refresh lock, no back-channel logout and no step-up (asserted as documented gaps in `test/contract.test.ts`).

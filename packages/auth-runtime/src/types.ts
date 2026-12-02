@@ -75,6 +75,16 @@ export interface StoredSession {
   readonly csrf: string;
   /** App-owned data returned by `onSignIn`. */
   readonly app?: unknown;
+  /**
+   * App-owned authorization data from `hooks.refreshAuthorization`, mapped from the provider's CURRENT claims (#443).
+   * Only present when that hook is configured. Never served older than `revalidateMs` (see `authzCheckedAt`).
+   */
+  readonly authz?: unknown;
+  /**
+   * Milliseconds: when the authoritative read behind `authz` STARTED. Its own clock: a token refresh or a liveness check
+   * never advances it, only a successful authorization refresh does. Absent = never loaded (stale).
+   */
+  readonly authzCheckedAt?: number;
 }
 
 /** A server-side record of a sign-in in progress. Single use. */
@@ -135,6 +145,8 @@ export interface FlowStore {
 /** What `authorize` and `onSignIn` see: claims and app data, never tokens (unless `needsTokens`). */
 export interface SessionView extends ValidatedClaims {
   readonly app?: unknown;
+  /** The app's current authorization data (`hooks.refreshAuthorization`), at most `revalidateMs` old. */
+  readonly authz?: unknown;
   readonly tokens?: { readonly accessToken: string };
 }
 
@@ -149,9 +161,21 @@ export interface ProfileHooks<A = unknown> {
    * gate or one of the policy names registered at construction.
    */
   authorize?(session: SessionView, policy: string): Promise<boolean>;
-  /** Extra liveness check for the app's own account state (for example a headless principal). */
+  /** Extra liveness check for the app's own account state (for example a headless principal). Runs on EVERY resolution. */
   revalidate?(session: SessionView): Promise<{ active: boolean }>;
+  /**
+   * Opt-in (#443): map the provider's CURRENT userinfo claims to the app's authorization data, stored as `view.authz`.
+   * Called before the first protected request of a session and again whenever the data is older than `revalidateMs`,
+   * one call at a time per session (under the session's lock), with claims the provider has just answered for this
+   * session's access token. Return the app data (for example `{ roles: rolesClaim(claims) }`). Treat a missing or
+   * malformed claim as NO privilege; never fall back to an earlier value: the runtime only ever serves the latest result.
+   * Throwing denies the request (`AuthorizationUnavailableError`, 503) and keeps the session. `authorize` decides on it.
+   */
+  refreshAuthorization?(input: { claims: ProviderClaims; session: SessionView }): Promise<unknown>;
 }
+
+/** Claims the provider returned from userinfo for this session's access token; `sub` was checked against the session. */
+export type ProviderClaims = Readonly<Record<string, unknown>> & { readonly sub: string };
 
 export interface RuntimeDeps {
   /** Milliseconds. Injectable for tests. */
