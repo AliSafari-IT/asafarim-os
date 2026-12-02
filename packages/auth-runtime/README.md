@@ -58,10 +58,26 @@ Routes (prefix `/auth`): `GET start?return=&fresh=1&intent=&locale=`, `GET callb
 - **Refresh:** one refresher per session (store lock with a renewed lease); the others wait for its result. A result is never saved after the lock was lost.
 - **Outage:** inside `revalidateMs` the session is served from the last positive check; after it, or when a refresh is needed, the request is denied with `IdentityUnavailableError` and the session is **kept**. A store outage fails closed (`StoreUnavailableError`). Nothing falls back permissively.
 - **Logout** has two labels: `logoutLocal` ends this app's session and never needs the provider; `logoutEverywhere` ends it first, then returns the provider URL.
-- **Back-channel logout** tokens are validated (signature against the provider's keys, issuer, audience, `events`, no `nonce`, `jti`, age) and replay-guarded by `jti`. A token with a `sid` revokes exactly that provider session (no time comparison, never the subject's other sessions); a token with only a `sub` revokes the subject's sessions whose ID token `iat` is at or before the token's `iat`, both on the provider's clock (#444). The provider (core/identity) makes one attempt and does not retry: a missed delivery ends the session at the next `revalidateMs` check.
+- **Back-channel logout** tokens are validated (signature against the provider's keys, issuer, audience, `events`, no `nonce`, `jti`, age) and replay-guarded by `jti` (age and time checks with the 60 s tolerance below). A token with a `sid` revokes exactly that provider session (no time comparison, never the subject's other sessions); a token with only a `sub` revokes the subject's sessions whose ID token `iat` is at or before the token's `iat`, both on the provider's clock (#444). The provider (core/identity) makes one attempt and does not retry: a missed delivery ends the session at the next `revalidateMs` check.
 - **Rate budgets (optional, recommended for anything on the internet).** `deps.budget(name, key)` returns false to refuse. The runtime asks `("start", requester)` and `("start-global", "global")` before `/auth/start` writes a flow (429, nothing written); `requester(request)` is **required whenever `deps.budget` is set** (construction throws otherwise: one shared bucket would let a single client lock everyone out): supply it from your trusted proxy, because the adapter ignores forwarded headers and cannot know the client address itself. For back-channel logout it asks `("backchannel-logout-raw", "global")` before validating (give that a generous limit: it only caps unauthenticated garbage) and `("backchannel-logout", sid ?? sub)` after the token validated, so a flood of junk cannot starve the provider's real notifications. Without `deps.budget` nothing is limited.
 - **Single sign-on and consent.** A sign-in sends no `prompt` unless asked, so an existing identity session gives a new app session with no credential step (proved against the real provider in test 4 / 8a). Because the default scope includes `offline_access`, the request also carries `prompt=consent`, which core/identity answers automatically for first-party apps (no screen). An app that only needs the header state and no refresh token can pass `scope: ["openid", "email", "profile"]` and sends no consent prompt at all (its session then ends with its access token).
 - **Authorization policies** are evaluated on every `state()`/`require()`; there is no cache, so the header and a guarded route cannot disagree.
+
+## Clock tolerance (0.2.1)
+
+Keep every host NTP-synchronised; the runtime tolerates a bounded skew, it does not correct clocks.
+
+- **60 s, fixed**, for: `adopt()` (a verified `iat`/`auth_time` at most 60 s in the app's future, inclusive), freshness,
+  the native adapter's jose checks (ID token `exp`/`nbf`; logout token `iat`, age, `exp`, `nbf`) and openid-client's own
+  checks (`exp`, `nbf`, `auth_time` + `max_age`).
+- A logout token is accepted up to `logoutTokenMaxAgeMs` + 60 s old (180 s by default).
+- Session expiry and freshness are anchored at `min(auth_time, adoption time)`: a future provider timestamp never extends
+  them on the app's clock. The past side has no tolerance.
+- Clocks: `OidcClientOptions.now` drives the adapter's jose checks (`createNodeAuth` passes `deps.now`); openid-client
+  always reads the wall clock.
+- `/authjs-central`: Auth.js keeps its own 30 s for the `exp`/`nbf` checks of its exchange; then the 60 s runtime gate.
+- Diagnostics: `clock.future_claim` (verified future claims only) and `logout.rejected` (a category), bounded and
+  rate-limited; see the CHANGELOG.
 
 ## Authorization from current provider claims (opt-in, 0.2.0)
 

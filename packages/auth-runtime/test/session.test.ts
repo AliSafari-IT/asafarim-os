@@ -531,8 +531,8 @@ describe("unit: back-channel logout", () => {
   });
 
   it("#444 the app clock does not decide: with identity's clock 10 min behind or ahead of the app, a delivered logout still applies", async () => {
-    for (const lagSec of [600, -4]) {
-      // -4: the provider may be at most 5 s ahead, or adopt() refuses the ID token as issued in the future.
+    for (const lagSec of [600, -59]) {
+      // -59: the provider may be at most 60 s ahead (P1d), or adopt() refuses the ID token as issued in the future.
       const { runtime, c, state } = setup({}, { expiresIn: 100_000 }, { ...BOUNDS, revalidateMs: 3600_000 });
       state.providerLagSec = lagSec;
       const bySid = await signIn(runtime);

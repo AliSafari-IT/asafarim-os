@@ -3,6 +3,41 @@
 The package is private and not published to any registry. Versions follow semantic versioning so that the first
 registry release, when one is approved, starts from an accurate history.
 
+## 0.2.1
+
+- **Bounded clock tolerance (P1d; AUTH-P1-R03, R09).** One fixed 60 s tolerance (internal `CLOCK_TOLERANCE_SEC`, not
+  configurable) for the time gates the runtime and its native adapter own. Before, an app whose clock ran more than 5 s
+  BEHIND identity's could not sign in, and a step-up looped.
+  - `adopt()`: a verified `iat` or `auth_time` may be at most 60 s in the app's future (inclusive; was 5 s). Error class
+    and reason code unchanged (`TokenValidationError("auth_time")`).
+  - Absolute expiry: `min(auth_time, adoption time) + absoluteMs`, from one captured app timestamp. A future provider
+    timestamp can no longer give an expiry more than `absoluteMs` after adoption on the app's clock. (This does not prove
+    an exact lifetime since the real authentication under arbitrary clock offsets or later clock jumps.)
+  - Freshness of a stored session is anchored at `min(auth_time, adoption time)`, so an accepted future `auth_time`
+    cannot restart the fresh window on every read; refresh and revalidation never move the anchor. A raw `auth_time`
+    more than 60 s after adoption is never fresh (clamping does not hide it). No schema change; the raw `auth_time` and
+    `providerIssuedAt` are stored as before. `isFresh()` (one-off check) accepts a future value within 60 s as age 0;
+    the past side is exact, so `freshMs` is not widened.
+  - Native adapter: jose `clockTolerance` 60 s for the ID token's extra signature check (`exp`, `nbf`) and the
+    back-channel logout token; openid-client's own tolerance raised from its 30 s default to 60 s (`exp`, `nbf`,
+    `auth_time` + `max_age`) through its supported `clockTolerance` client option. **Security-relevant:** the logout
+    token age setting stays 120 s, but the effective maximum accepted age is now 180 s, and its `iat` may be 60 s ahead.
+    Issuer, audience, algorithm, `events`, the `nonce` ban, `jti` and the replay guard are unchanged.
+  - New optional `OidcClientOptions.now` (default `Date.now`): the clock for the adapter's jose checks only;
+    `createNodeAuth` passes `deps.now`. openid-client's checks always use the wall clock. Additive type change.
+  - `/authjs-central`: Auth.js performs its own exchange and keeps its 30 s `exp`/`nbf` tolerance (an app BEHIND can be
+    limited by `nbf`, one AHEAD by `exp` near expiry); the runtime's 60 s gate then applies to `iat` and `auth_time`. No
+    universal 60 s guarantee across providers is claimed.
+  - Diagnostics (bounded, rate-limited to one per kind per 60 s per runtime): `clock.future_claim`
+    `{ gate: adopt|logout, claim: iat|auth_time, outcome: accepted|refused, seconds }` for VERIFIED future claims only
+    (accepted ones when more than 5 s ahead); `logout.rejected { category: too_old|expired|not_yet_valid|invalid }`
+    with no magnitude. An old `auth_time` (earlier SSO login) or an old logout token (delivery delay) is never reported as
+    skew. `LogoutTokenInvalidError` carries optional, non-enumerable `timing` metadata; it is not in `toJSON()` or the
+    HTTP response.
+  - Unchanged: `revalidateMs`, `freshMs`, `absoluteMs`, `idleMs`, `refreshSkewMs`, logout cutoff comparisons, the
+    store format and the supported rollback floor (0.2.0 at `cf20155`). Clock synchronisation stays an operational
+    requirement.
+
 ## 0.2.0
 
 - **Authorization from current provider claims (#443), opt-in.** New `hooks.refreshAuthorization({ claims, session })`

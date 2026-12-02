@@ -44,15 +44,47 @@ export function resolveBounds(b: SessionBounds | undefined): ResolvedBounds {
   return { absoluteMs, idleMs, freshMs, revalidateMs, refreshSkewMs, refreshLeaseMs, logoutMarkerSlackMs };
 }
 
-const CLOCK_SKEW_MS = 5000;
+/**
+ * P1d (AUTH-P1-R03, R09): how far in the app's FUTURE a verified provider timestamp may lie, in seconds. One fixed value
+ * for every gate the runtime and its native OIDC adapter own: `adopt()` (`iat`, `auth_time`), freshness, the ID-token
+ * signature check and the back-channel logout token (jose `clockTolerance`), and openid-client's own checks. Not
+ * configurable: a larger value only weakens the checks. Clock synchronisation (NTP) stays an operational requirement.
+ * Auth.js (`/authjs-central`) keeps its own 30 s for the `exp`/`nbf` checks it performs before the runtime sees a token.
+ */
+export const CLOCK_TOLERANCE_SEC = 60;
+export const CLOCK_TOLERANCE_MS = CLOCK_TOLERANCE_SEC * 1000;
 
 /**
- * Is the person's last authentication recent enough? `authTime` is seconds from the verified ID token. A value that is not
- * a finite number, or lies in the future beyond a small skew, is never fresh.
+ * Is the person's last authentication recent enough, at one point in time? `authTime` is seconds from the verified ID
+ * token. A value that is not a finite number, or lies more than {@link CLOCK_TOLERANCE_SEC} in the future, is never
+ * fresh. A future value within the tolerance counts as age 0. There is no tolerance on the past side: `freshMs` is exact.
+ *
+ * Use this for a single decision (the sign-in callback). A STORED session uses {@link isSessionFresh}, so that an
+ * accepted future `auth_time` cannot restart the window on every read (AUTH-P1-R09 F1).
  */
 export function isFresh(authTime: unknown, nowMs: number, freshMs: number): boolean {
   if (typeof authTime !== "number" || !Number.isFinite(authTime) || authTime <= 0) return false;
   const ms = authTime * 1000;
-  if (ms > nowMs + CLOCK_SKEW_MS) return false;
+  if (ms > nowMs + CLOCK_TOLERANCE_MS) return false;
   return nowMs - ms <= freshMs;
+}
+
+/**
+ * The effective authentication time of a stored session, in ms: the provider's `auth_time`, but never later than the
+ * app's own adoption time (`issuedAt`, ms). A raw value beyond the tolerance relative to adoption is invalid (undefined):
+ * clamping must not hide it. Refresh and revalidation never change either input, so the anchor never moves.
+ */
+export function effectiveAuthMs(authTime: unknown, adoptedAtMs: unknown): number | undefined {
+  if (typeof authTime !== "number" || !Number.isFinite(authTime) || authTime <= 0) return undefined;
+  if (typeof adoptedAtMs !== "number" || !Number.isFinite(adoptedAtMs) || adoptedAtMs <= 0) return undefined;
+  const raw = authTime * 1000;
+  if (raw > adoptedAtMs + CLOCK_TOLERANCE_MS) return undefined;
+  return Math.min(raw, adoptedAtMs);
+}
+
+/** Freshness of a stored session, from its fixed {@link effectiveAuthMs} anchor (AUTH-P1-R09 F1). */
+export function isSessionFresh(s: { authTime: number; issuedAt: number }, nowMs: number, freshMs: number): boolean {
+  const anchor = effectiveAuthMs(s.authTime, s.issuedAt);
+  if (anchor === undefined || anchor > nowMs + CLOCK_TOLERANCE_MS) return false;
+  return nowMs - anchor <= freshMs;
 }

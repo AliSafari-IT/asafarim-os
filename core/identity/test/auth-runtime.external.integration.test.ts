@@ -12,7 +12,10 @@
  *  - the provider's back-channel fetch is a PASSTHROUGH that drops only oidc-provider's loopback SSRF guard; the logout
  *    tokens are produced and signed by oidc-provider;
  *  - the app's transport can be switched "down" to simulate an identity outage;
- *  - the runtime's clock is real time plus an offset the test moves; the provider keeps real time.
+ *  - the runtime's clock is real time plus an offset the test moves; the provider keeps real time. Since P1d
+ *    (AUTH-P1-R09 F2) createNodeAuth passes that clock to the adapter's jose checks too (the ID token's extra signature
+ *    check and the whole logout-token check), so an offset is a real app/provider skew for them. openid-client's own
+ *    code-exchange checks (exp, nbf, auth_time + max_age) always read the wall clock, which here IS the provider's.
  *
  * Needs IDENTITY_TEST_REDIS_URL and IDENTITY_TEST_DATABASE_URL (CI sets both; under CI a missing one is a failure), and the
  * npm registry to build the fixture. AUTH_RUNTIME_FIXTURE_DIR reuses a fixture made with `external-fixture.mjs --keep`.
@@ -468,9 +471,11 @@ describe.skipIf(!CONFIGURED)(
     });
 
     it("5. logout everywhere: the provider's RP-initiated logout emits a signed back-channel token; the installed runtime validates it, revokes the session, and refuses its replay", async () => {
-      // #444: tests 3 and 4 left the runtime's clock about 13 minutes AHEAD of the provider's. It stays that way: a
-      // delivered logout must apply whatever the app's clock says (before #444 this needed a reset to pass).
-      expect(clock.offset).toBeGreaterThan(12 * 60_000);
+      // #444 regression, kept: with the app's clock AHEAD of the provider's, a delivered logout applies, because
+      // revocation compares provider timestamps, not the store's app timestamps. P1d: the validator now shares the app's
+      // clock, so the offset must stay inside the logout token's accepted age (120 s + 60 s); 59 s ahead does. Far ahead
+      // is test 7 (the token is then refused as too old).
+      clock.offset = 59_000;
       const r = await signIn("ext-5@example.test");
       expect((await guarded(r.appJar)).status).toBe(200);
 
@@ -526,6 +531,74 @@ describe.skipIf(!CONFIGURED)(
 
       expect((await guarded(one.appJar)).status).toBe(401);
       expect((await guarded(two.appJar)).status, "the other browser is not signed out").toBe(200);
+    });
+
+    /** RP-initiated logout at the provider for this browser; resolves with the app's answer to the back-channel token. */
+    async function rpLogout(opJar: Jar): Promise<number> {
+      const from = backchannelSent.length;
+      const end = await get(
+        `${issuer}/session/end?client_id=${APP}&post_logout_redirect_uri=${encodeURIComponent(`${app.base}/`)}`,
+        opJar,
+      );
+      const html = await end.text();
+      const xsrf = /name="xsrf" value="([^"]+)"/.exec(html)![1]!;
+      const action = /action="([^"]+)"/.exec(html)![1]!;
+      await post(new URL(action, issuer).href, opJar, { xsrf, logout: "yes" });
+      await until(() => backchannelSent.slice(from).some((e) => e.status !== undefined), "a back-channel delivery");
+      return backchannelSent.slice(from).find((e) => e.status !== undefined)!.status!;
+    }
+    const auditsSince = (from: number) =>
+      auditLines.slice(from).map((l) => JSON.parse(l) as [string, Record<string, unknown>]);
+
+    it("7. P1d app 13 min AHEAD: the provider's fresh logout token is expired/too old for this validator and is refused; identity's grant revocation still ends the session at the next revalidation", async () => {
+      clock.offset = 13 * 60_000;
+      const r = await signIn("ext-7@example.test");
+      expect((await guarded(r.appJar)).status).toBe(200);
+      const a = auditLines.length;
+      expect(await rpLogout(r.opJar)).toBe(400);
+      // oidc-provider sets a short `exp` on logout tokens, and jose checks it before the age: "expired" (no magnitude:
+      // an old token is not evidence of skew, R09 F4).
+      expect(auditsSince(a)).toContainEqual(["logout.rejected", { category: "expired" }]);
+      clock.offset += 61_000; // past revalidateMs: the provider is asked and the revoked grant ends the session
+      expect((await guarded(r.appJar)).status).toBe(401);
+    });
+
+    it("8. P1d app 59 s BEHIND identity (runtime and adapter clocks): sign-in is accepted with a bounded diagnostic, and a delivered logout applies", async () => {
+      clock.offset = -59_000;
+      const a = auditLines.length;
+      const r = await signIn("ext-8@example.test");
+      expect(r.final.status).toBe(303);
+      expect((await guarded(r.appJar)).status).toBe(200);
+      expect(auditsSince(a)).toContainEqual([
+        "clock.future_claim",
+        expect.objectContaining({ gate: "adopt", outcome: "accepted" }),
+      ]);
+      expect(await rpLogout(r.opJar)).toBe(200);
+      expect((await guarded(r.appJar)).status).toBe(401);
+    });
+
+    it("9. P1d app 61.5 s BEHIND identity: sign-in is refused at adopt() (no session) with a diagnostic; a logout token from that far ahead is refused", async () => {
+      clock.offset = -61_500;
+      const a = auditLines.length;
+      const r = await signIn("ext-9@example.test");
+      expect(r.final.status).toBeGreaterThanOrEqual(400);
+      expect(r.appJar.get(COOKIE)).toBeUndefined();
+      expect(auditsSince(a)).toContainEqual([
+        "clock.future_claim",
+        expect.objectContaining({ gate: "adopt", outcome: "refused" }),
+      ]);
+      // A session made on time, then the app's clock falls 61.5 s behind before the provider's logout arrives.
+      clock.offset = 0;
+      const ok = await signIn("ext-9b@example.test");
+      expect((await guarded(ok.appJar)).status).toBe(200);
+      clock.offset = -61_500;
+      const b = auditLines.length;
+      expect(await rpLogout(ok.opJar)).toBe(400);
+      expect(auditsSince(b)).toContainEqual([
+        "clock.future_claim",
+        { gate: "logout", claim: "iat", outcome: "refused", seconds: expect.any(Number) },
+      ]);
+      clock.offset = 0;
     });
   },
 );
