@@ -77,22 +77,36 @@ if (!URL_) {
 
   describe("C1 (written by 0.1.3) read by the supported versions", () => {
     for (const [name, reader] of Object.entries(supported)) {
-      it(`${name}: reads, locks and updates a C1 record; the update keeps the key's TTL and adds no provider time`, async () => {
+      it(`${name}: reads, locks and updates a C1 record (a store update, as a token refresh would make); the update does not extend the key's lifetime and adds no provider time`, async () => {
+        // Its own prefix, so the single session key there is this record's.
+        const prefix = `${PREFIX}-ttl-${randomBytes(2).toString("hex")}`;
+        const old = (store013 as unknown as typeof currentStore)({ redis, secret: SECRET, prefix });
+        const rdr =
+          name === "cur"
+            ? currentStore({ redis, secret: SECRET, prefix })
+            : (store020 as unknown as typeof currentStore)({ redis, secret: SECRET, prefix });
         const id = newId();
         const r = rec(uniq("c1"), uniq("sid"));
-        expect(await v013.create(id, r, { now })).toBe(true);
-        const got = await read(reader, id);
+        expect(await old.create(id, r, { now })).toBe(true);
+        const [key] = await redis.keys(`${prefix}:s:*`);
+        const ttlBefore = await redis.pttl(key!);
+        expect(ttlBefore).toBeGreaterThan(0);
+        const got = await rdr.get(id, { touch: false, idleMs: null, now });
         expect(got.status).toBe("ok");
         if (got.status !== "ok") return;
         expect(got.session.accessToken).toBe(r.accessToken);
-        const ttlBefore = await redis.pttl((await redis.keys(`${PREFIX}:s:*`)).find(Boolean)!);
-        expect(ttlBefore).toBeGreaterThan(0);
-        const lock = (await reader.acquireRefresh(id, 30_000))!;
-        expect(await reader.update(id, { ...got.session, accessToken: "rotated" }, lock, { now })).toBe(true);
-        const after = await read(reader, id);
+        const lock = (await rdr.acquireRefresh(id, 30_000))!;
+        expect(await rdr.update(id, { ...got.session, accessToken: "rotated" }, lock, { now })).toBe(true);
+        await rdr.releaseRefresh(id, lock);
+        const ttlAfter = await redis.pttl(key!);
+        expect(ttlAfter).toBeGreaterThan(0);
+        expect(ttlAfter).toBeLessThanOrEqual(ttlBefore); // never extended
+        const after = await rdr.get(id, { touch: false, idleMs: null, now });
         expect(after.status === "ok" && after.session.accessToken).toBe("rotated");
         expect(after.status === "ok" && after.session.providerIssuedAt).toBeUndefined();
-        await reader.releaseRefresh(id, lock);
+        expect(after.status === "ok" && after.session.expiresAt).toBe(r.expiresAt);
+        const left = await redis.keys(`${prefix}*`);
+        if (left.length) await redis.del(...left);
       });
 
       it(`${name}: a sid logout revokes exactly that C1 session, whatever the app clock; the same person's other browser stays`, async () => {
@@ -123,7 +137,7 @@ if (!URL_) {
       ["cur", cur, "v020", v020],
     ] as const;
     for (const [wName, writer, rName, reader] of pairs) {
-      it(`${wName} writes, ${rName} reads, refreshes under its lock and the writer reads the result`, async () => {
+      it(`${wName} writes, ${rName} reads and updates it under its lock (a store update, as a token refresh would make), and the writer reads the result`, async () => {
         const id = newId();
         const r = rec(uniq("c2"), uniq("sid"), { piat: pSec - 5 });
         expect(await writer.create(id, r, { now })).toBe(true);
@@ -135,7 +149,7 @@ if (!URL_) {
         await reader.releaseRefresh(id, lock);
         const back = await read(writer, id);
         expect(back.status === "ok" && back.session.accessToken).toBe("rotated");
-        expect(back.status === "ok" && back.session.providerIssuedAt).toBe(pSec - 5); // refresh keeps provider time
+        expect(back.status === "ok" && back.session.providerIssuedAt).toBe(pSec - 5); // the store update keeps provider time
       });
 
       it(`${wName} writes; a sid+sub logout recorded by ${rName} ends only the named browser (app clock ±10 min)`, async () => {
@@ -177,7 +191,7 @@ if (!URL_) {
         expect(await reader.recordLogout({ jti: j, iat: pSec, sid: uniq("r"), ttlMs: TTL })).toBe(false);
       });
 
-      it(`a stale lock taken by ${wName} lapses and ${rName} can refresh`, async () => {
+      it(`a stale lock taken by ${wName} lapses and ${rName} can take the refresh lock`, async () => {
         const id = newId();
         await writer.create(id, rec(uniq("lock"), uniq("s"), { piat: pSec }), { now });
         expect(await writer.acquireRefresh(id, 50)).not.toBeNull();

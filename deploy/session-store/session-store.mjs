@@ -7,7 +7,8 @@
  *   node session-store.mjs inventory --redis redis://os-session-redis:6379/0 --prefix central-auth:knowledge
  *   node session-store.mjs reset     --redis redis://os-session-redis:6379/0 --prefix central-auth:knowledge
  *        (dry run: what WOULD be deleted)
- *   node session-store.mjs reset     --redis … --prefix central-auth:knowledge --execute --confirm central-auth:knowledge
+ *   node session-store.mjs reset     --redis … --prefix central-auth:knowledge --execute --confirm central-auth:knowledge \
+ *        --deploy-lock /deploy.lock --writers-stopped central-auth:knowledge
  *
  * Key layout written by @asafarim/auth-runtime/stores/redis under a prefix P:
  *   P:s:<digest>  session hash (rec, sidh, subh, piat | legacy iat, seen, exp)
@@ -17,10 +18,23 @@
  * reset); it keeps P:j: and P:m:, every other prefix and every other Redis DB.
  *
  * SCAN is not a snapshot: under writes, counts are approximate and keys can be returned twice (they are de-duplicated).
- * `reset --execute` therefore requires two consecutive full passes that see the identical key set (quiescence); if they
- * differ, nothing is deleted. Deletion is batched (UNLINK), stops at the first error, and is idempotent: running it
- * again deletes what is left. Exit codes: 0 ok, 2 usage, 3 refused (not quiescent / limits), 1 error.
+ * Two passes that return the same key NAMES (`stableKeySet`) are a sanity check only: values can change, and keys can
+ * appear afterwards, while the names stay equal. It is NOT proof that writers stopped.
+ *
+ * Writer exclusion is therefore a separate, required precondition of `reset --execute` (AUTH-P1-R07):
+ *  - `--deploy-lock <path>`: the deploy lock (`/var/repos/asafarim-os/.vps-deploy.lock`) must be HELD, by the operator's
+ *    critical-section shell, for the whole run; the tool checks it with `flock -n` and refuses when it is free;
+ *  - `--writers-stopped <prefix>`: the operator's attestation that every writer of that prefix (the app's container)
+ *    is stopped. The tool cannot see containers: this is the operator's recorded check, not automatic proof.
+ * After deleting, the tool re-inventories; any session, lock or flow key left is reported as a FAILED reset.
+ *
+ * Deletion is batched (UNLINK) and stops at the first error. If the connection fails while a batch is in flight, that
+ * batch's outcome is UNKNOWN (Redis may have applied it): the report gives `acknowledgedDeleted` and the unknown batch
+ * size, never a guessed total; re-inventory (with writers still excluded) before retrying. Retrying is idempotent.
+ * Exit codes: 0 ok, 2 usage, 3 refused (preconditions, limits), 4 reset incomplete or outcome unknown, 1 error.
  */
+import { spawnSync } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
 import { realpathSync } from "node:fs";
@@ -38,6 +52,10 @@ const RESETTABLE = new Set(["s", "l", "f"]);
 
 export class UsageError extends Error {}
 export class RefusedError extends Error {}
+/** The reset did not complete, or its outcome is unknown: re-inventory under writer exclusion before anything else. */
+export class IncompleteResetError extends Error {}
+
+export const MAX_DELETE_LIMIT = 1_000_000;
 
 // ---- minimal RESP2 client ----------------------------------------------------------------------------------------------
 
@@ -62,7 +80,7 @@ function parse(buf, i) {
     case "+":
       return [line, next];
     case "-":
-      return [new Error(line), next];
+      return [Object.assign(new Error(line), { redisReply: true }), next];
     case ":":
       return [Number(line), next];
     case "$": {
@@ -97,7 +115,7 @@ export async function connect(url, { timeoutMs = 5000 } = {}) {
   const waiting = [];
   let failure = null;
   const fail = (err) => {
-    failure = failure ?? err;
+    failure = failure ?? Object.assign(err, { transport: true });
     while (waiting.length) waiting.shift().reject(failure);
   };
   socket.on("data", (chunk) => {
@@ -155,6 +173,28 @@ export function parseTarget(url) {
     username: u.username ? decodeURIComponent(u.username) : undefined,
     password: u.password ? decodeURIComponent(u.password) : undefined,
   };
+}
+
+/** A positive safe integer within [1, max]; anything else (empty, fractional, negative, NaN, Infinity) is refused. */
+export function validateCount(name, value, max) {
+  const n = typeof value === "string" ? (/^\d+$/.test(value) ? Number(value) : NaN) : value;
+  if (!Number.isSafeInteger(n) || n < 1 || n > max) throw new UsageError(`${name} must be an integer from 1 to ${max}`);
+  return n;
+}
+
+/**
+ * The deploy lock must be HELD by someone else (the operator's critical-section shell) while the reset runs. `flock -n`
+ * on a held lock fails with status 1; on a free lock it succeeds (and releases at once), which means NOT held: refuse.
+ */
+export function assertLockHeld(lockPath, flockBin = "flock") {
+  if (typeof lockPath !== "string" || !lockPath) throw new UsageError("--deploy-lock is required for --execute");
+  if (!existsSync(lockPath) || !statSync(lockPath).isFile())
+    throw new RefusedError("--deploy-lock is not an existing file; nothing deleted");
+  const r = spawnSync(flockBin, ["-n", lockPath, "true"], { stdio: "ignore" });
+  if (r.error) throw new RefusedError(`cannot run ${flockBin} to check the deploy lock; nothing deleted`);
+  if (r.status === 0)
+    throw new RefusedError("the deploy lock is not held; hold it for the whole critical section; nothing deleted");
+  if (r.status !== 1) throw new RefusedError("could not determine whether the deploy lock is held; nothing deleted");
 }
 
 export function validatePrefix(prefix, allowlist) {
@@ -239,7 +279,8 @@ export async function inventory(client, { prefix, allowlist = PRODUCTION_PREFIXE
   const sets = [];
   for (let i = 0; i < passes; i++) sets.push(await scanAll(client, prefix, scanCount));
   const last = sets.at(-1);
-  const quiescent = passes < 2 ? null : sets.every((s) => s.size === last.size && [...s].every((k) => last.has(k)));
+  // Same key NAMES in every pass. Not proof of quiescence (values and later keys are not compared): a sanity check only.
+  const stableKeySet = passes < 2 ? null : sets.every((s) => s.size === last.size && [...s].every((k) => last.has(k)));
   const keys = countKinds(prefix, last);
   const sessions = await classifySessions(
     client,
@@ -249,8 +290,9 @@ export async function inventory(client, { prefix, allowlist = PRODUCTION_PREFIXE
     prefix,
     db: client.db,
     passes,
-    quiescent,
-    approximate: quiescent !== true,
+    stableKeySet,
+    // A live SCAN is never a snapshot, even when the key sets match.
+    approximate: true,
     keys,
     sessions,
     _keys: last, // internal: used by reset, never printed
@@ -260,8 +302,10 @@ export async function inventory(client, { prefix, allowlist = PRODUCTION_PREFIXE
 // ---- reset -------------------------------------------------------------------------------------------------------------
 
 /**
- * Dry run unless `execute` is true. Executing requires `confirm === prefix` and two identical full passes. Deletes only
- * P:s:, P:l: and P:f: keys, in batches, stopping at the first error; idempotent.
+ * Dry run unless `execute` is true. Executing requires `confirm === prefix`, `writersStopped === prefix` (the operator's
+ * attestation), a held deploy lock (`deployLock`, checked with flock) and two passes with the same key set (a sanity
+ * check). Deletes only P:s:, P:l: and P:f: keys, in batches, stopping at the first error; idempotent; verifies the
+ * result and throws IncompleteResetError when keys remain or a batch's outcome is unknown.
  */
 export async function reset(
   client,
@@ -270,14 +314,23 @@ export async function reset(
     allowlist = PRODUCTION_PREFIXES,
     execute = false,
     confirm,
+    writersStopped,
+    deployLock,
     batch = 100,
     maxDelete = 100_000,
     scanCount = 500,
+    lockCheck = assertLockHeld,
   },
 ) {
   validatePrefix(prefix, allowlist);
-  if (!Number.isInteger(batch) || batch < 1 || batch > 1000) throw new UsageError("--batch must be 1..1000");
-  if (execute && confirm !== prefix) throw new UsageError("--execute needs --confirm <the same prefix>");
+  validateCount("--batch", batch, 1000);
+  validateCount("--max-delete", maxDelete, MAX_DELETE_LIMIT);
+  if (execute) {
+    if (confirm !== prefix) throw new UsageError("--execute needs --confirm <the same prefix>");
+    if (writersStopped !== prefix)
+      throw new RefusedError("--execute needs --writers-stopped <the same prefix>: every writer of it must be stopped");
+    lockCheck(deployLock);
+  }
   const inv = await inventory(client, { prefix, allowlist, scanCount, passes: 2 });
   const targets = [...inv._keys].filter((k) => RESETTABLE.has(kindOf(prefix, k)));
   const plan = { s: 0, l: 0, f: 0 };
@@ -286,35 +339,51 @@ export async function reset(
     prefix,
     db: client.db,
     dryRun: !execute,
-    quiescent: inv.quiescent,
+    stableKeySet: inv.stableKeySet,
     wouldDelete: plan,
-    kept: {
-      j: inv.keys.j,
-      m_sid: inv.keys.m_sid,
-      m_sub: inv.keys.m_sub,
-      other: inv.keys.other,
-    },
+    kept: { j: inv.keys.j, m_sid: inv.keys.m_sid, m_sub: inv.keys.m_sub, other: inv.keys.other },
   };
   if (!execute) return report;
-  if (inv.quiescent !== true)
-    throw new RefusedError("not quiescent: two full passes saw different keys; nothing deleted");
+  if (inv.stableKeySet !== true)
+    throw new RefusedError("the two passes saw different keys, so writers are still active; nothing deleted");
   if (targets.length > maxDelete) throw new RefusedError(`more than --max-delete (${maxDelete}) keys; nothing deleted`);
-  let deleted = 0;
+  let acknowledgedDeleted = 0;
   for (let i = 0; i < targets.length; i += batch) {
     const chunk = targets.slice(i, i + batch);
     // Re-check every key's kind right before deleting it: never anything outside P:s:, P:l:, P:f:.
     if (!chunk.every((k) => k.startsWith(`${prefix}:`) && RESETTABLE.has(kindOf(prefix, k))))
       throw new Error("refusing to delete a key outside the reset scope");
     try {
-      deleted += await client.call("UNLINK", ...chunk);
+      acknowledgedDeleted += await client.call("UNLINK", ...chunk);
     } catch (err) {
-      const e = new Error(`stopped after deleting ${deleted} keys: ${err.message}`);
-      e.deleted = deleted;
+      // A Redis error reply means this batch was not applied; a transport failure means its outcome is unknown.
+      const unknown = err && err.redisReply ? 0 : chunk.length;
+      const e = new IncompleteResetError(
+        unknown
+          ? `stopped: ${acknowledgedDeleted} keys acknowledged deleted; a batch of ${unknown} has an UNKNOWN outcome ` +
+              "(the connection failed); re-inventory with writers still excluded before retrying"
+          : `stopped: ${acknowledgedDeleted} keys acknowledged deleted; the next batch was refused by Redis (${err.message})`,
+      );
+      Object.assign(e, { acknowledgedDeleted, unknownOutcomeKeys: unknown });
       throw e;
     }
   }
   const after = await inventory(client, { prefix, allowlist, scanCount, passes: 1 });
-  return { ...report, dryRun: false, deleted, after: { keys: after.keys, sessions: after.sessions } };
+  const remaining = after.keys.s + after.keys.l + after.keys.f;
+  const result = {
+    ...report,
+    dryRun: false,
+    acknowledgedDeleted,
+    after: { keys: after.keys, sessions: after.sessions },
+  };
+  if (remaining > 0) {
+    const e = new IncompleteResetError(
+      `reset incomplete: ${remaining} session/lock/flow keys remain (a writer is still active?); re-check writer exclusion`,
+    );
+    Object.assign(e, { report: result, remaining });
+    throw e;
+  }
+  return result;
 }
 
 // ---- CLI ---------------------------------------------------------------------------------------------------------------
@@ -325,7 +394,18 @@ function argsOf(argv) {
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === "--execute") o.execute = true;
-    else if (["--redis", "--prefix", "--confirm", "--batch", "--max-delete", "--passes"].includes(a)) {
+    else if (
+      [
+        "--redis",
+        "--prefix",
+        "--confirm",
+        "--batch",
+        "--max-delete",
+        "--passes",
+        "--deploy-lock",
+        "--writers-stopped",
+      ].includes(a)
+    ) {
       if (i + 1 >= rest.length) throw new UsageError(`${a} needs a value`);
       o[a.slice(2)] = rest[++i];
     } else throw new UsageError(`unknown argument ${a}`);
@@ -344,19 +424,23 @@ export async function main(argv) {
   if (o.command !== "inventory" && o.command !== "reset") throw new UsageError("command must be inventory or reset");
   validatePrefix(o.prefix, PRODUCTION_PREFIXES);
   parseTarget(o.redis);
+  // Validate every limit BEFORE connecting: a malformed value must never reach a delete.
+  const batch = o.batch === undefined ? 100 : validateCount("--batch", o.batch, 1000);
+  const maxDelete =
+    o["max-delete"] === undefined ? 100_000 : validateCount("--max-delete", o["max-delete"], MAX_DELETE_LIMIT);
+  const passes = o.passes === undefined ? 2 : validateCount("--passes", o.passes, 5);
+  if (o.execute && o.command !== "reset") throw new UsageError("--execute is only for reset");
   const client = await connect(o.redis);
   try {
-    if (o.command === "inventory") {
-      const passes = o.passes ? Number(o.passes) : 2;
-      if (!Number.isInteger(passes) || passes < 1 || passes > 5) throw new UsageError("--passes must be 1..5");
-      return publicView(await inventory(client, { prefix: o.prefix, passes }));
-    }
+    if (o.command === "inventory") return publicView(await inventory(client, { prefix: o.prefix, passes }));
     return await reset(client, {
       prefix: o.prefix,
       execute: o.execute === true,
       confirm: o.confirm,
-      batch: o.batch ? Number(o.batch) : 100,
-      maxDelete: o["max-delete"] ? Number(o["max-delete"]) : 100_000,
+      writersStopped: o["writers-stopped"],
+      deployLock: o["deploy-lock"],
+      batch,
+      maxDelete,
     });
   } finally {
     client.close();
@@ -368,7 +452,20 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     (r) => console.log(JSON.stringify(r, null, 2)),
     (err) => {
       console.error(`session-store: ${err.message}`);
-      process.exitCode = err instanceof UsageError ? 2 : err instanceof RefusedError ? 3 : 1;
+      if (err instanceof IncompleteResetError)
+        console.error(
+          JSON.stringify(
+            {
+              acknowledgedDeleted: err.acknowledgedDeleted,
+              unknownOutcomeKeys: err.unknownOutcomeKeys,
+              remaining: err.remaining,
+            },
+            null,
+            2,
+          ),
+        );
+      process.exitCode =
+        err instanceof UsageError ? 2 : err instanceof RefusedError ? 3 : err instanceof IncompleteResetError ? 4 : 1;
     },
   );
 }

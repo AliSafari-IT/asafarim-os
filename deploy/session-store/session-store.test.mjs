@@ -3,18 +3,49 @@
  * variable is a failure). Logical DB 7 for the target, DB 6 as "another DB" that must never be touched.
  */
 import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
+  IncompleteResetError,
+  MAX_DELETE_LIMIT,
   RefusedError,
   UsageError,
+  assertLockHeld,
   connect,
   inventory,
   main,
   parseTarget,
   reset,
+  validateCount,
   validatePrefix,
 } from "./session-store.mjs";
+
+/** A lock file, and a helper that holds it from a separate process (as the operator's critical-section shell would). */
+const lockDir = mkdtempSync(path.join(tmpdir(), "session-store-lock-"));
+const LOCK = path.join(lockDir, ".vps-deploy.lock");
+writeFileSync(LOCK, "");
+async function holdLock() {
+  // Its own process group: flock hands the lock to `sleep`, so the whole group must go to release it.
+  const child = spawn("flock", [LOCK, "sleep", "60"], { stdio: "ignore", detached: true });
+  const release = () => {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      /* already gone */
+    }
+    for (let i = 0; i < 200 && spawnSync("flock", ["-n", LOCK, "true"]).status !== 0; i++) spawnSync("sleep", ["0.02"]);
+  };
+  for (let i = 0; i < 100; i++) {
+    if (spawnSync("flock", ["-n", LOCK, "true"]).status === 1) return release;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  release();
+  throw new Error("could not hold the test lock");
+}
 
 const URL_ = process.env.IDENTITY_TEST_REDIS_URL;
 if (process.env.CI && !URL_) throw new Error("IDENTITY_TEST_REDIS_URL must be set in CI");
@@ -59,6 +90,44 @@ describe("validation (no Redis needed)", () => {
     ])
       assert.throws(() => validatePrefix(bad, allow), UsageError, String(bad));
     assert.equal(validatePrefix("central-auth:docs", allow), "central-auth:docs");
+  });
+
+  it("limits are positive safe integers in range: malformed, empty, zero, negative, fractional, NaN and Infinity are refused", () => {
+    for (const bad of ["typo", "", "0", "-1", "1.5", "1e3", " 5", NaN, Infinity, 0, -3, 2.5, MAX_DELETE_LIMIT + 1])
+      assert.throws(() => validateCount("--max-delete", bad, MAX_DELETE_LIMIT), UsageError, String(bad));
+    assert.equal(validateCount("--max-delete", "250", MAX_DELETE_LIMIT), 250);
+    assert.equal(validateCount("--max-delete", 7, MAX_DELETE_LIMIT), 7);
+  });
+
+  it("the CLI refuses a malformed --max-delete / --batch before connecting (the port is closed: a connection would error)", async () => {
+    for (const [flag, v] of [
+      ["--max-delete", "typo"],
+      ["--max-delete", "Infinity"],
+      ["--max-delete", "0"],
+      ["--batch", "x"],
+    ])
+      await assert.rejects(
+        main(["reset", "--redis", "redis://127.0.0.1:1/0", "--prefix", "central-auth:docs", flag, v]),
+        UsageError,
+        `${flag} ${v}`,
+      );
+  });
+
+  it("the deploy lock check: a free lock is refused; a lock held by another process passes; a missing file is refused", async () => {
+    assert.throws(() => assertLockHeld(LOCK), RefusedError);
+    assert.throws(() => assertLockHeld(path.join(lockDir, "missing.lock")), RefusedError);
+    assert.throws(() => assertLockHeld(undefined), UsageError);
+    const release = await holdLock();
+    try {
+      assertLockHeld(LOCK);
+    } finally {
+      release();
+    }
+  });
+
+  it("why a probe is not a hold: `flock -n LOCK true` releases at once, so another process can take the lock right after", () => {
+    assert.equal(spawnSync("flock", ["-n", LOCK, "true"]).status, 0);
+    assert.equal(spawnSync("flock", ["-n", LOCK, "true"]).status, 0); // free again immediately
   });
 
   it("the CLI refuses a prefix outside the production allowlist before connecting", async () => {
@@ -223,8 +292,8 @@ describe("against real Redis", { skip: !URL_ && "IDENTITY_TEST_REDIS_URL not set
     await clear();
     await seed();
     const inv = await inventory(r, { prefix: P, allowlist, passes: 2 });
-    assert.equal(inv.quiescent, true);
-    assert.equal(inv.approximate, false);
+    assert.equal(inv.stableKeySet, true);
+    assert.equal(inv.approximate, true); // a live SCAN is never a snapshot
     assert.deepEqual(inv.keys, { s: 8, l: 1, f: 2, j: 1, m_sid: 1, m_sub: 1, other: 0 });
     assert.deepEqual(inv.sessions, {
       current_piat: 2,
@@ -266,27 +335,67 @@ describe("against real Redis", { skip: !URL_ && "IDENTITY_TEST_REDIS_URL not set
     assert.equal(await count(r, `${P}:*`), before);
   });
 
-  it("execute needs --confirm with the same prefix", async () => {
+  it("execute needs --confirm, the --writers-stopped attestation for the same prefix and a HELD deploy lock", async () => {
     await clear();
     await seed();
     await assert.rejects(reset(r, { prefix: P, allowlist, execute: true }), UsageError);
     await assert.rejects(reset(r, { prefix: P, allowlist, execute: true, confirm: OTHER }), UsageError);
+    await assert.rejects(reset(r, { prefix: P, allowlist, execute: true, confirm: P, deployLock: LOCK }), RefusedError);
+    await assert.rejects(
+      reset(r, { prefix: P, allowlist, execute: true, confirm: P, writersStopped: OTHER, deployLock: LOCK }),
+      RefusedError,
+    );
+    // Lock free (nobody holds it): refused even with the attestation.
+    await assert.rejects(
+      reset(r, { prefix: P, allowlist, execute: true, confirm: P, writersStopped: P, deployLock: LOCK }),
+      RefusedError,
+    );
+    assert.equal(await count(r, `${P}:s:*`), 8);
+  });
+
+  it("invalid limits passed to reset() delete nothing (no UNLINK is ever sent)", async () => {
+    await clear();
+    await seed();
+    let unlinks = 0;
+    const wrapped = { db: r.db, call: async (...a) => (a[0] === "UNLINK" && unlinks++, r.call(...a)) };
+    for (const maxDelete of [NaN, Infinity, 0, -1, 1.5])
+      await assert.rejects(
+        reset(wrapped, {
+          prefix: P,
+          allowlist,
+          execute: true,
+          confirm: P,
+          writersStopped: P,
+          lockCheck: () => {},
+          maxDelete,
+        }),
+        UsageError,
+      );
+    assert.equal(unlinks, 0);
     assert.equal(await count(r, `${P}:s:*`), 8);
   });
 
   it("execute deletes only that prefix's sessions, locks and flows (bounded batches); markers, replay keys, other prefixes and other DBs stay; a rerun is a no-op", async () => {
     await clear();
     await seed();
-    const rep = await reset(r, { prefix: P, allowlist, execute: true, confirm: P, batch: 3 });
-    assert.equal(rep.deleted, 11);
-    assert.deepEqual(rep.after.keys, { s: 0, l: 0, f: 0, j: 1, m_sid: 1, m_sub: 1, other: 0 });
-    assert.equal(await count(r, `${OTHER}:*`), 1);
-    assert.equal(await count(r6, `${P}:*`), 1);
-    const again = await reset(r, { prefix: P, allowlist, execute: true, confirm: P });
-    assert.equal(again.deleted, 0);
+    const release = await holdLock();
+    try {
+      const ex = { prefix: P, allowlist, execute: true, confirm: P, writersStopped: P, deployLock: LOCK };
+      const rep = await reset(r, { ...ex, batch: 3 });
+      assert.equal(rep.acknowledgedDeleted, 11);
+      assert.deepEqual(rep.after.keys, { s: 0, l: 0, f: 0, j: 1, m_sid: 1, m_sub: 1, other: 0 });
+      assert.equal(await count(r, `${OTHER}:*`), 1);
+      assert.equal(await count(r6, `${P}:*`), 1);
+      const again = await reset(r, ex);
+      assert.equal(again.acknowledgedDeleted, 0);
+    } finally {
+      release();
+    }
   });
 
-  it("refuses to execute when the store is not quiescent (a writer between the two passes) and deletes nothing", async () => {
+  const EXEC = () => ({ prefix: P, allowlist, execute: true, confirm: P, writersStopped: P, lockCheck: () => {} });
+
+  it("refuses to execute when the two passes see different keys (a writer between them) and deletes nothing", async () => {
     await clear();
     await seed();
     let scans = 0;
@@ -298,11 +407,51 @@ describe("against real Redis", { skip: !URL_ && "IDENTITY_TEST_REDIS_URL not set
         return out;
       },
     };
-    await assert.rejects(reset(wrapped, { prefix: P, allowlist, execute: true, confirm: P }), RefusedError);
+    await assert.rejects(reset(wrapped, EXEC()), RefusedError);
     assert.equal(await count(r, `${P}:s:*`), 8);
   });
 
-  it("stops at the first failed batch with an exact count; a rerun finishes the job", async () => {
+  it("an equal key set is NOT proof of quiescence: values changing between passes still give stableKeySet=true", async () => {
+    await clear();
+    await seed();
+    let scans = 0;
+    const wrapped = {
+      db: r.db,
+      call: async (...a) => {
+        const out = await r.call(...a);
+        if (a[0] === "SCAN" && out[0] === "0" && ++scans === 1)
+          await r.call("HSET", s("cur1"), "seen", "2", "rec", "rotated");
+        return out;
+      },
+    };
+    const inv = await inventory(wrapped, { prefix: P, allowlist, passes: 2 });
+    assert.equal(inv.stableKeySet, true); // the tool cannot see the write: writer exclusion must come from outside
+    assert.equal(inv.approximate, true);
+  });
+
+  it("a writer that appears AFTER the second pass is caught by the post-reset check: reported as an incomplete reset, not success", async () => {
+    await clear();
+    await seed();
+    let first = true;
+    const wrapped = {
+      db: r.db,
+      call: async (...a) => {
+        const out = await r.call(...a);
+        if (a[0] === "UNLINK" && first) {
+          first = false;
+          await r.call("HSET", s("late"), "rec", "x", "sidh", "", "subh", "u9", "piat", "1", "exp", "9999999999999");
+        }
+        return out;
+      },
+    };
+    await assert.rejects(reset(wrapped, EXEC()), (err) => {
+      assert.ok(err instanceof IncompleteResetError);
+      assert.equal(err.remaining, 1);
+      return true;
+    });
+  });
+
+  it("stops at the first failed batch; acknowledged count reported, the failed batch marked unknown; a rerun finishes the job", async () => {
     await clear();
     await seed();
     let unlinks = 0;
@@ -313,19 +462,61 @@ describe("against real Redis", { skip: !URL_ && "IDENTITY_TEST_REDIS_URL not set
         return r.call(...a);
       },
     };
-    await assert.rejects(reset(wrapped, { prefix: P, allowlist, execute: true, confirm: P, batch: 4 }), (err) => {
-      assert.equal(err.deleted, 4);
+    await assert.rejects(reset(wrapped, { ...EXEC(), batch: 4 }), (err) => {
+      assert.ok(err instanceof IncompleteResetError);
+      assert.equal(err.acknowledgedDeleted, 4);
+      assert.equal(err.unknownOutcomeKeys, 4); // a non-reply failure: the batch's outcome is unknown
       return true;
     });
-    const rest = await reset(r, { prefix: P, allowlist, execute: true, confirm: P });
-    assert.equal(rest.deleted, 7);
+    const rest = await reset(r, EXEC());
+    assert.equal(rest.acknowledgedDeleted, 7);
     assert.equal(rest.after.keys.s + rest.after.keys.l + rest.after.keys.f, 0);
   });
 
   it("refuses more than --max-delete keys", async () => {
     await clear();
     await seed();
-    await assert.rejects(reset(r, { prefix: P, allowlist, execute: true, confirm: P, maxDelete: 5 }), RefusedError);
+    await assert.rejects(reset(r, { ...EXEC(), maxDelete: 5 }), RefusedError);
+    assert.equal(await count(r, `${P}:s:*`), 8);
+  });
+
+  it("a lost reply AFTER Redis applied the batch: no exact total is claimed; the batch is reported as unknown", async () => {
+    await clear();
+    await seed();
+    const wrapped = {
+      db: r.db,
+      call: async (...a) => {
+        if (a[0] === "UNLINK") {
+          await r.call(...a); // applied ...
+          throw Object.assign(new Error("Redis connection closed"), { transport: true }); // ... but the reply is lost
+        }
+        return r.call(...a);
+      },
+    };
+    await assert.rejects(reset(wrapped, { ...EXEC(), batch: 20 }), (err) => {
+      assert.ok(err instanceof IncompleteResetError);
+      assert.equal(err.acknowledgedDeleted, 0);
+      assert.equal(err.unknownOutcomeKeys, 11);
+      assert.match(err.message, /UNKNOWN outcome/);
+      return true;
+    });
+    assert.equal(await count(r, `${P}:s:*`), 0); // it WAS applied: hence "unknown", never "0 deleted"
+  });
+
+  it("a Redis error reply means the batch was not applied: reported as refused, not unknown", async () => {
+    await clear();
+    await seed();
+    const wrapped = {
+      db: r.db,
+      call: async (...a) => {
+        if (a[0] === "UNLINK") throw Object.assign(new Error("ERR simulated"), { redisReply: true });
+        return r.call(...a);
+      },
+    };
+    await assert.rejects(reset(wrapped, EXEC()), (err) => {
+      assert.equal(err.unknownOutcomeKeys, 0);
+      return true;
+    });
     assert.equal(await count(r, `${P}:s:*`), 8);
   });
 });

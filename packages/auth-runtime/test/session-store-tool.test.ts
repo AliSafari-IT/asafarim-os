@@ -41,8 +41,15 @@ interface Tool {
   }>;
   reset(
     c: unknown,
-    o: { prefix: string; allowlist: string[]; execute?: boolean; confirm?: string },
-  ): Promise<{ deleted?: number }>;
+    o: {
+      prefix: string;
+      allowlist: string[];
+      execute?: boolean;
+      confirm?: string;
+      writersStopped?: string;
+      lockCheck?: () => void;
+    },
+  ): Promise<{ acknowledgedDeleted?: number }>;
 }
 
 describe.skipIf(!URL_)("deploy/session-store against real runtime records", () => {
@@ -51,6 +58,16 @@ describe.skipIf(!URL_)("deploy/session-store against real runtime records", () =
   const SECRET = randomBytes(32).toString("base64url");
   const PREFIX = `tool-${randomBytes(3).toString("hex")}:central-auth:app`;
   const allowlist = [PREFIX];
+  // The deploy-lock check is tested in deploy/session-store/session-store.test.mjs; here the writer (the runtime) is
+  // simply not making requests while the reset runs.
+  const EXECUTE = {
+    prefix: PREFIX,
+    allowlist,
+    execute: true,
+    confirm: PREFIX,
+    writersStopped: PREFIX,
+    lockCheck: () => {},
+  };
   let redis: Redis;
   let tool: Tool;
   let client: Awaited<ReturnType<Tool["connect"]>>;
@@ -76,7 +93,7 @@ describe.skipIf(!URL_)("deploy/session-store against real runtime records", () =
     await old.create(newId(), session({}, now), { now });
     const inv = await tool.inventory(client, { prefix: PREFIX, allowlist, passes: 2 });
     expect(inv.sessions).toMatchObject({ current_piat: 2, legacy_iat_only: 1, malformed: 0, piat_invalid: 0 });
-    await tool.reset(client, { prefix: PREFIX, allowlist, execute: true, confirm: PREFIX });
+    await tool.reset(client, EXECUTE);
   });
 
   it("after a reset: an in-flight sign-in cannot create a session, reset sessions are gone, and kept logout markers still apply", async () => {
@@ -102,8 +119,10 @@ describe.skipIf(!URL_)("deploy/session-store against real runtime records", () =
     const started = await runtime.start(); // and a sign-in half-way: flow stored, callback not yet received
     const stateParam = new URL(started.redirect).searchParams.get("state")!;
 
-    const rep = await tool.reset(client, { prefix: PREFIX, allowlist, execute: true, confirm: PREFIX });
-    expect(rep.deleted).toBeGreaterThanOrEqual(2); // at least the live session and the pending flow
+    // The app (this runtime) makes no request during the reset: writers are stopped, as the runbook requires. Deleting
+    // stored flows cannot cancel a callback that already consumed its flow; only stopping the app does that.
+    const rep = await tool.reset(client, EXECUTE);
+    expect(rep.acknowledgedDeleted).toBeGreaterThanOrEqual(2); // at least the live session and the pending flow
 
     expect(await runtime.current(live.sessionId)).toBeNull(); // reset sessions are gone: sign in again
     await expect(
