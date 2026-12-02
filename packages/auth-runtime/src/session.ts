@@ -623,9 +623,21 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
     return r.kind === "active" ? handleOf(r.session) : null;
   }
 
+  /**
+   * AUTH-P1-R03 F1: `authorize` is asynchronous, so the authorization data can expire WHILE a policy is evaluated.
+   * Checked before each evaluation and after it returns, and once more before a positive answer leaves the runtime.
+   * Expired: refuse (retryable), keep the session, never re-stamp; the next request re-reads the provider.
+   */
+  const assertAuthzCurrent = (s: StoredSession) => {
+    if (authzStale(s)) throw new AuthorizationUnavailableError("expired_during_evaluation");
+  };
+
   async function evaluate(s: StoredSession, policy: string): Promise<boolean> {
+    assertAuthzCurrent(s);
     if (!hooks.authorize) return policy === "access";
-    return (await hooks.authorize(view(s), policy)) === true;
+    const allowed = (await hooks.authorize(view(s), policy)) === true;
+    assertAuthzCurrent(s);
+    return allowed;
   }
 
   async function state(id: string | undefined, o: { touch?: boolean } = {}): Promise<SessionState> {
@@ -636,6 +648,7 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
     // Same evaluation, on every call, as `require` uses: the header and the routes cannot disagree.
     const access = await evaluate(s, "access");
     if (access) for (const p of policies) authorized[p] = await evaluate(s, p);
+    assertAuthzCurrent(s);
     return {
       status: access ? "active" : "unauthorized",
       sub: s.identityKey.sub,
@@ -654,6 +667,7 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
     if (!(await evaluate(s, "access"))) throw new ProfileDeniedError("access");
     if (o.policy !== undefined && !(await evaluate(s, o.policy))) throw new ProfileDeniedError("policy");
     if (o.fresh && !isFresh(s.authTime, now(), bounds.freshMs)) throw new StepUpRequiredError();
+    assertAuthzCurrent(s);
     return handleOf(s);
   }
 

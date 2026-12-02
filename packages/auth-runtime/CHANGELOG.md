@@ -24,6 +24,9 @@ registry release, when one is approved, starts from an accurate history.
   (`AuthorizationUnavailableError`, `RefreshBusyError`, `RefreshOwnershipLostError`, besides identity/store outages): the
   browser cookie is kept, no user is exposed, the session response says `AuthorizationUnavailable` or `SessionBusy`, and
   `centralAuth()` throws the matching typed error.
+- Review AUTH-P1-R03: freshness also holds across the asynchronous `authorize` hook. The authorization data is checked
+  before and after each policy evaluation and before `require()` returns a handle or `state()` a positive answer;
+  expired: `AuthorizationUnavailableError("expired_during_evaluation")`, session kept.
 
 ## 0.1.3
 

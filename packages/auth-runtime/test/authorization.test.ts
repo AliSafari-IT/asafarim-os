@@ -496,3 +496,87 @@ describe("unit: AUTH-P1-R02 F1, authorization that expires while it is being ref
     await expect(runtime.require(sessionId, { policy: "admin" })).rejects.toBeInstanceOf(ProfileDeniedError);
   });
 });
+
+describe("unit: AUTH-P1-R03 F1, freshness holds across asynchronous policy evaluation", () => {
+  const LONG_LEASE = { ...BOUNDS, refreshLeaseMs: 120_000 };
+
+  /**
+   * A runtime whose `authorize` hook can be made slow for one policy: while it "works" for 61 s, the role is removed
+   * at the provider. Every other policy answers from `view.authz` as usual.
+   */
+  function slowPolicy() {
+    const slow = { policy: undefined as string | undefined };
+    const ctx: { c?: ReturnType<typeof clock>; state?: ReturnType<typeof fakeOidc>["state"] } = {};
+    const t = setup({
+      bounds: LONG_LEASE,
+      hooks: {
+        refreshAuthorization: async ({ claims }) => ({ roles: rolesClaim(claims) }),
+        authorize: async (session, policy) => {
+          if (slow.policy === policy) {
+            slow.policy = undefined; // slow once
+            ctx.state!.roles = [];
+            ctx.c!.advance(61_000);
+          }
+          return policy === "access" || rolesOf(session).includes(policy);
+        },
+      },
+    });
+    Object.assign(ctx, { c: t.c, state: t.state });
+    return { ...t, slow };
+  }
+
+  async function signedInAdmin(t: ReturnType<typeof slowPolicy>) {
+    t.state.roles = ["tester", "admin"];
+    const { sessionId } = await signIn(t.runtime);
+    await t.runtime.require(sessionId, { policy: "admin" }); // loads authz
+    return sessionId;
+  }
+
+  it("require(): a slow access policy before the admin policy does not let admin be evaluated on expired authz", async () => {
+    const t = slowPolicy();
+    const id = await signedInAdmin(t);
+    t.slow.policy = "access";
+    await expect(t.runtime.require(id, { policy: "admin" })).rejects.toMatchObject({
+      code: "authorization_unavailable",
+      reason: "expired_during_evaluation",
+    });
+    // Session kept; the next request reads the provider's current roles.
+    await expect(t.runtime.require(id, { policy: "admin" })).rejects.toBeInstanceOf(ProfileDeniedError);
+    await expect(t.runtime.require(id, { policy: "tester" })).rejects.toBeInstanceOf(ProfileDeniedError);
+    await expect(t.runtime.require(id)).resolves.toBeTruthy();
+  });
+
+  it("require(): a slow FINAL admin policy cannot return a grant made on expired authz", async () => {
+    const t = slowPolicy();
+    const id = await signedInAdmin(t);
+    t.slow.policy = "admin";
+    await expect(t.runtime.require(id, { policy: "admin" })).rejects.toMatchObject({
+      code: "authorization_unavailable",
+    });
+    await expect(t.runtime.require(id, { policy: "admin" })).rejects.toBeInstanceOf(ProfileDeniedError);
+  });
+
+  it("state(): a slow policy among several gives no positive state from expired authz (access first, then each policy)", async () => {
+    for (const which of ["access", "tester", "admin"]) {
+      const t = slowPolicy();
+      const id = await signedInAdmin(t);
+      t.slow.policy = which;
+      await expect(t.runtime.state(id), `slow ${which}`).rejects.toMatchObject({ code: "authorization_unavailable" });
+      // Recovery: the current roles (none) apply; the session itself is fine.
+      const st = await t.runtime.state(id);
+      expect(st, `after slow ${which}`).toMatchObject({
+        status: "active",
+        authorized: { tester: false, admin: false },
+      });
+    }
+  });
+
+  it("a fast policy evaluation is unaffected (no extra provider calls, the grant stands)", async () => {
+    const t = slowPolicy();
+    const id = await signedInAdmin(t);
+    const calls = t.state.userinfoCalls;
+    await expect(t.runtime.require(id, { policy: "admin" })).resolves.toBeTruthy();
+    expect((await t.runtime.state(id)).authorized).toEqual({ tester: true, admin: true });
+    expect(t.state.userinfoCalls).toBe(calls);
+  });
+});
