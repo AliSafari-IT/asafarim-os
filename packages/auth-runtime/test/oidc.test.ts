@@ -335,8 +335,16 @@ describe("unit: refresh and userinfo", () => {
 
   it("userinfo: same subject passes; another subject, 401 and 503 are distinguished", async () => {
     const { client, p } = await setup();
-    p.state.userinfo = () => ({ status: 200, body: { sub: "sub-1", email: "person@example.test" } });
-    expect(await client.userinfo("at", "sub-1")).toEqual({ sub: "sub-1", email: "person@example.test" });
+    p.state.userinfo = () => ({
+      status: 200,
+      body: { sub: "sub-1", email: "person@example.test", roles: ["tester"] },
+    });
+    // #443: every claim the provider answered is handed on (for refreshAuthorization), sub already checked.
+    expect(await client.userinfo("at", "sub-1")).toEqual({
+      sub: "sub-1",
+      email: "person@example.test",
+      claims: { sub: "sub-1", email: "person@example.test", roles: ["tester"] },
+    });
     p.state.userinfo = () => ({ status: 200, body: { sub: "sub-2" } });
     await expect(client.userinfo("at", "sub-1")).rejects.toMatchObject({
       code: "provider_rejected",

@@ -18,7 +18,7 @@ import {
   type TokenValidationReason,
 } from "./errors.js";
 import { endSessionUrl } from "./origin.js";
-import type { IdentityKey, ValidatedIdentity } from "./types.js";
+import type { IdentityKey, ProviderClaims, ValidatedIdentity } from "./types.js";
 
 export const BACKCHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
 
@@ -70,6 +70,11 @@ export interface TokenSet {
 export interface UserinfoResult {
   sub: string;
   email?: string;
+  /**
+   * Every claim the provider returned, `sub` already checked against the session (#443). Optional so other
+   * `OidcClient` implementations keep compiling; when absent the runtime uses `{ sub }`, which grants nothing.
+   */
+  claims?: ProviderClaims;
 }
 
 export interface LogoutTokenClaims {
@@ -426,7 +431,8 @@ export function createOidcClient(opts: OidcClientOptions): OidcClient {
       try {
         const info = await client.fetchUserInfo(config, accessToken, expectedSub);
         const email = stringClaim(info.email, 320);
-        return { sub: info.sub, ...(email ? { email } : {}) };
+        const claims = Object.freeze({ ...(info as Record<string, unknown>), sub: info.sub }) as ProviderClaims;
+        return { sub: info.sub, ...(email ? { email } : {}), claims };
       } catch (err) {
         const e = err as OauthErrorShape;
         // A different subject is the provider telling us this is not the same person.

@@ -2,7 +2,10 @@
   "extends": "@asafarim/config/tsconfig/base.json",
   "compilerOptions": {
     "allowImportingTsExtensions": true,
-    "types": ["node"]
+    "types": ["node"],
+    // The test session-endpoint file imports @auth/core, whose preact JSX types pull in lib "dom" without
+    // "dom.iterable"; that would replace Node's iterable Headers. Typecheck only: the build (tsconfig.build.json) covers src.
+    "lib": ["ES2023", "DOM.Iterable"]
   },
   "include": ["src", "test"]
 }
