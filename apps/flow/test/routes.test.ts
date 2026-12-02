@@ -375,7 +375,10 @@ describe("the routes on disk", () => {
     expect(actionFiles).toEqual(["actions.ts"]);
   });
 
-  it("every server action is listed with the permission it needs", async () => {
+  // The first import of actions.ts transforms its whole module graph (about 2 s alone). Under turbo's parallel
+  // `pnpm test` in CI that exceeded vitest's 5 s default (main 1ebf5b5, run 46941378084): the timeout is for the cold
+  // import, not for a slow assertion.
+  it("every server action is listed with the permission it needs", { timeout: 30_000 }, async () => {
     const mod = await load<Record<string, unknown>>("actions.ts");
     const exported = Object.entries(mod)
       .filter(([, fn]) => typeof fn === "function")
