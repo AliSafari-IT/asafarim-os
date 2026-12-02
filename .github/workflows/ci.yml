@@ -100,7 +100,14 @@ jobs:
       # every subpath imported by bare specifier, and a strict consumer typecheck. Publishes nothing. The real-provider
       # run against that install is core/identity's auth-runtime.external.integration.test.ts, in the unit tests below.
       - name: auth-runtime installs outside the workspace
-        run: pnpm --filter @asafarim/auth-runtime test:external
+        # Keeps the checked fixture and hands its directory to the unit tests, so core/identity's real-provider test
+        # (auth-runtime.external.integration.test.ts) reuses it instead of packing and npm-installing a second copy
+        # while every package's tests run in parallel.
+        run: |
+          report="$(pnpm --silent --filter @asafarim/auth-runtime exec node scripts/external-fixture.mjs --keep)"
+          echo "$report"
+          dir="$(printf '%s' "$report" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).dir))')"
+          echo "AUTH_RUNTIME_FIXTURE_DIR=$dir" >> "$GITHUB_ENV"
 
       - name: Unit tests
         run: pnpm test
