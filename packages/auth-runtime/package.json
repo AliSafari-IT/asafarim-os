@@ -1,9 +1,14 @@
 {
   "name": "@asafarim/auth-runtime",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "description": "A small, framework-independent OIDC client and server-side session runtime for ASafariM apps: code flow with PKCE, signed back-channel logout validation, refresh locking, step-up checks, and app-owned storage and authorization hooks, with a plain Node adapter and the Auth.js adapter",
   "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AliSafari-IT/asafarim-os.git",
+    "directory": "packages/auth-runtime"
+  },
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -44,13 +49,15 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:external": "node scripts/external-fixture.mjs"
   },
   "dependencies": {
     "jose": "^6.2.15",
