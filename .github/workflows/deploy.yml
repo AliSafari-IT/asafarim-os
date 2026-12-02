@@ -1,14 +1,17 @@
-# Deploy the landing page (asafarim.site) and Docs (docs.asafarim.site) to the VPS, automatically.
+# Deploy every push to main that passed CI to the production VPS, automatically.
 #
-# What it deploys is exactly what `pnpm redeploy` deploys by hand (deploy/README.md, "Landing page and docs"): os-site
-# and os-docs, with `vps-deploy.sh --site-only`. Identity is never deployed from here; its full deploy stays manual.
+# What it deploys is exactly what `deploy/redeploy.sh <sha>` deploys by hand: before identity has ever run, the landing
+# page and Docs (`vps-deploy.sh --site-only`); once identity runs in the stack (as in production), the FULL deploy:
+# identity, core-api and every enabled app (Admin, Flow, Knowledge, Docs, ...) with their newest images as of <sha>.
+# So merging an auth-runtime or app change to main deploys it to production. It never STARTS identity for the first
+# time (that stays `redeploy.sh --with-identity`, the owner's decision); see deploy/redeploy.sh for exactly what runs.
 #
 # - CI passed on a push to main: deploy that commit, unless main has moved on since (the newer commit's own CI run
 #   deploys it, so an older commit can never land after a newer one).
 # - workflow_dispatch: deploy the commit given, or the newest commit on main. Any commit on main, so this is also the
 #   rollback button.
 #
-# Steps: wait until the site and docs images that commit needs are published (the image workflows run alongside CI),
+# Steps: wait until the images that commit needs are published (the image workflows run alongside CI),
 # using `deploy/redeploy.sh --dry-run <sha>` here on the runner; then SSH to the VPS with a key that can do one thing,
 # `deploy <sha>` (deploy/ci-deploy.sh, a forced command), and check the site answers.
 #

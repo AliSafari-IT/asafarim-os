@@ -23,7 +23,7 @@ const COOKIE = centralSessionCookieName(CLIENT_ID);
 
 afterEach(() => vi.restoreAllMocks());
 
-function setup(o: { wrapStore?: (s: SessionStore) => SessionStore } = {}) {
+function setup(o: { wrapStore?: (s: SessionStore) => SessionStore; leaseMs?: number; realSleep?: boolean } = {}) {
   const c = clock(Date.now());
   vi.spyOn(Date, "now").mockImplementation(c.now);
   const provider = fakeOidc(c);
@@ -35,14 +35,14 @@ function setup(o: { wrapStore?: (s: SessionStore) => SessionStore } = {}) {
     oidc: provider.client,
     store,
     flows: memory,
-    bounds: { ...BOUNDS, idleMs: null },
+    bounds: { ...BOUNDS, idleMs: null, ...(o.leaseMs ? { refreshLeaseMs: o.leaseMs } : {}) },
     hooks: {
       refreshAuthorization: async ({ claims }) => {
         if (mapping.fail) throw new Error("the app's grant service is down");
         return { roles: rolesClaim(claims) };
       },
     },
-    deps: { now: c.now, sleep: async () => {} },
+    deps: { now: c.now, ...(o.realSleep ? {} : { sleep: async () => {} }) },
   });
   const config = centralAuthConfig({ issuer: ISSUER, clientId: CLIENT_ID, secret: SECRET }, () => runtime, {
     exposeAuthorization: (a) => ({ roles: (a as { roles?: string[] } | undefined)?.roles ?? [] }),
@@ -149,6 +149,31 @@ describe("AUTH-P1-R02 F2: central Auth.js sessions survive retryable runtime fai
     expect(r.body?.error).toBe("SessionBusy");
     busy = false;
     expect((await getSession(cookie)).body).toMatchObject({ user: { roles: ["admin"] } });
+  });
+
+  it("a lost refresh lease during the authorization read (RefreshOwnershipLostError) keeps the cookie, exposes no user, and recovers", async () => {
+    let renewOk = true;
+    // A 60 ms lease is renewed every 20 ms; the read below is held for 150 ms, so a failed renewal loses the lease.
+    const { provider, c, browserCookie, getSession } = setup({
+      leaseMs: 60,
+      realSleep: true,
+      wrapStore: (s) => ({ ...s, renewRefresh: async (...a) => (renewOk ? s.renewRefresh(...a) : false) }),
+    });
+    provider.state.roles = ["admin"];
+    const cookie = await browserCookie();
+    await getSession(cookie);
+    c.advance(BOUNDS.revalidateMs + 1);
+    renewOk = false;
+    provider.state.userinfoGate = () => new Promise((r) => setTimeout(r, 150));
+    const lost = await getSession(cookie);
+    expect(lost.deleted, "the cookie must survive a lost lease").toBe(false);
+    expect(lost.body?.user).toBeUndefined();
+    expect(lost.body?.error).toBe("SessionBusy");
+    renewOk = true;
+    provider.state.userinfoGate = undefined;
+    const back = await getSession(cookie);
+    expect(back.deleted).toBe(false);
+    expect(back.body).toMatchObject({ user: { id: "subject-1", roles: ["admin"] } });
   });
 
   it("an identity outage keeps its existing behaviour (IdentityUnavailable, cookie kept)", async () => {
