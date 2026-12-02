@@ -115,7 +115,7 @@ export class AuthorizationError extends AuthRuntimeError {
 
 /** The app's authorization data could not be refreshed from the provider's claims (#443): denied, the session is kept. */
 export class AuthorizationUnavailableError extends AuthRuntimeError {
-  constructor(reason: "mapping_failed") {
+  constructor(reason: "mapping_failed" | "expired_during_refresh") {
     super("authorization_unavailable", "Current authorization could not be established", 503, reason);
   }
 }

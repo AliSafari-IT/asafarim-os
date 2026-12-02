@@ -376,3 +376,123 @@ describe("unit: #443 authorization refresh", () => {
     expect(state.userinfoCalls).toBe(1);
   });
 });
+
+describe("unit: AUTH-P1-R02 F1, authorization that expires while it is being refreshed is never served", () => {
+  // A long lease (120 s) keeps the lock valid through the simulated delays, so these tests isolate freshness from lock expiry.
+  const LONG_LEASE = { ...BOUNDS, refreshLeaseMs: 120_000 };
+  const roles = (claims: ProviderClaims) => ({ roles: rolesClaim(claims) });
+  const byRole = async (session: SessionView, policy: string) =>
+    policy === "access" || rolesOf(session).includes(policy);
+
+  async function expectNothingServed(runtime: ReturnType<typeof setup>["runtime"], sessionId: string) {
+    await expect(runtime.require(sessionId, { policy: "admin" })).rejects.toMatchObject({
+      code: "authorization_unavailable",
+      reason: "expired_during_refresh",
+    });
+  }
+
+  it("a mapping that takes longer than revalidateMs while the role is removed: the captured roles are refused by require(), current() and state(); the session is kept; the next read applies the removal", async () => {
+    let slow = false;
+    const ctx: { c?: ReturnType<typeof clock>; state?: ReturnType<typeof fakeOidc>["state"] } = {};
+    const { runtime, state, c, memory } = setup({
+      bounds: LONG_LEASE,
+      hooks: {
+        refreshAuthorization: async ({ claims }) => {
+          const captured = roles(claims); // the provider's answer: still ["admin"]
+          if (slow) {
+            ctx.state!.roles = []; // the role is removed at the provider meanwhile
+            ctx.c!.advance(61_000); // 61 s of asynchronous mapping work
+          }
+          return captured;
+        },
+        authorize: byRole,
+      },
+    });
+    Object.assign(ctx, { c, state });
+    state.roles = ["admin"];
+    const { sessionId } = await signIn(runtime);
+    await runtime.require(sessionId, { policy: "admin" });
+    c.advance(BOUNDS.revalidateMs + 1);
+    slow = true;
+    await expectNothingServed(runtime, sessionId);
+    slow = true;
+    c.advance(1);
+    await expect(runtime.current(sessionId)).rejects.toBeInstanceOf(AuthorizationUnavailableError);
+    slow = true;
+    await expect(runtime.state(sessionId)).rejects.toBeInstanceOf(AuthorizationUnavailableError);
+    // The record still holds the earlier (expired) data and is unchanged by the refused reads.
+    const rec = await memory.get(sessionId, { touch: false, idleMs: null, now: c.now() });
+    expect(rec.status).toBe("ok");
+    slow = false;
+    state.roles = [];
+    await expect(runtime.require(sessionId, { policy: "admin" })).rejects.toBeInstanceOf(ProfileDeniedError);
+    await expect(runtime.require(sessionId)).resolves.toBeTruthy();
+  });
+
+  it("a provider answer delayed past revalidateMs is refused the same way", async () => {
+    const { runtime, state, c } = setup({ bounds: LONG_LEASE });
+    state.roles = ["admin"];
+    const { sessionId } = await signIn(runtime);
+    await runtime.require(sessionId, { policy: "admin" });
+    c.advance(BOUNDS.revalidateMs + 1);
+    state.userinfoGate = async () => {
+      // The answer is ["admin"] (captured before the gate); it arrives 61 s later.
+      state.roles = [];
+      c.advance(61_000);
+    };
+    await expectNothingServed(runtime, sessionId);
+    state.userinfoGate = undefined;
+    await expect(runtime.require(sessionId, { policy: "admin" })).rejects.toBeInstanceOf(ProfileDeniedError);
+  });
+
+  it("delayed processing AFTER a successful refresh (the per-request liveness hook) cannot carry expired data to authorize", async () => {
+    let slowLiveness = false;
+    const ctx: { c?: ReturnType<typeof clock> } = {};
+    const { runtime, state, c } = setup({
+      bounds: LONG_LEASE,
+      hooks: {
+        refreshAuthorization: async ({ claims }) => roles(claims),
+        authorize: byRole,
+        revalidate: async () => {
+          if (slowLiveness) ctx.c!.advance(61_000);
+          return { active: true };
+        },
+      },
+    });
+    ctx.c = c;
+    state.roles = ["admin"];
+    const { sessionId } = await signIn(runtime);
+    await runtime.require(sessionId, { policy: "admin" });
+    c.advance(BOUNDS.revalidateMs + 1);
+    // This request's read answers ["admin"] inside the window; the app's per-request hook then takes 61 s.
+    slowLiveness = true;
+    await expectNothingServed(runtime, sessionId);
+    slowLiveness = false;
+    state.roles = [];
+    await expect(runtime.require(sessionId, { policy: "admin" })).rejects.toBeInstanceOf(ProfileDeniedError);
+  });
+
+  it("a waiter that received a committed result does not use it once the wait made it older than the window", async () => {
+    const { runtime, state, c } = setup({ bounds: LONG_LEASE, realSleep: true });
+    state.roles = ["admin"];
+    const { sessionId } = await signIn(runtime);
+    await runtime.require(sessionId);
+    c.advance(BOUNDS.revalidateMs + 1);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    state.userinfoGate = () => held;
+    const first = runtime.require(sessionId, { policy: "admin" });
+    await new Promise((r) => setTimeout(r, 20));
+    const waiter = runtime.require(sessionId, { policy: "admin" });
+    await new Promise((r) => setTimeout(r, 150));
+    release();
+    await first; // the first request is served inside the window
+    // The waiter wakes up only after the clock has moved past the window of the result it is about to use.
+    c.advance(BOUNDS.revalidateMs + 1);
+    state.userinfoGate = undefined;
+    state.roles = [];
+    // It must not be served the earlier ["admin"]: it reads again and gets the current answer.
+    await expect(waiter).rejects.toBeInstanceOf(ProfileDeniedError);
+    await expect(runtime.require(sessionId, { policy: "admin" })).rejects.toBeInstanceOf(ProfileDeniedError);
+  });
+});

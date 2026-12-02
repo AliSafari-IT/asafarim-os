@@ -65,6 +65,7 @@
   },
   "devDependencies": {
     "@asafarim/config": "workspace:*",
+    "@auth/core": "0.41.3",
     "@types/node": "^24.19.2",
     "eslint": "^9.39.5",
     "ioredis": "^6.0.0",

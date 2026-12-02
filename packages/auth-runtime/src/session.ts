@@ -430,6 +430,9 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
         return ended("revoked");
       }
     }
+    // AUTH-P1-R02 F1: whatever the steps above took (a waiter's wait, the liveness call, the app's hook), the
+    // authorization data handed to `authorize` must still be inside its window. Too old now: refuse, keep the session.
+    if (authzStale(s)) throw new AuthorizationUnavailableError("expired_during_refresh");
     return { kind: "active", session: s };
   }
 
@@ -590,6 +593,13 @@ export function createSessionRuntime<A = unknown>(opts: SessionRuntimeOptions<A>
       }
       if (lease.lost) throw new RefreshOwnershipLostError();
       const t = now();
+      // AUTH-P1-R02 F1: the answer is as old as the moment the read started. If the provider or the mapping took so long
+      // that it is already older than the window, it is not current: refuse (retryable, session kept), do not save it
+      // and never re-stamp it to look fresh. The next request starts a new read.
+      if (t - startedAt > bounds.revalidateMs) {
+        audit("authz.expired_during_refresh", { sub: s.identityKey.sub });
+        throw new AuthorizationUnavailableError("expired_during_refresh");
+      }
       const { authz: _previous, ...rest } = s;
       void _previous;
       const next: StoredSession = {

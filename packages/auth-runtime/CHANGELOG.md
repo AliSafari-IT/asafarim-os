@@ -18,6 +18,12 @@ registry release, when one is approved, starts from an accurate history.
   the session response and stops copying the ID token's roles into the cookie; `centralSessionView(runtime, token)` gives
   a proxy the same fresh view from a decoded token.
 - Internal: the token refresh and the authorization refresh share one lock helper (`withSessionLock`).
+- Review AUTH-P1-R02: authorization data that became older than `revalidateMs` while it was being refreshed (a slow
+  provider, a slow mapping, or slow work after it) is refused with `AuthorizationUnavailableError("expired_during_refresh")`
+  and not saved; the session is kept. `/authjs-central` now absorbs every retryable runtime error
+  (`AuthorizationUnavailableError`, `RefreshBusyError`, `RefreshOwnershipLostError`, besides identity/store outages): the
+  browser cookie is kept, no user is exposed, the session response says `AuthorizationUnavailable` or `SessionBusy`, and
+  `centralAuth()` throws the matching typed error.
 
 ## 0.1.3
 

@@ -1,8 +1,33 @@
 /** Auth.js handles the OIDC exchange; the shared runtime owns subsequent session validity and refresh. */
 import { asafarimAuthConfig, IDENTITY_SESSION_SECONDS, SESSION_COOKIE_NAME, type AuthConfigOptions } from "./authjs.js";
-import { IdentityUnavailableError, StoreUnavailableError } from "./errors.js";
+import {
+  AuthorizationUnavailableError,
+  IdentityUnavailableError,
+  RefreshBusyError,
+  RefreshOwnershipLostError,
+  StoreUnavailableError,
+} from "./errors.js";
 import type { SessionRuntime } from "./session.js";
 import type { SessionView } from "./types.js";
+
+/**
+ * Retryable states the jwt callback must absorb (AUTH-P1-R02 F2): if it threw, Auth.js's session action would delete the
+ * browser cookie while the server-side session survives, and the person could not get back in without signing in again.
+ * Each keeps the cookie and exposes no user; anything else (a revoked or ended session, a provider rejection, a bug)
+ * still propagates or signs out. The value is what the session response's `error` says.
+ */
+const RETRYABLE = [
+  [IdentityUnavailableError, "IdentityUnavailable"],
+  [StoreUnavailableError, "IdentityUnavailable"],
+  [AuthorizationUnavailableError, "AuthorizationUnavailable"],
+  [RefreshBusyError, "SessionBusy"],
+  [RefreshOwnershipLostError, "SessionBusy"],
+] as const;
+type UnavailableState = (typeof RETRYABLE)[number][1];
+const retryableState = (err: unknown): UnavailableState | undefined => RETRYABLE.find(([E]) => err instanceof E)?.[1];
+/** A cookie written before these states had names carried `true`: that was always an identity/store outage. */
+const unavailableOf = (v: unknown): UnavailableState | undefined =>
+  v === true ? "IdentityUnavailable" : RETRYABLE.find(([, n]) => n === v)?.[1];
 
 export interface CentralAuthOptions {
   /**
@@ -102,9 +127,10 @@ export function centralAuthConfig(opts: AuthConfigOptions, runtime: () => Sessio
           delete t.centralUnavailable;
           return t;
         } catch (err) {
-          if (!(err instanceof IdentityUnavailableError || err instanceof StoreUnavailableError)) throw err;
-          // Keep the encrypted cookie during an outage, but expose no authenticated user.
-          t.centralUnavailable = true;
+          const state = retryableState(err);
+          if (!state) throw err;
+          // Keep the encrypted cookie during a retryable failure, but expose no authenticated user or authorization.
+          t.centralUnavailable = state;
           return t;
         }
       },
@@ -115,9 +141,10 @@ export function centralAuthConfig(opts: AuthConfigOptions, runtime: () => Sessio
         session: S;
         token: Record<string, unknown>;
       }): S {
-        if (token.centralUnavailable) {
-          return { ...session, user: undefined, error: "IdentityUnavailable" };
-        }
+        const unavailable = token.centralUnavailable
+          ? (unavailableOf(token.centralUnavailable) ?? "IdentityUnavailable")
+          : undefined;
+        if (unavailable) return { ...session, user: undefined, error: unavailable };
         const out = base.callbacks.session({ session, token });
         if (expose && out.user) Object.assign(out.user, expose(fresh.get(token)?.authz));
         return out;
@@ -155,12 +182,17 @@ export async function centralSessionView(
   return current.view;
 }
 
-/** Server guards must distinguish an unavailable Identity from a signed-out visitor. */
+/**
+ * Server guards must distinguish a retryable failure from a signed-out visitor: each unavailable state becomes its typed
+ * error (`IdentityUnavailableError`, `AuthorizationUnavailableError`, `RefreshBusyError`), never an anonymous session.
+ */
 export function centralAuth<A extends () => Promise<unknown>>(read: A) {
   return async (): Promise<Awaited<ReturnType<A>>> => {
     const session = await read();
-    if (session && typeof session === "object" && "error" in session && session.error === "IdentityUnavailable")
-      throw new IdentityUnavailableError();
+    const error = session && typeof session === "object" && "error" in session ? session.error : undefined;
+    if (error === "IdentityUnavailable") throw new IdentityUnavailableError();
+    if (error === "AuthorizationUnavailable") throw new AuthorizationUnavailableError("mapping_failed");
+    if (error === "SessionBusy") throw new RefreshBusyError();
     return session as Awaited<ReturnType<A>>;
   };
 }
