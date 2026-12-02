@@ -59,8 +59,15 @@ export interface StoredSession {
   readonly sid?: string;
   /** Seconds. */
   readonly authTime: number;
-  /** Milliseconds: when this session was created. */
+  /** Milliseconds: when this session was created (the APP's clock; never compared with provider times). */
   readonly issuedAt: number;
+  /**
+   * Seconds: the `iat` of the ID token this session was adopted from, i.e. the PROVIDER's clock (#444). Set once at
+   * adoption and never changed by a refresh. A subject-wide back-channel logout (no `sid`) is compared with it, so the
+   * app's own clock never decides whether a logout applies. Absent on records written before #444: such a session ends on
+   * any subject-wide logout (forced re-authentication).
+   */
+  readonly providerIssuedAt?: number;
   /** Milliseconds: hard end of the session (`authTime` + absolute bound). */
   readonly expiresAt: number;
   readonly amr?: readonly string[];
@@ -124,7 +131,11 @@ export interface LogoutRecord {
 export interface SessionStore {
   /** Atomic read. `touch` slides the idle window. Applies the absolute, idle and logout-marker checks and deletes a dead record. */
   get(id: string, o: { touch: boolean; idleMs: number | null; now: number }): Promise<StoreReadResult>;
-  /** Create. Returns false when a logout for this subject or session arrived at or after `issuedAt` (revoked meanwhile). */
+  /**
+   * Create. Returns false when the session is already revoked: a logout marker exists for its `sid` (any time), or a
+   * subject-wide marker whose provider `iat` is at or after the session's `providerIssuedAt` (or it has none). See
+   * `recordLogout`.
+   */
   create(id: string, s: StoredSession, o: { now: number }): Promise<boolean>;
   /** Replace the record, only while `lock` is still held and the session still exists and is not revoked. */
   update(id: string, s: StoredSession, lock: LockToken, o: { now: number }): Promise<boolean>;
@@ -132,7 +143,13 @@ export interface SessionStore {
   acquireRefresh(id: string, leaseMs: number): Promise<LockToken | null>;
   renewRefresh(id: string, lock: LockToken, leaseMs: number): Promise<boolean>;
   releaseRefresh(id: string, lock: LockToken): Promise<void>;
-  /** Replay-guard the `jti` and write revocation markers. Returns false when the `jti` was already seen. */
+  /**
+   * Replay-guard the `jti` and write ONE revocation marker (#444): for a token with a `sid`, a marker for exactly that
+   * provider session (it revokes every session with that `sid`, with no time comparison, and never the subject's other
+   * sessions); for a token with only a `sub`, a subject-wide marker holding the token's `iat` (provider seconds), which
+   * revokes the subject's sessions whose `providerIssuedAt` is at or before it (same second: revoked). Returns false when
+   * the `jti` was already seen.
+   */
   recordLogout(r: LogoutRecord): Promise<boolean>;
 }
 
