@@ -12,8 +12,12 @@
 import { backchannelLogout } from "@/lib/auth";
 
 export const POST = backchannelLogout;
-// Every other method answers the handler's own 405 (with `Allow: POST` and `no-store`), not Next's default.
+// Every other method answers the handler's own 405 (with `Allow: POST` and `no-store`), not Next's default. OPTIONS
+// must be exported too: otherwise Next answers it itself (204, `Allow` listing every method, no `no-store`). HEAD is
+// exported rather than left to Next's delegation to GET. e2e/backchannel.spec.ts checks each through `next start`.
 export const GET = backchannelLogout;
+export const HEAD = backchannelLogout;
 export const PUT = backchannelLogout;
 export const PATCH = backchannelLogout;
 export const DELETE = backchannelLogout;
+export const OPTIONS = backchannelLogout;

@@ -515,6 +515,7 @@ jobs:
   # #358: Knowledge's guest journeys on their own (no identity stack: guests only). Playwright's global setup
   # makes a throwaway database and seeds it through apps/knowledge/lib (e2e/seed.ts); the production build is
   # served by `next start`. Today: a guest follows a published course from the list to its last lesson.
+  # P2b (AUTH-P2-R04 F1): e2e/backchannel.spec.ts sends real HTTP to the back-channel route, every method through Next's dispatch.
   knowledge-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15

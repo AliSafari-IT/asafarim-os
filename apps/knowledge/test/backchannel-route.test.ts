@@ -52,7 +52,8 @@ describe("Knowledge back-channel logout route", () => {
     const route = await import("../app/api/auth/backchannel-logout/route");
     const { backchannelLogout } = await import("../lib/auth");
     expect(typeof backchannelLogout).toBe("function");
-    for (const m of ["POST", "GET", "PUT", "PATCH", "DELETE"] as const) expect(route[m], m).toBe(backchannelLogout);
+    for (const m of ["POST", "GET", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS"] as const)
+      expect(route[m], m).toBe(backchannelLogout);
     // ONE central instance: NextAuth got its config, the route got its handler; Knowledge's client and origin.
     expect(built).toHaveLength(1);
     expect(built[0]!.opts).toMatchObject({ clientId: "knowledge", origin: "https://learn.asafarim.site" });
