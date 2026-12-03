@@ -33,6 +33,7 @@ vi.mock("next-auth", () => ({
 // lib/auth reads these when it is first imported (below, inside the tests): pin the defaults Knowledge ships with.
 delete process.env.ASAFARIM_APP_ID;
 delete process.env.KNOWLEDGE_PUBLIC_ORIGIN;
+delete process.env.KNOWLEDGE_DEV_SIGNIN_ORIGINS;
 
 const URL_ = "http://knowledge.localhost/api/auth/backchannel-logout";
 const form = (body: string) =>
@@ -64,7 +65,7 @@ describe("Knowledge back-channel logout route", () => {
     for (const k of Object.keys(central)) if (k !== "callbacks") expect(given[k], k).toBe(central[k]);
     for (const k of Object.keys(central.callbacks)) expect(given.callbacks[k], k).toBe(central.callbacks[k]);
     expect(given.pages).toEqual({ error: "/auth/denied" });
-    // The redirect check is bound to Knowledge's public origin, not to the base the request claims.
+    // The redirect check is bound to Knowledge's public origin (the only trusted one here), not to another base.
     const redirect = given.callbacks.redirect as (p: { url: string; baseUrl: string }) => string;
     expect(redirect({ url: "/studio", baseUrl: "https://evil.example" })).toBe("https://learn.asafarim.site/studio");
     expect(redirect({ url: "https://learn.asafarim.site/studio", baseUrl: "https://evil.example" })).toBe(

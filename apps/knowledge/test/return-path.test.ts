@@ -1,6 +1,7 @@
 /** P2c (AUTH-P2-R01 § 4): the return path after sign-in, and the sign-up display switch. */
 import { describe, expect, it, vi } from "vitest";
 import { RETURN_PATH_MAX, redirectWithin, safeReturnPath } from "../lib/return-path";
+import { signInOrigins } from "../lib/site";
 import { signInLabel, signupLinkEnabled } from "../lib/signup";
 
 describe("safeReturnPath", () => {
@@ -53,11 +54,11 @@ describe("safeReturnPath", () => {
 
 describe("redirectWithin (Auth.js redirect callback)", () => {
   const origin = "https://learn.asafarim.site";
-  const redirect = redirectWithin(origin);
+  const redirect = redirectWithin([origin]);
   // What a request says its base is: with trustHost, the Host / X-Forwarded-Host headers. Never used for the answer.
   const forgedBase = "https://evil.example";
 
-  it("answers a safe path on the trusted origin, whatever base the request claims", () => {
+  it("answers a safe path on the trusted origin, whatever other base the request claims", () => {
     for (const baseUrl of [origin, `${origin}/`, forgedBase, "http://localhost:4141"]) {
       expect(redirect({ url: "/studio", baseUrl }), baseUrl).toBe(`${origin}/studio`);
       expect(redirect({ url: "/search?q=x#r", baseUrl }), baseUrl).toBe(`${origin}/search?q=x#r`);
@@ -95,10 +96,60 @@ describe("redirectWithin (Auth.js redirect callback)", () => {
   });
 
   it("binds to the origin of what it is given, and refuses a non-http(s) one", () => {
-    expect(redirectWithin("http://localhost:4140/ignored")({ url: "/x", baseUrl: forgedBase })).toBe(
+    expect(redirectWithin(["http://localhost:4140/ignored"])({ url: "/x", baseUrl: forgedBase })).toBe(
       "http://localhost:4140/x",
     );
-    expect(() => redirectWithin("data:text/plain,x")).toThrow();
+    expect(() => redirectWithin(["data:text/plain,x"])).toThrow();
+    expect(() => redirectWithin([])).toThrow();
+  });
+});
+
+describe("redirectWithin with several trusted origins (R07: Auth.js's redirect_uri follows the request)", () => {
+  const direct = "http://localhost:4140";
+  const gateway = "http://knowledge.localhost:8080";
+  const redirect = redirectWithin([direct, gateway]);
+
+  it("stays on the request's origin when it is a trusted one, where Auth.js set the session cookie", () => {
+    expect(redirect({ url: "/studio?draft=1#edit", baseUrl: direct })).toBe(`${direct}/studio?draft=1#edit`);
+    expect(redirect({ url: "/studio?draft=1#edit", baseUrl: gateway })).toBe(`${gateway}/studio?draft=1#edit`);
+    // and its own stored value round-trips on each
+    for (const base of [direct, gateway]) {
+      const stored = redirect({ url: "/courses/x/assessment?attempt=2", baseUrl: base });
+      expect(redirect({ url: stored, baseUrl: base })).toBe(stored);
+    }
+  });
+
+  it("any other base gets the canonical origin, never its own", () => {
+    for (const baseUrl of ["https://evil.example", "http://localhost:4141", "http://knowledge.localhost:8081", "x"])
+      expect(redirect({ url: "/studio", baseUrl }), baseUrl).toBe(`${direct}/studio`);
+  });
+
+  it("takes the path of a URL on any trusted origin, and answers on the request's", () => {
+    expect(redirect({ url: `${gateway}/studio`, baseUrl: direct })).toBe(`${direct}/studio`);
+    expect(redirect({ url: "http://localhost:4141/studio", baseUrl: direct })).toBe(`${direct}/`);
+  });
+});
+
+describe("signInOrigins (lib/site.ts)", () => {
+  it("is the public origin, plus the dev-only extras outside a production build", () => {
+    expect(signInOrigins({})).toEqual(["https://learn.asafarim.site"]);
+    expect(signInOrigins({ KNOWLEDGE_PUBLIC_ORIGIN: "https://learn.qa.asafarim.site" })).toEqual([
+      "https://learn.qa.asafarim.site",
+    ]);
+    const dev = {
+      NODE_ENV: "development",
+      KNOWLEDGE_PUBLIC_ORIGIN: "http://localhost:4140",
+      KNOWLEDGE_DEV_SIGNIN_ORIGINS: " http://knowledge.localhost:8080/ , not a url, ftp://x, http://localhost:4140",
+    };
+    expect(signInOrigins(dev)).toEqual(["http://localhost:4140", "http://knowledge.localhost:8080"]);
+  });
+  it("ignores the dev extras in a production build", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(
+      signInOrigins({ NODE_ENV: "production", KNOWLEDGE_DEV_SIGNIN_ORIGINS: "http://knowledge.localhost:8080" }),
+    ).toEqual(["https://learn.asafarim.site"]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 });
 

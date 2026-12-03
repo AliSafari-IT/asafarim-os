@@ -34,24 +34,47 @@ export function safeReturnPath(value: unknown, fallback = "/"): string {
   return value;
 }
 
+/** The origin of an http(s) URL, or null. */
+function httpOrigin(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Auth.js's `redirect` callback for Knowledge, bound to the app's configured public origin (`publicOrigin()`, the
- * same origin identity's `redirect_uri` points at, so the only origin a completed sign-in can land on).
+ * Auth.js's `redirect` callback for Knowledge, bound to an explicit list of trusted origins (`signInOrigins()`):
+ * the first is the canonical one (`publicOrigin()`).
  *
- * Auth.js calls it more than once per sign-in: first with the requested `callbackUrl` (a path from `signInAction`),
- * then again with the value it stored in its callback-url cookie, which is this callback's own absolute result.
- * So it accepts:
+ * Which origin: Auth.js derives the OIDC `redirect_uri`, and so where the session cookie is set, from the request
+ * (`baseUrl`; with `trustHost`, from the Host / X-Forwarded-Host headers). The answer stays on that origin only when
+ * it is exactly one of the trusted ones, so the post-sign-in page is where the cookie is; any other base (a forged
+ * or unconfigured host) gets the canonical origin, never its own.
+ *
+ * Which path: Auth.js calls this more than once per sign-in: first with the requested `callbackUrl` (a path from
+ * `signInAction`), then again with the value it stored in its callback-url cookie, which is this callback's own
+ * absolute result. So it accepts:
  *  - a path, checked by {@link safeReturnPath};
- *  - an absolute URL on exactly the trusted origin (`<origin>/…`, a plain string prefix: no other scheme, host, port,
+ *  - an absolute URL on exactly a trusted origin (`<origin>/…`, a plain string prefix: no other scheme, host, port,
  *    user info or letter case), whose path, query and fragment are checked again the same way.
- * Everything else becomes `/`. The answer is always `<trusted origin><safe path>`: Auth.js's `baseUrl` is ignored,
- * because with `trustHost` it comes from the Host / X-Forwarded-Host headers.
+ * Everything else becomes `/`.
  */
-export function redirectWithin(trustedOrigin: string): (params: { url: string; baseUrl: string }) => string {
-  const origin = new URL(trustedOrigin).origin;
-  if (origin === "null") throw new Error("redirectWithin needs an http(s) origin");
-  return ({ url }) => {
-    const path = url.startsWith(`${origin}/`) ? url.slice(origin.length) : url;
-    return `${origin}${safeReturnPath(path)}`;
+export function redirectWithin(
+  trustedOrigins: readonly string[],
+): (params: { url: string; baseUrl: string }) => string {
+  const origins = trustedOrigins.map((o) => {
+    const origin = httpOrigin(o);
+    if (!origin) throw new Error(`redirectWithin needs http(s) origins, got ${JSON.stringify(o)}`);
+    return origin;
+  });
+  const canonical = origins[0];
+  if (!canonical) throw new Error("redirectWithin needs at least one origin");
+  return ({ url, baseUrl }) => {
+    const base = httpOrigin(baseUrl);
+    const origin = base && origins.includes(base) ? base : canonical;
+    const from = origins.find((o) => url.startsWith(`${o}/`));
+    return `${origin}${safeReturnPath(from ? url.slice(from.length) : url)}`;
   };
 }

@@ -106,6 +106,18 @@ KNOWLEDGE_E2E_ADMIN_URL=postgres://postgres:postgres-dev-only@127.0.0.1:55440/po
 
 Through the dev gateway: <http://knowledge.localhost:8080>. The address `learn.asafarim.site` in the manifest is proposed only: there is no production route, image or launcher tile yet.
 
+**Where a sign-in comes back to** (`lib/site.ts` `signInOrigins`). Auth.js sends identity a `redirect_uri` on the origin the request arrived on, and sets the session cookie there, so Knowledge returns the browser to that same origin, but only when it is a configured one. Any other origin (a forged or unknown host) gets `KNOWLEDGE_PUBLIC_ORIGIN`, never its own. The return path is always checked (`lib/return-path.ts`).
+
+| Where                           | Trusted origins                     | Set by                                                                          |
+| ------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------- |
+| Production                      | `https://learn.asafarim.site`       | the manifest (no variable)                                                      |
+| QA                              | `https://learn.qa.asafarim.site`    | `KNOWLEDGE_PUBLIC_ORIGIN`, `deploy/compose.qa.yml`                              |
+| `pnpm dev`, directly            | `http://localhost:4140` (canonical) | `KNOWLEDGE_PUBLIC_ORIGIN` in `.dev/app.env`                                     |
+| `pnpm dev`, through the gateway | `http://knowledge.localhost:8080`   | `KNOWLEDGE_DEV_SIGNIN_ORIGINS` in `.dev/app.env`, ignored by a production build |
+| e2e (`next start`)              | `http://localhost:4141`             | `KNOWLEDGE_PUBLIC_ORIGIN` in `playwright.config.ts`                             |
+
+`scripts/dev/keys.mjs` writes both dev lines, and identity registers both dev callbacks. An older `.dev/app.env` gains the lines on the next `pnpm dev`.
+
 ## AI assistance (#360)
 
 Studio authors with `knowledge.ai.use` (in `knowledge.author` and `knowledge.editor`) can ask for four **proposals**: an outline from a brief, a rewrite of the selection, a summary with title and tag ideas, and a Mermaid diagram from a description. A proposal is previewed first; the author applies it to the editor (or discards it) and saves as usual, so the AI never saves, overwrites or publishes, and an AI failure leaves the draft as it was.

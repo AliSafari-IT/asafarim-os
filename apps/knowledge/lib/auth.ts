@@ -4,7 +4,7 @@ import { endSessionUrl, visitorOrigin } from "@asafarim/app-sdk";
 import NextAuth from "next-auth";
 import { headers } from "next/headers";
 import { redirectWithin } from "./return-path";
-import { publicOrigin } from "./site";
+import { publicOrigin, signInOrigins } from "./site";
 
 const issuer = process.env.OIDC_ISSUER ?? "http://localhost:4010";
 const clientId = process.env.ASAFARIM_APP_ID ?? "knowledge";
@@ -12,6 +12,7 @@ const clientId = process.env.ASAFARIM_APP_ID ?? "knowledge";
 // One runtime for sign-in, sessions and back-channel logout: same store, prefix (central-auth:knowledge) and client.
 const central = asafarimCentralAuth({
   // The app's own address (KNOWLEDGE_PUBLIC_ORIGIN, else learn.asafarim.site), so a QA copy's sessions stay on QA.
+  // This is the session runtime's OIDC client; Auth.js's own sign-in derives its redirect_uri from the request.
   origin: publicOrigin(),
   issuer,
   clientId,
@@ -23,9 +24,10 @@ const nextAuth = NextAuth({
   // P2c (AUTH-P2-R01 § 4): any sign-in error (a refused or cancelled sign-in, a missing or mismatched state, a
   // replayed callback) lands on Knowledge's own page, which shows generic copy and never reads the query.
   pages: { error: "/auth/denied" },
-  // Only a validated path, always on Knowledge's configured origin (never the request's Host); keeps Auth.js's own
-  // stored callback URL on that origin, so the return path survives the round trip through identity.
-  callbacks: { ...central.config.callbacks, redirect: redirectWithin(publicOrigin()) },
+  // Only a validated path, on the request's origin when it is a configured one (Auth.js's redirect_uri, and so the
+  // session cookie, follow the request), else on publicOrigin(); keeps Auth.js's own stored callback URL, so the
+  // return path survives the round trip through identity. Local dev and gateway origins: lib/site.ts signInOrigins.
+  callbacks: { ...central.config.callbacks, redirect: redirectWithin(signInOrigins()) },
 });
 
 /**

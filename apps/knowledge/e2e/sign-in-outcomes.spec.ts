@@ -5,7 +5,9 @@
  *  - that page never echoes its query: a forged `?error=` is no evidence about anyone's account;
  *  - the sign-up words are off by default.
  *  - R06 F1: the return path survives Auth.js's own round trip (its callback-url cookie is read back through the
- *    redirect check on every later auth request), on Knowledge's configured origin, never the request's Host.
+ *    redirect check on every later auth request);
+ *  - R07: on the origin Auth.js sends identity as redirect_uri (where the session cookie will be), which is the
+ *    configured one: this server's KNOWLEDGE_PUBLIC_ORIGIN (playwright.config.ts), never production's or a foreign one.
  * The identity fixture serves discovery only, so no sign-in can complete here; the real-identity flow is P2d.
  */
 import { expect, test } from "@playwright/test";
@@ -13,8 +15,8 @@ import { expect, test } from "@playwright/test";
 const SESSION_COOKIE = "__Host-asafarim.session-token.knowledge";
 // Auth.js's default name over http (the e2e server); `__Secure-authjs.callback-url` over https.
 const CALLBACK_COOKIE = "authjs.callback-url";
-// lib/site.ts publicOrigin(): the e2e server sets no KNOWLEDGE_PUBLIC_ORIGIN, so it is the manifest's domain.
-const ORIGIN = "https://learn.asafarim.site";
+// lib/site.ts publicOrigin(): playwright.config.ts sets KNOWLEDGE_PUBLIC_ORIGIN to this server's own address.
+const ORIGIN = `http://localhost:${process.env.KNOWLEDGE_E2E_PORT ?? 4141}`;
 
 test.describe("sign-in outcomes", () => {
   for (const [label, query] of [
@@ -52,22 +54,26 @@ test.describe("sign-in outcomes", () => {
     expect(await page.content()).not.toContain("create an account");
   });
 
-  test("R06 F1: Auth.js's stored callback URL keeps the return path through its readback", async ({ request }) => {
+  test("R06 F1 / R07: the return path survives Auth.js's readback, on the redirect_uri's origin", async ({
+    request,
+  }) => {
     const back = "/courses/intro-to-sql/assessment?attempt=2";
     const callbackCookie = async () => (await request.storageState()).cookies.find((c) => c.name === CALLBACK_COOKIE);
 
-    // 1. Start a sign-in as signInAction does (Auth.js's POST /signin/<provider> with the requested callbackUrl),
-    //    The request's own base here is AUTH_URL, http://localhost:4141: the stored URL must be on Knowledge's
-    //    configured origin instead. (No forged X-Forwarded-Host: with AUTH_URL set, next-auth cannot take the
-    //    plain Request that forwardedOrigin builds and answers 500, before any redirect check. Production sets no
-    //    AUTH_URL; reported in AUTH-P2-R07-request.)
+    // 1. Start a sign-in as signInAction does (Auth.js's POST /signin/<provider> with the requested callbackUrl).
+    //    (A forged base is covered by the unit tests: with AUTH_URL set, next-auth fixes the request's origin, and a
+    //    forged X-Forwarded-Host meets the separately tracked forwardedOrigin/NextRequest 500 first.)
     const { csrfToken } = (await (await request.get("/api/auth/csrf")).json()) as { csrfToken: string };
     const start = await request.post("/api/auth/signin/asafarim", {
       form: { csrfToken, callbackUrl: back },
       maxRedirects: 0,
     });
     expect(start.status()).toBe(302);
-    expect(new URL(start.headers().location!).origin).toBe("http://localhost:4198"); // off to identity
+    const authorize = new URL(start.headers().location!);
+    expect(authorize.origin).toBe("http://localhost:4198"); // off to identity
+    // Auth.js derives redirect_uri from the request; the post-sign-in page must be on that same origin, where the
+    // session cookie will be set.
+    expect(authorize.searchParams.get("redirect_uri")).toBe(`${ORIGIN}/api/auth/callback/asafarim`);
     expect(decodeURIComponent((await callbackCookie())!.value)).toBe(`${ORIGIN}${back}`);
 
     // 2. Every later auth request reads the cookie back through the redirect check (Auth.js's createCallbackUrl) and
@@ -83,9 +89,14 @@ test.describe("sign-in outcomes", () => {
     }
   });
 
-  test("a foreign callbackUrl is stored as the home page on Knowledge's origin", async ({ request }) => {
+  test("a callbackUrl on any other origin is stored as the home page on this one", async ({ request }) => {
     const { csrfToken } = (await (await request.get("/api/auth/csrf")).json()) as { csrfToken: string };
-    for (const callbackUrl of ["https://evil.example/studio", "http://localhost:4141/studio", "//evil.example/x"]) {
+    for (const callbackUrl of [
+      "https://evil.example/studio",
+      "https://learn.asafarim.site/studio", // production's: not a trusted origin of this deployment
+      "http://127.0.0.1:4141/studio", // this very server under another name
+      "//evil.example/x",
+    ]) {
       const res = await request.post("/api/auth/signin/asafarim", {
         form: { csrfToken, callbackUrl },
         maxRedirects: 0,

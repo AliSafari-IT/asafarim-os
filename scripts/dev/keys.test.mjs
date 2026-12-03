@@ -5,7 +5,15 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { DEV, addMissingLines, coreApiUpstreamLines, natsPassword, upsertLines } from "./keys.mjs";
+import {
+  DEV,
+  addMissingLines,
+  appEnvAdditions,
+  coreApiUpstreamLines,
+  devClients,
+  natsPassword,
+  upsertLines,
+} from "./keys.mjs";
 
 function withFile(text, fn) {
   const dir = mkdtempSync(path.join(tmpdir(), "keys-"));
@@ -56,4 +64,17 @@ test("the dev bus password is a letter then hex: NATS reads it as a string, neve
     seen.add(pw);
   }
   assert.equal(seen.size, 500, "every one is new");
+});
+
+test("Knowledge's dev sign-in origins (P2c): direct is canonical, the gateway is extra, and identity registers both", () => {
+  const env = Object.fromEntries(
+    appEnvAdditions().map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
+  );
+  assert.equal(env.KNOWLEDGE_PUBLIC_ORIGIN, "http://localhost:4140");
+  assert.equal(env.KNOWLEDGE_DEV_SIGNIN_ORIGINS, "http://knowledge.localhost:8080");
+  const knowledge = devClients().find((c) => c.client_id === "knowledge");
+  for (const origin of [env.KNOWLEDGE_PUBLIC_ORIGIN, ...env.KNOWLEDGE_DEV_SIGNIN_ORIGINS.split(",")]) {
+    assert.ok(knowledge.redirect_uris.includes(`${origin}/api/auth/callback/asafarim`), origin);
+    assert.ok(knowledge.post_logout_redirect_uris.includes(`${origin}/`), origin);
+  }
 });
