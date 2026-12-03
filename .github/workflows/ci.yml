@@ -455,9 +455,6 @@ jobs:
             apps/flow/playwright-report/
           if-no-files-found: ignore
 
-  # #358: Knowledge's guest journeys on their own (no identity stack: guests only). Playwright's global setup
-  # makes a throwaway database and seeds it through apps/knowledge/lib (e2e/seed.ts); the production build is
-  # served by `next start`. Today: a guest follows a published course from the list to its last lesson.
   # P2a (AUTH-P2-R01 § 2): Knowledge built and unit-tested against PACKED artifacts of its whole internal dependency
   # closure (auth-runtime, app-sdk and the nine others), installed outside the workspace with the workspace's own
   # public resolutions; nothing may resolve to workspace source or links. Then two mutations (an export Knowledge uses,
@@ -515,6 +512,10 @@ jobs:
           path: ${{ runner.temp }}/knowledge-packed/
           if-no-files-found: ignore
 
+  # #358: Knowledge's guest journeys on their own (no identity stack: guests only). Playwright's global setup
+  # makes a throwaway database and seeds it through apps/knowledge/lib (e2e/seed.ts); the production build is
+  # served by `next start`. Today: a guest follows a published course from the list to its last lesson.
+  # P2b (AUTH-P2-R04 F1): e2e/backchannel.spec.ts sends real HTTP to the back-channel route, every method through Next's dispatch.
   knowledge-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -18,9 +18,11 @@
  *
  * Needs IDENTITY_TEST_REDIS_URL and IDENTITY_TEST_DATABASE_URL (CI sets both; under CI a missing one is a failure).
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { Readable } from "node:stream";
+import { asafarimCentralAuth } from "@asafarim/app-sdk/central-auth";
 import { createNodeAuth, createSessionStateHandler, type NodeAuth } from "@asafarim/auth-runtime/node";
 import { createRedisStore } from "@asafarim/auth-runtime/stores/redis";
 import { centralAuthConfig } from "@asafarim/auth-runtime/authjs-central";
@@ -68,6 +70,7 @@ const ADMIN = "rt-admin@example.test";
 const A = "rtapp"; // public admission, back-channel logout, the main client
 const B = "rtapp2"; // public admission: the second app (SSO, one account)
 const R = "rtres"; // restricted (the default policy)
+const C = "rtcentral"; // public admission: its back-channel URI is served by app-sdk's Auth.js route handler (P2b)
 
 if (!CONFIGURED) {
   describe("auth-runtime against the real provider (needs IDENTITY_TEST_REDIS_URL and IDENTITY_TEST_DATABASE_URL)", () => {
@@ -114,6 +117,8 @@ if (!CONFIGURED) {
         redisPrefix: string;
       }
       const apps: Record<string, App> = {};
+      /** P2b: an app's Auth.js back-channel route (`/api/auth/backchannel-logout`), served by app-sdk's real handler. */
+      const centralRoutes: Record<string, (request: Request) => Promise<Response>> = {};
       /** Whether an app's "management" rule is on, by subject: the app-owned hook the runtime calls on every request. */
       const managementFor = new Set<string>();
       const noAccess = new Set<string>();
@@ -161,6 +166,24 @@ if (!CONFIGURED) {
           const app = apps[id];
           if (!app) {
             res.writeHead(503).end();
+            return;
+          }
+          const route = centralRoutes[id];
+          if (route && new URL(req.url ?? "/", app.base).pathname === "/api/auth/backchannel-logout") {
+            // The Next.js route's own contract: a Web Request in, a Web Response out. The body is streamed, not buffered here.
+            const hasBody = req.method !== "GET" && req.method !== "HEAD";
+            const request = new Request(new URL(req.url ?? "/", app.base), {
+              method: req.method,
+              headers: Object.entries(req.headers).flatMap(([k, v]) =>
+                v === undefined ? [] : (Array.isArray(v) ? v : [v]).map((x) => [k, x] as [string, string]),
+              ),
+              ...(hasBody ? { body: Readable.toWeb(req) as ReadableStream, duplex: "half" } : {}),
+            } as RequestInit);
+            route(request).then(
+              async (r) =>
+                res.writeHead(r.status, Object.fromEntries(r.headers)).end(Buffer.from(await r.arrayBuffer())),
+              () => res.writeHead(500).end(),
+            );
             return;
           }
           // The plain Node adapter first; everything else is "the app's own pages" (a page that proves a guard works).
@@ -267,7 +290,7 @@ if (!CONFIGURED) {
         adminId = (await store.connections()).find((c) => c.label === ADMIN)!.principalId;
 
         // Reserve the apps' ports first: the provider's client registrations name their URLs.
-        for (const id of [A, B, R]) {
+        for (const id of [A, B, R, C]) {
           const server = createServer(appHandler(id));
           await new Promise<void>((r) => server.listen(0, "localhost", r));
           apps[id] = {
@@ -307,6 +330,16 @@ if (!CONFIGURED) {
               redirect_uris: [`${apps[B]!.base}/auth/callback`],
               post_logout_redirect_uris: [`${apps[B]!.base}/`],
               backchannel_logout_uri: `${apps[B]!.base}/auth/backchannel-logout`,
+              client_secret_env: "RT_SECRET",
+              admission: "public" as const,
+            },
+            {
+              client_id: C,
+              name: "Central Auth.js runtime app",
+              primary_domain: "rtcentral.example",
+              redirect_uris: [`${apps[C]!.base}/auth/callback`, `${apps[C]!.base}/api/auth/callback/asafarim`],
+              post_logout_redirect_uris: [`${apps[C]!.base}/`],
+              backchannel_logout_uri: `${apps[C]!.base}/api/auth/backchannel-logout`,
               client_secret_env: "RT_SECRET",
               admission: "public" as const,
             },
@@ -390,7 +423,7 @@ if (!CONFIGURED) {
         provider.on("backchannel.error", () => providerEvents.push({ name: "backchannel.error" }));
         op.on("request", provider.callback());
 
-        for (const id of [A, B, R]) apps[id]!.auth = makeAuth(id, apps[id]!.base);
+        for (const id of [A, B, R, C]) apps[id]!.auth = makeAuth(id, apps[id]!.base);
       });
 
       afterAll(async () => {
@@ -1284,8 +1317,193 @@ if (!CONFIGURED) {
         const action = /action="([^"]+)"/.exec(html)![1]!;
         await post(new URL(action, issuer).href, opJar, { xsrf, logout: "yes" });
         await sleep(5);
-        // Only the Node adapters receive back-channel messages. This independent session must check Identity.
+        // No back-channel route serves this store (client A's URI is the Node adapter's), so this session must check Identity.
         expect(await config.callbacks.jwt({ token: token! })).toBeNull();
+      });
+
+      it("4d. P2b: an Auth.js app's back-channel route (app-sdk's real handler, one runtime with the app's sessions) receives the provider's logout token, revokes in its own store and prefix only, and keeps the HTTP contract", async () => {
+        const app = apps[C]!;
+        const storeUrl = redisDb11(REDIS_URL!);
+        const before = process.env.AUTH_SESSION_REDIS_URL;
+        process.env.AUTH_SESSION_REDIS_URL = storeUrl;
+        try {
+          // The app's own wiring, exactly as Knowledge's lib/auth.ts does it: config and route from ONE asafarimCentralAuth.
+          const central = asafarimCentralAuth({
+            issuer,
+            clientId: C,
+            clientSecret: SECRET,
+            secret: STORE_SECRET,
+            origin: app.base,
+          });
+          centralRoutes[C] = central.backchannelLogout;
+          // An independent reader of the SAME store app-sdk writes (key derivation and prefix are app-sdk's contract).
+          const centralStore = createRedisStore({
+            redis,
+            secret: createHash("sha256").update(STORE_SECRET).digest(),
+            prefix: `central-auth:${C}`,
+          });
+          const read = (id: string) => centralStore.get(id, { touch: false, idleMs: null, now: Date.now() });
+          /** A central session adopted through the Auth.js jwt callback, from tokens the real provider issued to C. */
+          async function adopt(signed: { appJar: Jar }) {
+            const s = await peek(app, signed.appJar);
+            const token = await central.config.callbacks.jwt({
+              token: {},
+              profile: {
+                iss: issuer,
+                sub: s.identityKey.sub,
+                sid: s.sid,
+                auth_time: s.authTime,
+                // The real ID token's iat (the provider's clock): the sub-only cutoff compares against it.
+                iat: s.providerIssuedAt,
+              },
+              account: {
+                access_token: s.accessToken,
+                refresh_token: s.refreshToken,
+                expires_at: Math.floor(s.accessExpiresAt / 1000),
+              },
+            });
+            expect(token?.centralSessionId).toEqual(expect.any(String));
+            expect((await read(token!.centralSessionId as string)).status).toBe("ok");
+            return {
+              token: token!,
+              id: token!.centralSessionId as string,
+              sub: s.identityKey.sub,
+              sid: s.sid,
+              iat: s.providerIssuedAt!,
+            };
+          }
+          const postTo = (body: string | URLSearchParams, init: RequestInit = {}) =>
+            fetch(`${app.base}/api/auth/backchannel-logout`, {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body,
+              ...init,
+            });
+
+          /** Still usable: present in the store AND accepted by the Auth.js adapter (which re-checks the provider). */
+          async function usable(x: { id: string; token: Record<string, unknown> }, label: string) {
+            expect((await read(x.id)).status, label).toBe("ok");
+            expect(await central.config.callbacks.jwt({ token: x.token }), label).not.toBeNull();
+          }
+
+          // ---- sid-bound: several central sessions of the SAME client and store exist at once ----
+          const opJar = new Jar();
+          const signed = await browserSignIn(app, "central-bcl@example.test", { opJar });
+          const first = await adopt(signed);
+          // The same person, independently signed in (another provider session, so another sid), and another person.
+          const sameSubject = await adopt(await browserSignIn(app, "central-bcl@example.test", { opJar: new Jar() }));
+          const other = await adopt(await browserSignIn(app, "central-bcl-other@example.test", { opJar: new Jar() }));
+          expect(sameSubject.sub).toBe(first.sub);
+          expect(sameSubject.sid).not.toBe(first.sid);
+          expect(other.sub).not.toBe(first.sub);
+
+          // The provider's own token, on a real RP-initiated logout of the FIRST provider session only.
+          const keysBefore = new Set(await redis.keys("*"));
+          const from = backchannelSent.length;
+          const end = await get(
+            `${issuer}/session/end?client_id=${C}&post_logout_redirect_uri=${encodeURIComponent(`${app.base}/`)}`,
+            opJar,
+          );
+          const html = await end.text();
+          const xsrf = /name="xsrf" value="([^"]+)"/.exec(html)![1]!;
+          const action = /action="([^"]+)"/.exec(html)![1]!;
+          await post(new URL(action, issuer).href, opJar, { xsrf, logout: "yes" });
+          await until(
+            () => backchannelSent.slice(from).some((e) => e.status !== undefined),
+            "the back-channel delivery",
+          );
+          const sent = backchannelSent.slice(from);
+          expect(sent.map((e) => [e.url, e.status])).toEqual([[`${app.base}/api/auth/backchannel-logout`, 200]]);
+          const claims = decode(new URLSearchParams(sent[0]!.body).get("logout_token")!);
+          expect(claims).toMatchObject({ iss: issuer, aud: C, sid: first.sid });
+          // The 200 came after the write: the store holds the revocation now, without asking the provider.
+          expect((await read(first.id)).status).toBe("revoked");
+          // sid isolation in the same store: the subject's other session and the other person's stay usable.
+          await usable(sameSubject, "the same subject's session with another sid survives");
+          await usable(other, "an unrelated subject's session survives");
+          // Prefix isolation: every key the delivery wrote is under the app's central prefix; the Node adapter's store
+          // for the same client (prefix rt-rtcentral, same provider sid) was not touched by it.
+          const written = (await redis.keys("*")).filter((k) => !keysBefore.has(k) && !k.startsWith(KEY_PREFIX));
+          expect(written.length).toBeGreaterThan(0);
+          for (const k of written) expect(k.startsWith(`central-auth:${C}:`), k).toBe(true);
+          expect(await app.auth.current(reqWith(signed.appJar), { touch: false })).not.toBeNull();
+          // Adapter validity (not an HTTP request to a protected page): the Auth.js jwt callback ends the session.
+          expect(await central.config.callbacks.jwt({ token: first.token })).toBeNull();
+
+          // ---- replay: the provider's exact request, again ----
+          expect((await postTo(sent[0]!.body)).status).toBe(400);
+
+          // ---- crafted tokens against LIVE central sessions ----
+          const nowSec = Math.floor(Date.now() / 1000);
+          const stranger = await generateKeyPair("ES256");
+          const foreign = await new SignJWT({
+            iss: issuer,
+            aud: C,
+            iat: nowSec,
+            jti: randomBytes(12).toString("hex"),
+            sid: other.sid,
+            events: { [EVENT]: {} },
+          })
+            .setProtectedHeader({ alg: "ES256", kid: "k1", typ: "logout+jwt" })
+            .sign(stranger.privateKey);
+          const refused: [string, string, number][] = [
+            ["signed by another key", foreign, 400],
+            ["another app's audience", await crafted({ aud: A, sid: other.sid }), 400],
+          ];
+          for (const [label, token, status] of refused) {
+            const res = await postTo(new URLSearchParams({ logout_token: token }));
+            expect(res.status, label).toBe(status);
+            expect(res.headers.get("cache-control")).toBe("no-store");
+            expect(await res.text()).toBe("");
+          }
+          // HTTP contract on the shared handler (Knowledge's Next method dispatch is its own e2e test).
+          const wrongMethod = await fetch(`${app.base}/api/auth/backchannel-logout`);
+          expect([wrongMethod.status, wrongMethod.headers.get("allow")]).toEqual([405, "POST"]);
+          expect((await postTo(`logout_token=${"a".repeat(17 * 1024)}`)).status).toBe(413);
+          expect((await postTo("logout_token=a&logout_token=b")).status).toBe(400);
+          await usable(other, "none of the refused requests revoked anything");
+
+          // ---- subject-only cutoff: sessions issued at/before the token's iat end, a LATER one survives ----
+          // Subject-only tokens are crafted (signed with the provider's key): this provider only sends sid-bound ones.
+          const subject = "central-bcl-sub@example.test";
+          const earlier = await adopt(await browserSignIn(app, subject, { opJar: new Jar() }));
+          const cutoff = earlier.iat; // the real ID token's iat, in provider seconds
+          // Bounded real-time separation: the later session's ID token is issued in a later provider second.
+          while (Math.floor(Date.now() / 1000) <= cutoff) await sleep(50);
+          const later = await adopt(await browserSignIn(app, subject, { opJar: new Jar() }));
+          expect(later.sub).toBe(earlier.sub);
+          expect(later.iat, "the later session's real ID token iat is after the cutoff").toBeGreaterThan(cutoff);
+          const subOnly = await postTo(
+            new URLSearchParams({
+              logout_token: await crafted({ aud: C, sid: undefined, sub: earlier.sub, iat: cutoff }),
+            }),
+          );
+          expect(subOnly.status).toBe(200);
+          expect((await read(earlier.id)).status, "issued at the cutoff second: revoked").toBe("revoked");
+          await usable(later, "issued after the cutoff: survives");
+          await usable(other, "an unrelated subject: survives");
+          await usable(sameSubject, "the first person's other session: survives");
+
+          // ---- store outage: retryable 503, never 200 ----
+          process.env.AUTH_SESSION_REDIS_URL = "redis://localhost:1";
+          const down = asafarimCentralAuth({
+            issuer,
+            clientId: C,
+            clientSecret: SECRET,
+            secret: STORE_SECRET,
+            origin: app.base,
+          });
+          centralRoutes[C] = down.backchannelLogout;
+          const outage = await postTo(
+            new URLSearchParams({ logout_token: await crafted({ aud: C, sid: "outage-sid" }) }),
+          );
+          expect(outage.status).toBe(503);
+          expect(await outage.text()).toBe("");
+        } finally {
+          delete centralRoutes[C];
+          if (before === undefined) delete process.env.AUTH_SESSION_REDIS_URL;
+          else process.env.AUTH_SESSION_REDIS_URL = before;
+        }
       });
 
       it("switching accounts ends the old account's app sessions and preserves the newly proved central identity", async () => {

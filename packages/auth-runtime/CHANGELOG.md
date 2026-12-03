@@ -3,6 +3,21 @@
 The package is private and not published to any registry. Versions follow semantic versioning so that the first
 registry release, when one is approved, starts from an accurate history.
 
+## 0.3.0
+
+- **Back-channel logout for Auth.js apps (P2b; AUTH-P2-R01 § 3).** New `centralBackchannelLogoutHandler(runtime)` in
+  `/authjs-central`: a `Request → Response` route handler (Next.js route shape). Pass it the SAME runtime getter given to
+  `centralAuthConfig`, so the revocation lands in the store, prefix and client the app's sessions use. Additive.
+- **One HTTP contract for every adapter.** The plain Node adapter's back-channel endpoint now uses the same internal
+  handler (`src/backchannel.ts`): POST only (405, `Allow: POST`, the fixed text "Method not allowed."), a form body of at
+  most 16 KiB (413, declared or streamed), exactly one non-empty `logout_token` (400), 200 only after the store write,
+  400 invalid or replayed, 429 refused by a budget, 503 for any retryable or other 5xx failure (including a runtime that
+  cannot be created); `Cache-Control: no-store`; no reason in any body; the `auth.backchannel_failed` log entry keeps
+  its `{ event, code? }` shape. The Node adapter's answers are unchanged.
+- Unchanged: token validation, the replay guard, `sid`/`sub` revocation semantics, every bound, the store format and
+  the supported rollback floor (0.2.0 at `cf20155`). A deployment that does not register the route with identity sees
+  no behaviour change.
+
 ## 0.2.1
 
 - **Bounded clock tolerance (P1d; AUTH-P1-R03, R09).** One fixed 60 s tolerance (internal `CLOCK_TOLERANCE_SEC`, not

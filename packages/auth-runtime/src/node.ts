@@ -6,12 +6,12 @@
  * and forwarded host headers are ignored.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { backchannelLogoutHandler, NO_STORE, readFormBody, singleValue } from "./backchannel.js";
 import { clearCookie, assertHostCookieName, readCookie, serializeCookie } from "./cookies.js";
 import {
   AuthRuntimeError,
   CsrfError,
   InvalidConfigError,
-  PayloadTooLargeError,
   RateLimitedError,
   StepUpRequiredError,
   type AuthRuntimeError as AuthRuntimeErrorType,
@@ -91,9 +91,6 @@ export interface NodeAuth {
 }
 
 const BODY_LIMIT = 4096;
-const BACKCHANNEL_LIMIT = 16 * 1024;
-
-const NO_STORE = { "cache-control": "no-store" } as const;
 
 export function createNodeAuth<A = unknown>(opts: NodeAuthOptions<A>): NodeAuth {
   const origin = normalizeOrigin(opts.origin);
@@ -201,30 +198,8 @@ export function createNodeAuth<A = unknown>(opts: NodeAuthOptions<A>): NodeAuth 
     return text(e instanceof AuthRuntimeError ? e.status : 500, `Sign-in problem (${e.code}).`, extra);
   }
 
-  async function readForm(request: Request, limit: number): Promise<URLSearchParams> {
-    const declared = Number(request.headers.get("content-length") ?? "0");
-    if (Number.isFinite(declared) && declared > limit) throw new PayloadTooLargeError();
-    const reader = request.body?.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    if (reader) {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > limit) {
-          await reader.cancel().catch(() => undefined);
-          throw new PayloadTooLargeError();
-        }
-        chunks.push(value);
-      }
-    }
-    return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
-  }
-  const single = (form: URLSearchParams, name: string): string | undefined => {
-    const all = form.getAll(name);
-    return all.length === 1 ? all[0] : undefined;
-  };
+  const readForm = readFormBody;
+  const single = singleValue;
 
   /** A state-changing request must come from the app's own origin. */
   function sameOrigin(request: Request): void {
@@ -302,24 +277,10 @@ export function createNodeAuth<A = unknown>(opts: NodeAuthOptions<A>): NodeAuth 
     }
   }
 
-  async function onBackchannel(request: Request): Promise<Response> {
-    if (request.method !== "POST") return text(405, "Method not allowed.", [["allow", "POST"]]);
-    try {
-      const form = await readForm(request, BACKCHANNEL_LIMIT);
-      const token = single(form, "logout_token");
-      if (!token) return new Response(null, { status: 400, headers: NO_STORE });
-      await runtime.backchannelLogout(token);
-      return new Response(null, { status: 200, headers: NO_STORE });
-    } catch (err) {
-      log("auth.backchannel_failed", err);
-      // No detail about why a token was refused.
-      const status = err instanceof AuthRuntimeError ? err.status : 500;
-      return new Response(null, {
-        status: [400, 413, 429, 503].includes(status) ? status : status >= 500 ? 503 : 400,
-        headers: NO_STORE,
-      });
-    }
-  }
+  // The shared back-channel contract (backchannel.ts), over this adapter's runtime and log.
+  const onBackchannel = backchannelLogoutHandler(() => runtime, {
+    log: (e) => deps.log?.(e),
+  });
 
   async function onSession(request: Request): Promise<Response> {
     try {

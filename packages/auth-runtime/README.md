@@ -104,6 +104,19 @@ hooks: {
 - Auth.js: pass `{ exposeAuthorization: (authz) => ({ roles: ... }) }` as `centralAuthConfig`'s third argument; a proxy
   uses `centralSessionView(runtime, decodedToken)`, never role fields of the decoded cookie.
 
+## Back-channel logout for Auth.js apps (0.3.0)
+
+```ts
+// lib/auth.ts — app-sdk builds both over ONE lazily created runtime (same store, prefix and client):
+const central = asafarimCentralAuth({ origin, issuer, clientId, clientSecret, secret });
+export const backchannelLogout = central.backchannelLogout; // app/api/auth/backchannel-logout/route.ts: export const POST = …
+```
+
+Without app-sdk, pass `centralBackchannelLogoutHandler` the same runtime getter you pass `centralAuthConfig`. The
+handler answers exactly like the Node adapter's endpoint (see the CHANGELOG for the status list). It does nothing until
+identity's client registration names the route as its `backchannel_logout_uri`; until then sessions end at the next
+provider re-check (`revalidateMs`).
+
 ## The Auth.js adapter
 
 `@asafarim/auth-runtime/authjs` is `asafarimAuthConfig`, `SESSION_COOKIE_NAME`, `IDENTITY_SESSION_SECONDS` and the forwarded-origin helpers exactly as they were in `@asafarim/app-sdk`, which now re-exports them under the same names. It gives Notes, Docs, Admin and Flow **no new guarantees**: a stateless Auth.js JWT session has no idle bound, no refresh lock, no back-channel logout and no step-up (asserted as documented gaps in `test/contract.test.ts`).

@@ -1,14 +1,20 @@
 /** OS server integration: separate encrypted app-session storage, never Identity's private Redis. */
 import { createHash } from "node:crypto";
 import { Redis } from "ioredis";
-import { centralAuthConfig } from "@asafarim/auth-runtime/authjs-central";
+import { centralAuthConfig, centralBackchannelLogoutHandler } from "@asafarim/auth-runtime/authjs-central";
 import { IDENTITY_SESSION_SECONDS, type AuthConfigOptions } from "@asafarim/auth-runtime/authjs";
 import { createOidcClient } from "@asafarim/auth-runtime/oidc";
 import { createSessionRuntime, type SessionRuntime } from "@asafarim/auth-runtime/session";
 import { createRedisStore } from "@asafarim/auth-runtime/stores/redis";
 export { centralAuth, centralSessionCookieName } from "@asafarim/auth-runtime/authjs-central";
 
-export function asafarimCentralAuthConfig(opts: AuthConfigOptions & { origin: string }) {
+/**
+ * The Auth.js config AND the back-channel logout handler of an OS app, over ONE lazily created runtime: the handler
+ * writes revocations to the same encrypted store, prefix (`central-auth:<clientId>`), client and bounds the app's
+ * sessions use (AUTH-P2-R01 § 3). Mount `backchannelLogout` as the POST route at the `backchannel_logout_uri` the app's
+ * client registers with identity (for example `app/api/auth/backchannel-logout/route.ts`).
+ */
+export function asafarimCentralAuth(opts: AuthConfigOptions & { origin: string }) {
   let instance: SessionRuntime | undefined;
   const runtime = () => {
     if (instance) return instance;
@@ -43,5 +49,13 @@ export function asafarimCentralAuthConfig(opts: AuthConfigOptions & { origin: st
     });
     return instance;
   };
-  return centralAuthConfig(opts, runtime);
+  return {
+    config: centralAuthConfig(opts, runtime),
+    backchannelLogout: centralBackchannelLogoutHandler(runtime),
+  };
+}
+
+/** The Auth.js config alone (unchanged contract for apps without a back-channel route). */
+export function asafarimCentralAuthConfig(opts: AuthConfigOptions & { origin: string }) {
+  return asafarimCentralAuth(opts).config;
 }
