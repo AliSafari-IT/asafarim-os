@@ -28,7 +28,7 @@
  *   node scripts/knowledge-packed-build.mjs --no-build-packages   # the closure is already built (CI after `pnpm build`)
  *   node scripts/knowledge-packed-build.mjs --keep                # keep the scratch directory
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   cpSync,
@@ -194,6 +194,60 @@ export function lockedPackages(lockText) {
   for (const m of section.matchAll(/^ {2}'?((?:@[^@/\s']+\/)?[^@\s']+)@([^\s(':]+)/gm))
     if (m[2] !== "file") out.add(`${m[1]}@${m[2]}`); // `name@file:<tarball>`: an internal artifact, not a public version
   return out;
+}
+
+/** ANSI colour/cursor sequences, which CI output keeps and which would split a diagnostic. */
+export const stripAnsi = (text) => String(text ?? "").replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
+
+/** The import specifier that removing `subpath` from `pkg` breaks: `.` → the package itself, `./x` → `pkg/x`. */
+export function mutatedSpecifier(pkg, subpath) {
+  if (subpath === ".") return pkg;
+  if (!subpath.startsWith("./") || subpath.length < 3) throw new Error(`not a subpath export: ${subpath}`);
+  return `${pkg}/${subpath.slice(2)}`;
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+
+/**
+ * AUTH-P2-R01/R02 F1: did a mutation build fail BECAUSE the removed export was missing? Only a process that ran and
+ * exited with a non-zero status (not killed, not failed to launch) and whose full, ANSI-stripped output contains a
+ * module-resolution diagnostic naming exactly the mutated specifier counts. Every other result is a failed or
+ * inconclusive mutation. Recognised diagnostics, each tied to the quoted specifier:
+ *   - Turbopack/webpack: `Module not found: Can't resolve '<spec>'`
+ *   - TypeScript:        `Cannot find module '<spec>'`
+ *   - Node:              `Package subpath './x' is not defined by "exports" in …/<pkg>/package.json`
+ */
+export function classifyMutationBuild(proc, { pkg, subpath }) {
+  const specifier = mutatedSpecifier(pkg, subpath);
+  const process_ = {
+    status: proc.status ?? null,
+    signal: proc.signal ?? null,
+    error: proc.error ? String(proc.error.code ?? proc.error.message) : null,
+  };
+  const verdict = (outcome, diagnostic = null) => ({
+    caught: outcome === "caught",
+    outcome,
+    specifier,
+    diagnostic,
+    process: process_,
+  });
+  if (proc.error) return verdict("launch_failed");
+  if (proc.signal) return verdict("killed");
+  if (proc.status === 0) return verdict("build_passed");
+  if (typeof proc.status !== "number") return verdict("inconclusive");
+  const output = stripAnsi(`${proc.stdout ?? ""}\n${proc.stderr ?? ""}`);
+  const q = `['"‘’\`]`;
+  const patterns = [
+    new RegExp(`Module not found: (?:Error: )?Can't resolve ${q}${escapeRe(specifier)}${q}`),
+    new RegExp(`Cannot find module ${q}${escapeRe(specifier)}${q}`),
+    new RegExp(
+      `Package subpath ${q}${escapeRe(subpath)}${q} is not defined by "exports" in \\S*${escapeRe(pkg)}[/\\\\]package\\.json`,
+    ),
+  ];
+  for (const line of output.split(/\r?\n/)) {
+    if (patterns.some((re) => re.test(line))) return verdict("caught", line.trim().slice(0, 500));
+  }
+  return verdict("unrelated_failure");
 }
 
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -389,43 +443,53 @@ export async function packedBuild(opts = {}) {
       run("pnpm", ["list", "--json", "--depth", "Infinity", "--only-projects=false"], appCopy, env),
     ).flatMap((p) => internalTree({ ...p.dependencies, ...p.devDependencies }));
 
-    // The real build, then the unit tests.
-    let buildOk = true;
-    let buildOutput = "";
-    try {
-      buildOutput = run("pnpm", ["exec", "next", "build"], appCopy, env);
-    } catch (err) {
-      buildOk = false;
-      buildOutput = `${err.stdout ?? ""}\n${err.stderr ?? ""}`;
-    }
+    // The real build, then the unit tests. spawnSync keeps the exit status, the signal and a launch error apart.
+    const proc = spawnSync("pnpm", ["exec", "next", "build"], {
+      cwd: appCopy,
+      env,
+      encoding: "utf8",
+      maxBuffer: 256 << 20,
+    });
+    const buildOk = !proc.error && !proc.signal && proc.status === 0;
+    const buildOutput = stripAnsi(`${proc.stdout ?? ""}\n${proc.stderr ?? ""}`);
     report.steps.build = buildOk ? "ok" : "failed";
+    report.buildProcess = {
+      status: proc.status,
+      signal: proc.signal,
+      error: proc.error ? String(proc.error.code ?? proc.error.message) : null,
+    };
     if (opts.mutate) {
-      report.mutationCaught = !buildOk;
+      const verdict = classifyMutationBuild(proc, opts.mutate);
+      report.mutationCaught = verdict.caught;
+      report.mutationVerdict = verdict;
       report.buildTail = buildOutput.split("\n").filter(Boolean).slice(-25).join("\n");
-      if (buildOk)
-        throw Object.assign(new Error("mutation NOT caught: the build passed without the export"), { report });
+      if (!verdict.caught)
+        throw Object.assign(
+          new Error(`mutation NOT proven (${verdict.outcome}): no resolution error for '${verdict.specifier}'`),
+          { report },
+        );
     } else {
       if (!buildOk) throw Object.assign(new Error(`next build failed:\n${buildOutput.slice(-4000)}`), { report });
       const tests = run("pnpm", ["exec", "vitest", "run", "--reporter=dot"], appCopy, { ...env, CI: "1" });
       report.steps.unitTests = "ok";
-      report.unitTests = tests
+      report.unitTests = stripAnsi(tests)
         .split("\n")
         .filter((l) => /Test Files|Tests\s/.test(l))
         .map((l) => l.trim());
     }
-    if (opts.evidence) {
-      mkdirSync(opts.evidence, { recursive: true });
-      writeFileSync(path.join(opts.evidence, "pnpm-lock.yaml"), lockText);
-      writeFileSync(path.join(opts.evidence, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
-      writeFileSync(
-        path.join(opts.evidence, "pnpm-workspace.yaml"),
-        readFileSync(path.join(appCopy, "pnpm-workspace.yaml")),
-      );
-    }
-    report.seconds = Math.round((Date.now() - started) / 1000);
-    if (opts.evidence) writeFileSync(path.join(opts.evidence, "report.json"), JSON.stringify(report, null, 2) + "\n");
+    report.ok = true;
     return report;
   } finally {
+    // Evidence is written on success AND on failure (a refused mutation keeps its own report and diagnostics).
+    report.seconds = Math.round((Date.now() - started) / 1000);
+    if (opts.evidence) {
+      mkdirSync(opts.evidence, { recursive: true });
+      for (const name of ["pnpm-lock.yaml", "package.json", "pnpm-workspace.yaml"]) {
+        const src = path.join(scratch, "apps", "knowledge", name);
+        if (existsSync(src)) cpSync(src, path.join(opts.evidence, name));
+      }
+      writeFileSync(path.join(opts.evidence, "report.json"), JSON.stringify({ ok: false, ...report }, null, 2) + "\n");
+    }
     if (!opts.keep) rmSync(scratch, { recursive: true, force: true });
   }
 }

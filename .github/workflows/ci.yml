@@ -498,9 +498,13 @@ jobs:
 
       - name: The build fails without an export it uses (auth-runtime, app-sdk)
         run: |
+          # The script exits 0 only when the build failed with a resolution error naming exactly the removed specifier
+          # (AUTH-P2-R02 F1); launch failures, killed builds and unrelated errors fail this step. Each mutation keeps its
+          # own report beside the baseline one.
           for m in @asafarim/auth-runtime:./authjs-central @asafarim/app-sdk:./central-auth; do
-            node scripts/knowledge-packed-build.mjs --no-build-packages --mutate "$m" > "$RUNNER_TEMP/mutation.json"
-            node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(r.mutationCaught!==true)process.exit(1);console.log(process.argv[2],"caught:",r.buildTail.split("\n").find(l=>/resolve/.test(l)))' "$RUNNER_TEMP/mutation.json" "$m"
+            dir="$RUNNER_TEMP/knowledge-packed/mutation-$(printf '%s' "$m" | tr -c 'a-z0-9' '-')"
+            node scripts/knowledge-packed-build.mjs --no-build-packages --mutate "$m" --evidence "$dir" > /dev/null
+            node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mutationVerdict;if(v?.outcome!=="caught"||!v.diagnostic?.includes(v.specifier))process.exit(1);console.log(v.specifier,"→",v.diagnostic,JSON.stringify(v.process))' "$dir/report.json"
           done
 
       - name: Upload the evidence

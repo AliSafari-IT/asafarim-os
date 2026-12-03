@@ -8,7 +8,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  classifyMutationBuild,
   importedSpecifiers,
+  mutatedSpecifier,
+  stripAnsi,
   internalClosure,
   lockedPackages,
   lockIntegrities,
@@ -194,4 +197,82 @@ test("imported @asafarim specifiers are collected from source, not from tests, e
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// AUTH-P2-R02 F1: a mutation counts only when the build failed BECAUSE the removed export was missing.
+const MUT = { pkg: "@asafarim/auth-runtime", subpath: "./authjs-central" };
+const TURBO_MISSING = [
+  "\u001b[31mError:\u001b[39m Turbopack build failed with 1 error:",
+  "./node_modules/.pnpm/@asafarim+app-sdk@file+x/node_modules/@asafarim/app-sdk/dist/central-auth.js:4:1",
+  "\u001b[1mModule not found: Can't resolve '@asafarim/auth-runtime/authjs-central'\u001b[22m",
+].join("\n");
+
+test("mutation: the expected missing-export diagnostic is accepted and recorded (Turbopack, TypeScript, Node forms)", () => {
+  const v = classifyMutationBuild({ status: 1, signal: null, stdout: "", stderr: TURBO_MISSING }, MUT);
+  assert.equal(v.caught, true);
+  assert.equal(v.outcome, "caught");
+  assert.equal(v.specifier, "@asafarim/auth-runtime/authjs-central");
+  assert.equal(v.diagnostic, "Module not found: Can't resolve '@asafarim/auth-runtime/authjs-central'");
+  assert.deepEqual(v.process, { status: 1, signal: null, error: null });
+  for (const line of [
+    "app/x.ts(1,1): error TS2307: Cannot find module '@asafarim/auth-runtime/authjs-central' or its type declarations.",
+    "Error [ERR_PACKAGE_PATH_NOT_EXPORTED]: Package subpath './authjs-central' is not defined by \"exports\" in /tmp/k/node_modules/@asafarim/auth-runtime/package.json",
+  ])
+    assert.equal(classifyMutationBuild({ status: 1, stdout: line, stderr: "" }, MUT).caught, true, line);
+});
+
+test("mutation: an unrelated type error is rejected", () => {
+  const v = classifyMutationBuild(
+    { status: 1, stdout: "", stderr: "Type error: Property 'x' is missing in type 'Y' (lib/unrelated.ts:3:7)" },
+    MUT,
+  );
+  assert.equal(v.caught, false);
+  assert.equal(v.outcome, "unrelated_failure");
+  assert.equal(v.diagnostic, null);
+});
+
+test("mutation: a resolution error for a DIFFERENT specifier, or a mere mention of the package, is rejected", () => {
+  for (const text of [
+    "Module not found: Can't resolve '@asafarim/auth-runtime/session'",
+    "Module not found: Can't resolve '@asafarim/auth-runtime'",
+    "Module not found: Can't resolve '@asafarim/auth-runtime/authjs-central-extra'",
+    "Module not found: Can't resolve '@asafarim/app-sdk/central-auth'",
+    "warning: could not resolve something in @asafarim/auth-runtime/authjs-central docs",
+    "Package subpath './authjs-central' is not defined by \"exports\" in /x/node_modules/@asafarim/app-sdk/package.json",
+  ])
+    assert.equal(
+      classifyMutationBuild({ status: 1, stdout: text, stderr: "" }, MUT).outcome,
+      "unrelated_failure",
+      text,
+    );
+});
+
+test("mutation: a launch failure, a killed build and an exit without a status are rejected", () => {
+  const enoent = Object.assign(new Error("spawn pnpm ENOENT"), { code: "ENOENT" });
+  const launch = classifyMutationBuild({ error: enoent, status: null, signal: null, stdout: "", stderr: "" }, MUT);
+  assert.equal(launch.caught, false);
+  assert.equal(launch.outcome, "launch_failed");
+  assert.equal(launch.process.error, "ENOENT");
+  // A killed build is rejected even if a matching line had already been printed.
+  const killed = classifyMutationBuild({ status: null, signal: "SIGKILL", stdout: "", stderr: TURBO_MISSING }, MUT);
+  assert.equal(killed.caught, false);
+  assert.equal(killed.outcome, "killed");
+  assert.equal(killed.process.signal, "SIGKILL");
+  assert.equal(
+    classifyMutationBuild({ status: null, signal: null, stdout: TURBO_MISSING }, MUT).outcome,
+    "inconclusive",
+  );
+});
+
+test("mutation: a successful build is rejected", () => {
+  const v = classifyMutationBuild({ status: 0, signal: null, stdout: "✓ Compiled successfully", stderr: "" }, MUT);
+  assert.equal(v.caught, false);
+  assert.equal(v.outcome, "build_passed");
+});
+
+test("mutated specifiers and ANSI stripping", () => {
+  assert.equal(mutatedSpecifier("@asafarim/app-sdk", "./central-auth"), "@asafarim/app-sdk/central-auth");
+  assert.equal(mutatedSpecifier("@asafarim/tags", "."), "@asafarim/tags");
+  assert.throws(() => mutatedSpecifier("@asafarim/tags", "central-auth"), /not a subpath export/);
+  assert.equal(stripAnsi("\u001b[2m Test Files \u001b[22m \u001b[32m40 passed\u001b[39m"), " Test Files  40 passed");
 });
