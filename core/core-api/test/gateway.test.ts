@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import {
   ACCESS_COOKIE_NAME,
@@ -244,5 +245,38 @@ describe("the app snapshot", () => {
     });
     await expect(snap.apps()).rejects.toThrow("db down");
     await expect(snap.apps()).resolves.toEqual([]);
+  });
+});
+
+// P2b (AUTH-P2-R01 § 3): Knowledge's back-channel logout route, read against Knowledge's REAL manifest (as data: the
+// core imports no app). No route rule covers it, so an active Knowledge gets the signed provider POST with no cookie,
+// and nothing else changes: the studio stays protected, an inactive Knowledge answers 503.
+describe("Knowledge's back-channel logout route at the dev gateway", () => {
+  const manifest = JSON.parse(
+    readFileSync(new URL("../../../apps/knowledge/platform.app.json", import.meta.url), "utf8"),
+  ) as { name: string; routes: GatewayApp["manifest"]["routes"] };
+  const knowledge = (state: GatewayApp["state"] = "active"): GatewayApp => ({
+    id: "knowledge",
+    state,
+    manifest: { name: manifest.name, routes: manifest.routes },
+  });
+  const askK = (gw: ReturnType<typeof gatewayWith>, over: Partial<{ method: string; uri: string; accept: string }>) =>
+    gw.check({ appId: "knowledge", method: "POST", uri: "/api/auth/backchannel-logout", ...over });
+
+  it("reaches an active Knowledge without a cookie or token, for POST and for the 405 methods", async () => {
+    const gw = gatewayWith([knowledge()]);
+    for (const method of ["POST", "GET", "PUT", "DELETE"])
+      expect((await askK(gw, { method })).status, method).toBe(200);
+  });
+
+  it("an inactive Knowledge answers 503 for it (never proxied)", async () => {
+    expect((await askK(gatewayWith([knowledge("inactive")]), {})).status).toBe(503);
+  });
+
+  it("the studio stays protected (401 without a token; a browser page is redirected)", async () => {
+    const gw = gatewayWith([knowledge()]);
+    expect((await askK(gw, { method: "GET", uri: "/studio" })).status).toBe(401);
+    const page = await askK(gw, { method: "GET", uri: "/studio/content/x", accept: "text/html" });
+    expect(page.status).toBe(302);
   });
 });

@@ -7,6 +7,7 @@ import {
   RefreshOwnershipLostError,
   StoreUnavailableError,
 } from "./errors.js";
+import { backchannelLogoutHandler, type BackchannelLogoutHandlerOptions } from "./backchannel.js";
 import type { SessionRuntime } from "./session.js";
 import type { SessionView } from "./types.js";
 
@@ -195,4 +196,19 @@ export function centralAuth<A extends () => Promise<unknown>>(read: A) {
     if (error === "SessionBusy") throw new RefreshBusyError();
     return session as Awaited<ReturnType<A>>;
   };
+}
+
+/**
+ * P2b (AUTH-P2-R01 § 3): the back-channel logout route of an Auth.js app on the central runtime. Pass the SAME runtime
+ * getter given to {@link centralAuthConfig}, so the revocation is written to the store and prefix the app's sessions
+ * live in. Mount it as a POST route at the `backchannel_logout_uri` registered with identity, for example
+ * `export const POST = centralBackchannelLogoutHandler(runtime)` in `app/api/auth/backchannel-logout/route.ts`.
+ * HTTP contract: POST only (405), form body ≤ 16 KiB (413), exactly one non-empty `logout_token` (400), 200 only after
+ * the store write, 400 invalid/replayed, 429 refused by a budget, 503 retryable; `no-store`; no reason in any body.
+ */
+export function centralBackchannelLogoutHandler(
+  runtime: () => Pick<SessionRuntime, "backchannelLogout">,
+  opts: BackchannelLogoutHandlerOptions = {},
+): (request: Request) => Promise<Response> {
+  return backchannelLogoutHandler(runtime, opts);
 }

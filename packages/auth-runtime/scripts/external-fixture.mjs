@@ -55,7 +55,12 @@ export const SUBPATH_API = {
     "endSessionUrl",
     "forwardedOrigin",
   ],
-  "/authjs-central": ["centralAuthConfig", "centralAuth", "centralSessionCookieName"],
+  "/authjs-central": [
+    "centralAuthConfig",
+    "centralAuth",
+    "centralSessionCookieName",
+    "centralBackchannelLogoutHandler",
+  ],
   "/stores/memory": ["createMemoryStore"],
   "/stores/redis": ["createRedisStore"],
 };
