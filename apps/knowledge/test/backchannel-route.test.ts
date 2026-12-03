@@ -4,6 +4,7 @@
  * provider is core/identity's test 4d; this file is about the wiring.
  */
 import type * as CentralAuth from "@asafarim/app-sdk/central-auth";
+import { redirectToSafePath } from "../lib/return-path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // next-auth's own ESM build does not load under vitest (it imports "next/server" without an extension). The route does
@@ -57,7 +58,14 @@ describe("Knowledge back-channel logout route", () => {
     // ONE central instance: NextAuth got its config, the route got its handler; Knowledge's client and origin.
     expect(built).toHaveLength(1);
     expect(built[0]!.opts).toMatchObject({ clientId: "knowledge", origin: "https://learn.asafarim.site" });
-    expect(nextAuthConfigs).toEqual([built[0]!.result.config]);
+    // NextAuth got that instance's config, extended only by Knowledge's error page and redirect check (P2c).
+    const central = built[0]!.result.config as Record<string, unknown> & { callbacks: Record<string, unknown> };
+    expect(nextAuthConfigs).toHaveLength(1);
+    const given = nextAuthConfigs[0] as Record<string, unknown> & { callbacks: Record<string, unknown> };
+    for (const k of Object.keys(central)) if (k !== "callbacks") expect(given[k], k).toBe(central[k]);
+    for (const k of Object.keys(central.callbacks)) expect(given.callbacks[k], k).toBe(central.callbacks[k]);
+    expect(given.pages).toEqual({ error: "/auth/denied" });
+    expect(given.callbacks.redirect).toBe(redirectToSafePath);
     expect(backchannelLogout).toBe(built[0]!.result.backchannelLogout);
   });
 

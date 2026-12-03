@@ -11,8 +11,9 @@ export { centralAuth, centralSessionCookieName } from "@asafarim/auth-runtime/au
 /**
  * The Auth.js config AND the back-channel logout handler of an OS app, over ONE lazily created runtime: the handler
  * writes revocations to the same encrypted store, prefix (`central-auth:<clientId>`), client and bounds the app's
- * sessions use (AUTH-P2-R01 § 3). Mount `backchannelLogout` as the POST route at the `backchannel_logout_uri` the app's
- * client registers with identity (for example `app/api/auth/backchannel-logout/route.ts`).
+ * sessions use (AUTH-P2-R01 § 3). Mount `backchannelLogout` at the `backchannel_logout_uri` the app's client registers
+ * with identity (for example `app/api/auth/backchannel-logout/route.ts`) and export it for EVERY method (POST, GET,
+ * HEAD, PUT, PATCH, DELETE, OPTIONS): otherwise Next.js answers OPTIONS itself and HEAD from GET, not the handler's 405.
  */
 export function asafarimCentralAuth(opts: AuthConfigOptions & { origin: string }) {
   let instance: SessionRuntime | undefined;

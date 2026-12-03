@@ -201,8 +201,11 @@ export function centralAuth<A extends () => Promise<unknown>>(read: A) {
 /**
  * P2b (AUTH-P2-R01 § 3): the back-channel logout route of an Auth.js app on the central runtime. Pass the SAME runtime
  * getter given to {@link centralAuthConfig}, so the revocation is written to the store and prefix the app's sessions
- * live in. Mount it as a POST route at the `backchannel_logout_uri` registered with identity, for example
- * `export const POST = centralBackchannelLogoutHandler(runtime)` in `app/api/auth/backchannel-logout/route.ts`.
+ * live in. Mount it at the `backchannel_logout_uri` registered with identity and export it for EVERY method, so the
+ * handler's 405 is what other methods get (Next.js otherwise answers OPTIONS itself, and HEAD from GET), for example in
+ * `app/api/auth/backchannel-logout/route.ts`:
+ * `const handler = centralBackchannelLogoutHandler(runtime);`
+ * `export { handler as POST, handler as GET, handler as HEAD, handler as PUT, handler as PATCH, handler as DELETE, handler as OPTIONS };`
  * HTTP contract: POST only (405), form body ≤ 16 KiB (413), exactly one non-empty `logout_token` (400), 200 only after
  * the store write, 400 invalid/replayed, 429 refused by a budget, 503 retryable; `no-store`; no reason in any body.
  */

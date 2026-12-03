@@ -7,6 +7,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { signInAction } from "@/app/actions";
+import { signupLinkEnabled } from "@/lib/signup";
 import { startAttemptAction } from "@/app/courses/assessment-actions";
 import { AssessmentInsightsView } from "@/components/AssessmentInsights";
 import { LocalTime } from "@/components/LocalTime";
@@ -58,7 +59,7 @@ export default async function CourseAssessmentPage({ params, searchParams }: Pro
             </p>
             <form action={signInAction}>
               <input type="hidden" name="next" value={next} />
-              <button type="submit">Sign in to start</button>
+              <button type="submit">{signupLinkEnabled() ? "Sign in or create an account" : "Sign in to start"}</button>
             </form>
           </div>
         </main>
