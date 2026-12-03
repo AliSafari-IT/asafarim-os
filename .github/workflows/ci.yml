@@ -458,6 +458,59 @@ jobs:
   # #358: Knowledge's guest journeys on their own (no identity stack: guests only). Playwright's global setup
   # makes a throwaway database and seeds it through apps/knowledge/lib (e2e/seed.ts); the production build is
   # served by `next start`. Today: a guest follows a published course from the list to its last lesson.
+  # P2a (AUTH-P2-R01 § 2): Knowledge built and unit-tested against PACKED artifacts of its whole internal dependency
+  # closure (auth-runtime, app-sdk and the nine others), installed outside the workspace with the workspace's own
+  # public resolutions; nothing may resolve to workspace source or links. Then two mutations (an export Knowledge uses,
+  # removed from the auth-runtime and from the app-sdk tarball) must make `next build` fail. Publishes nothing; the
+  # report, scratch lockfile and manifest are uploaded as evidence.
+  knowledge-packed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      KNOWLEDGE_TEST_DATABASE_URL: postgres://postgres:postgres-ci-only@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Knowledge builds and tests from packed artifacts
+        run: node scripts/knowledge-packed-build.mjs --evidence "$RUNNER_TEMP/knowledge-packed"
+
+      - name: The build fails without an export it uses (auth-runtime, app-sdk)
+        run: |
+          for m in @asafarim/auth-runtime:./authjs-central @asafarim/app-sdk:./central-auth; do
+            node scripts/knowledge-packed-build.mjs --no-build-packages --mutate "$m" > "$RUNNER_TEMP/mutation.json"
+            node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(r.mutationCaught!==true)process.exit(1);console.log(process.argv[2],"caught:",r.buildTail.split("\n").find(l=>/resolve/.test(l)))' "$RUNNER_TEMP/mutation.json" "$m"
+          done
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: knowledge-packed
+          path: ${{ runner.temp }}/knowledge-packed/
+          if-no-files-found: ignore
+
   knowledge-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
