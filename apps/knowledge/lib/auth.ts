@@ -3,7 +3,7 @@ import { asafarimCentralAuth, centralAuth } from "@asafarim/app-sdk/central-auth
 import { endSessionUrl, visitorOrigin } from "@asafarim/app-sdk";
 import NextAuth from "next-auth";
 import { headers } from "next/headers";
-import { redirectToSafePath } from "./return-path";
+import { redirectWithin } from "./return-path";
 import { publicOrigin } from "./site";
 
 const issuer = process.env.OIDC_ISSUER ?? "http://localhost:4010";
@@ -23,8 +23,9 @@ const nextAuth = NextAuth({
   // P2c (AUTH-P2-R01 § 4): any sign-in error (a refused or cancelled sign-in, a missing or mismatched state, a
   // replayed callback) lands on Knowledge's own page, which shows generic copy and never reads the query.
   pages: { error: "/auth/denied" },
-  // Only a validated path on this site; Auth.js's default would also accept a same-origin absolute URL.
-  callbacks: { ...central.config.callbacks, redirect: redirectToSafePath },
+  // Only a validated path, always on Knowledge's configured origin (never the request's Host); keeps Auth.js's own
+  // stored callback URL on that origin, so the return path survives the round trip through identity.
+  callbacks: { ...central.config.callbacks, redirect: redirectWithin(publicOrigin()) },
 });
 
 /**

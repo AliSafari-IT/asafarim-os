@@ -1,6 +1,6 @@
 /** P2c (AUTH-P2-R01 § 4): the return path after sign-in, and the sign-up display switch. */
 import { describe, expect, it, vi } from "vitest";
-import { RETURN_PATH_MAX, redirectToSafePath, safeReturnPath } from "../lib/return-path";
+import { RETURN_PATH_MAX, redirectWithin, safeReturnPath } from "../lib/return-path";
 import { signInLabel, signupLinkEnabled } from "../lib/signup";
 
 describe("safeReturnPath", () => {
@@ -51,20 +51,54 @@ describe("safeReturnPath", () => {
   });
 });
 
-describe("redirectToSafePath (Auth.js redirect callback)", () => {
-  const baseUrl = "https://learn.asafarim.site";
-  it("prefixes a safe path with the request's base", () => {
-    expect(redirectToSafePath({ url: "/studio", baseUrl })).toBe(`${baseUrl}/studio`);
-    expect(redirectToSafePath({ url: "/search?q=x", baseUrl: `${baseUrl}/` })).toBe(`${baseUrl}/search?q=x`);
+describe("redirectWithin (Auth.js redirect callback)", () => {
+  const origin = "https://learn.asafarim.site";
+  const redirect = redirectWithin(origin);
+  // What a request says its base is: with trustHost, the Host / X-Forwarded-Host headers. Never used for the answer.
+  const forgedBase = "https://evil.example";
+
+  it("answers a safe path on the trusted origin, whatever base the request claims", () => {
+    for (const baseUrl of [origin, `${origin}/`, forgedBase, "http://localhost:4141"]) {
+      expect(redirect({ url: "/studio", baseUrl }), baseUrl).toBe(`${origin}/studio`);
+      expect(redirect({ url: "/search?q=x#r", baseUrl }), baseUrl).toBe(`${origin}/search?q=x#r`);
+    }
   });
-  it("refuses every absolute URL, a same-origin one included, and every unsafe path", () => {
+
+  it("R06 F1: keeps the return path through Auth.js's second call with its own stored absolute result", () => {
+    // Auth.js: callbackUrl = redirect(paramValue) → stored in the callback-url cookie → redirect(cookieValue) later.
+    for (const path of ["/studio", "/courses/intro-to-sql/assessment?attempt=2#q3", "/"]) {
+      const stored = redirect({ url: path, baseUrl: forgedBase });
+      expect(stored).toBe(`${origin}${path}`);
+      expect(redirect({ url: stored, baseUrl: forgedBase }), path).toBe(stored);
+      expect(redirect({ url: stored, baseUrl: origin }), path).toBe(stored);
+    }
+  });
+
+  it("refuses every other origin and any unsafe path behind the trusted one", () => {
     for (const url of [
-      "https://evil.example/",
-      `${baseUrl}/studio`, // Auth.js's default would accept this one
+      "https://evil.example/studio",
+      `${forgedBase}/studio`, // the request's own claimed base: Auth.js's default would accept it
+      "http://learn.asafarim.site/studio", // another scheme
+      "https://learn.asafarim.site:8443/studio", // another port
+      "https://LEARN.asafarim.site/studio", // not the exact form we issue
+      "https://learn.asafarim.site.evil.example/studio",
+      "https://learn.asafarim.site@evil.example/studio",
+      "https://learn.asafarim.site", // no path at all: not something we issued
+      `${origin}//evil.example`,
+      `${origin}/\\evil.example`,
+      `${origin}/%2F%2Fevil.example`,
+      `${origin}/a/../b`,
       "//evil.example",
       "/%2F%2Fevil.example",
     ])
-      expect(redirectToSafePath({ url, baseUrl }), url).toBe(`${baseUrl}/`);
+      expect(redirect({ url, baseUrl: origin }), url).toBe(`${origin}/`);
+  });
+
+  it("binds to the origin of what it is given, and refuses a non-http(s) one", () => {
+    expect(redirectWithin("http://localhost:4140/ignored")({ url: "/x", baseUrl: forgedBase })).toBe(
+      "http://localhost:4140/x",
+    );
+    expect(() => redirectWithin("data:text/plain,x")).toThrow();
   });
 });
 
