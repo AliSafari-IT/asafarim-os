@@ -44,3 +44,32 @@ test("identity and Knowledge use separate Redis dbs, away from the dev stack's d
   assert.notEqual(REDIS_DB.identity, REDIS_DB.knowledge);
   assert.ok(REDIS_DB.identity > 0 && REDIS_DB.knowledge > 0);
 });
+
+// AUTH-P2-R13 P1: the normal dev stack's servers can never reach DROP / FLUSH. Static guards on the harness source
+// (its main() needs the whole stack) plus the ownership rule applied to the dev servers' real contents; the claim
+// and lock behaviour itself is tested on throwaway servers in kie2e-services.test.mjs.
+test("the harness has no default to the dev stack's servers and resets nothing before both claims", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { DEV } = await import("./keys.mjs");
+  const source = readFileSync(new URL("./knowledge-identity-e2e.mjs", import.meta.url), "utf8");
+  for (const devPort of [String(DEV.postgres.port), new URL(DEV.redisUrl).port])
+    assert.ok(!source.includes(devPort), `the harness mentions the dev port ${devPort}`);
+  assert.ok(!/DEV\.(postgres|redisUrl)/.test(source), "the harness reads the dev server config");
+  const at = (needle) => {
+    const i = source.indexOf(needle);
+    assert.ok(i > 0, needle);
+    return i;
+  };
+  const claims = Math.max(at("await claimPostgres(adminUrl)"), at("await claimRedis(redisUrl"));
+  assert.ok(at("await resetDatabases(adminUrl") > claims, "databases are reset before the claims");
+  assert.ok(at("await flushRedisDb(redisUrl") > claims, "Redis is flushed before the claims");
+  // Without KIE2E_ADMIN_URL / KIE2E_REDIS_URL the harness starts its own servers.
+  assert.match(source, /process\.env\.KIE2E_ADMIN_URL\)[\s\S]*?startOwnPostgres\(\)/);
+  assert.match(source, /process\.env\.KIE2E_REDIS_URL\)[\s\S]*?startOwnRedis\(\)/);
+});
+
+test("a dev-stack-shaped Postgres (its app_knowledge, core, accounts) is refused by the ownership rule", async () => {
+  const { decidePostgres } = await import("./kie2e-services.mjs");
+  const verdict = decidePostgres(["postgres", "template0", "template1", "core", "os_accounts", "app_knowledge"]);
+  assert.equal(verdict.decision, "refuse");
+});
