@@ -3,7 +3,8 @@ import { asafarimCentralAuth, centralAuth } from "@asafarim/app-sdk/central-auth
 import { endSessionUrl, visitorOrigin } from "@asafarim/app-sdk";
 import NextAuth from "next-auth";
 import { headers } from "next/headers";
-import { publicOrigin } from "./site";
+import { redirectWithin } from "./return-path";
+import { publicOrigin, signInOrigins } from "./site";
 
 const issuer = process.env.OIDC_ISSUER ?? "http://localhost:4010";
 const clientId = process.env.ASAFARIM_APP_ID ?? "knowledge";
@@ -11,13 +12,23 @@ const clientId = process.env.ASAFARIM_APP_ID ?? "knowledge";
 // One runtime for sign-in, sessions and back-channel logout: same store, prefix (central-auth:knowledge) and client.
 const central = asafarimCentralAuth({
   // The app's own address (KNOWLEDGE_PUBLIC_ORIGIN, else learn.asafarim.site), so a QA copy's sessions stay on QA.
+  // This is the session runtime's OIDC client; Auth.js's own sign-in derives its redirect_uri from the request.
   origin: publicOrigin(),
   issuer,
   clientId,
   clientSecret: process.env.OIDC_CLIENT_SECRET || undefined,
   secret: process.env.AUTH_SECRET,
 });
-const nextAuth = NextAuth(central.config);
+const nextAuth = NextAuth({
+  ...central.config,
+  // P2c (AUTH-P2-R01 § 4): any sign-in error (a refused or cancelled sign-in, a missing or mismatched state, a
+  // replayed callback) lands on Knowledge's own page, which shows generic copy and never reads the query.
+  pages: { error: "/auth/denied" },
+  // Only a validated path, on the request's origin when it is a configured one (Auth.js's redirect_uri, and so the
+  // session cookie, follow the request), else on publicOrigin(); keeps Auth.js's own stored callback URL, so the
+  // return path survives the round trip through identity. Local dev and gateway origins: lib/site.ts signInOrigins.
+  callbacks: { ...central.config.callbacks, redirect: redirectWithin(signInOrigins()) },
+});
 
 /**
  * P2b: identity's signed back-channel logout (POST, form `logout_token`). Ends the named Knowledge session (by `sid`) in

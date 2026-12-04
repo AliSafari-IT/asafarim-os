@@ -109,7 +109,20 @@ hooks: {
 ```ts
 // lib/auth.ts — app-sdk builds both over ONE lazily created runtime (same store, prefix and client):
 const central = asafarimCentralAuth({ origin, issuer, clientId, clientSecret, secret });
-export const backchannelLogout = central.backchannelLogout; // app/api/auth/backchannel-logout/route.ts: export const POST = …
+export const backchannelLogout = central.backchannelLogout;
+
+// app/api/auth/backchannel-logout/route.ts — export EVERY method: otherwise Next.js answers OPTIONS itself (204) and
+// HEAD from GET, instead of the handler's 405 with `Allow: POST`.
+import { backchannelLogout } from "@/lib/auth";
+export {
+  backchannelLogout as POST,
+  backchannelLogout as GET,
+  backchannelLogout as HEAD,
+  backchannelLogout as PUT,
+  backchannelLogout as PATCH,
+  backchannelLogout as DELETE,
+  backchannelLogout as OPTIONS,
+};
 ```
 
 Without app-sdk, pass `centralBackchannelLogoutHandler` the same runtime getter you pass `centralAuthConfig`. The

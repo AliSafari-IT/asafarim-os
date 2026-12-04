@@ -46,6 +46,9 @@ export default defineConfig({
         AUTH_SESSION_REDIS_URL: process.env.KNOWLEDGE_E2E_REDIS_URL ?? "redis://localhost:6379/10",
         AUTH_SECRET: "knowledge-e2e-only-not-a-secret",
         AUTH_URL: `http://localhost:${PORT}`,
+        // Knowledge's configured origin (lib/site.ts): the address this server is reached at, as `pnpm dev` and QA
+        // set theirs. Sign-in return URLs are pinned to it (P2c, R07).
+        KNOWLEDGE_PUBLIC_ORIGIN: `http://localhost:${PORT}`,
         // Likes and comments on lessons are on (lib/engagement.ts).
         ENGAGEMENT_SALT: "knowledge-e2e-only-engagement-salt",
       },

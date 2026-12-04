@@ -4,15 +4,10 @@ import { ACCESS_COOKIE_NAME } from "@asafarim/app-sdk";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { endSessionHref, signIn, signOut } from "@/lib/auth";
-
-/** Only a path on this site: never `//host` or a URL, so sign-in can't be turned into an open redirect. */
-function safeNext(value: FormDataEntryValue | null): string {
-  const s = typeof value === "string" ? value : "";
-  return /^\/(?![/\\])[^\s]*$/.test(s) ? s : "/";
-}
+import { safeReturnPath } from "@/lib/return-path";
 
 export async function signInAction(formData?: FormData) {
-  await signIn("asafarim", { redirectTo: safeNext(formData?.get("next") ?? null) });
+  await signIn("asafarim", { redirectTo: safeReturnPath(formData?.get("next")) });
 }
 
 export async function signOutAction() {

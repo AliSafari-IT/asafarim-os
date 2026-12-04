@@ -174,9 +174,9 @@ export function ensureDevKeys({ force = false, log = console.log } = {}) {
   }
 }
 
-/** The dev OIDC clients: public (PKCE only), no secrets, so it's rewritten on every run. */
-function writeClients() {
-  const clients = [
+/** The dev OIDC clients: public (PKCE only), no secrets, so .dev/clients.json is rewritten on every run. */
+export function devClients() {
+  return [
     {
       client_id: "dev-app",
       primary_domain: "localhost",
@@ -207,7 +207,10 @@ function writeClients() {
       };
     }),
   ];
-  writeFileSync(path.join(DEV_DIR, "clients.json"), JSON.stringify({ clients }, null, 2) + "\n");
+}
+
+function writeClients() {
+  writeFileSync(path.join(DEV_DIR, "clients.json"), JSON.stringify({ clients: devClients() }, null, 2) + "\n");
 }
 
 /** The env var holding an app's upstream in the generated gateway (see gatewayUpstreamVar in tools/platform-cli). */
@@ -251,13 +254,17 @@ function writeAdminEnv() {
 }
 
 /** Settings added to .dev/app.env after it was first written: an older file gains them on the next run. */
-const appEnvAdditions = () => [
+export const appEnvAdditions = () => [
   line("AUTH_SESSION_REDIS_URL", "redis://127.0.0.1:56380/4"),
   // P4.1: the outbox relay publishes to the dev bus.
   line("ASAFARIM_NATS_URL", DEV.natsUrl),
   // @asafarim/engagement: keys the guest visitor hash for likes. One throwaway value for every app in development;
   // in production each app has its own (apps/knowledge/.env.production.example).
   line("ENGAGEMENT_SALT", randomBytes(24).toString("base64url")),
+  // Knowledge (P2c, apps/knowledge/lib/site.ts signInOrigins): its address served directly is canonical, and a
+  // sign-in through the dev gateway comes back to the gateway. Identity registers both callbacks (writeClients).
+  line("KNOWLEDGE_PUBLIC_ORIGIN", `http://localhost:${DEV.apps.knowledge}`),
+  line("KNOWLEDGE_DEV_SIGNIN_ORIGINS", `http://knowledge.localhost:${DEV.gatewayPort}`),
 ];
 
 /** Append each `KEY=…` line whose key the file doesn't set yet. Returns true when it added anything. */
