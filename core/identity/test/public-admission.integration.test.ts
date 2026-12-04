@@ -684,6 +684,36 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
     expect(await admissionsOf(id)).toEqual([]);
   });
 
+  it("R10/R11 F1 a principal deleted after the page was issued can't finish Back: no resume, no result", async () => {
+    const email = "r11-deleted@example.test";
+    const jar = new Jar();
+    const page = await outcomePage(RES, jar, email, { state: "s-deleted" });
+    const sub = (await principalOf(email))!;
+    // The page and its bound context were issued; now the principal goes, while the Redis session and context stay.
+    for (const table of ["identities", "client_admissions", "connection_requests", "connections", "passkeys"])
+      await db.query(`DELETE FROM ${table} WHERE principal_id = $1`, [sub]);
+    await db.query("DELETE FROM principals WHERE id = $1", [sub]);
+    expect(await store.principal(sub)).toBeNull();
+    expect(await sessions().get(jar.get("identity_auth")!)).not.toBeNull();
+    expect(await new RedisEphemeral(redis).peek(`interaction-denial:${page.uid}`)).not.toBeNull();
+
+    // Back with the real CSRF and cookies: refused, no navigating page to the resume URL.
+    const res = await post(page.path, jar, { csrf: page.csrf });
+    expect(res.status).toBe(403);
+    expect(res.headers.get("location")).toBeNull();
+    const html = await res.text();
+    expect(refreshOf(html)).toBeUndefined();
+    expect(html).not.toContain("/auth/");
+    // No interaction result was written, and the context was not used up.
+    const interaction = await oidc.Interaction.find(page.uid);
+    expect(interaction).toBeDefined();
+    expect(interaction!.result).toBeUndefined();
+    expect(await new RedisEphemeral(redis).peek(`interaction-denial:${page.uid}`)).not.toBeNull();
+    // The interaction now treats the browser as signed out: the ordinary sign-in.
+    const again = await get(`/interaction/${page.uid}`, jar);
+    expect(again.headers.get("location")).toBe(`/login?uid=${page.uid}`);
+  });
+
   it("R10 a session whose principal is gone gets the ordinary sign-in, and its outcome page sends it there", async () => {
     const jar = new Jar();
     jar.set("identity_auth", (await sessions().create("00000000-0000-4000-8000-000000000000")).token);

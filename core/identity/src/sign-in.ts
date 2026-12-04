@@ -1185,7 +1185,10 @@ export function createSignIn(d: SignInDeps): SignIn {
 
   async function backFromDenied(ctx: HttpContext, uid: string, clientId: string): Promise<{ app: string } | null> {
     const form = await readForm(ctx);
-    const current = await currentSession(ctx);
+    // The session AND its principal, read now (R11 F1): a session whose principal was deleted since the page was
+    // issued is no session. Existence only: Back is not re-decided, so a suspended principal or one whose access
+    // changed still cancels its own interaction.
+    const current = await requireSession(ctx);
     // CSRF first: a forged POST must not use up a valid context.
     if (!form || !current || !sameToken(form.get("csrf"), current.session.csrf)) {
       deniedRefused(ctx, uid, 403);
