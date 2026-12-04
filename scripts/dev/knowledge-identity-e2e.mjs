@@ -23,12 +23,29 @@
  *   2. The same identity restarted with Knowledge's client on `restricted` admission: the @restricted specs (K3, and
  *      the returning-session and cross-tab denial returns).
  *
+ * P5 (#463), opt-in: with KIE2E_TESTORA_DIR set to a checkout of AliSafari-IT/asafarim-platform whose Testora is
+ * already built (`pnpm --filter testora build`, standalone), the SAME identity also gets Testora's client, and a third
+ * phase runs Testora's real production server next to Knowledge for the two-app specs (@two-app): one account and SSO
+ * across both, app-specific authorization, and logout across both. Testora gets its own database (kie2e_testora,
+ * migrated with its own migrations) and its own Redis db (13). Without KIE2E_TESTORA_DIR nothing about Testora runs and
+ * the @two-app specs are not selected (they are never skipped inside a run that selected them).
+ *
  *   pnpm e2e:knowledge-identity [--skip-build] [-- <playwright args>]
+ *   KIE2E_TESTORA_DIR=/path/to/asafarim-platform pnpm e2e:knowledge-identity …   (adds phase 3, the two-app specs)
  *   KIE2E_ADMIN_URL=… KIE2E_REDIS_URL=… pnpm e2e:knowledge-identity …   (dedicated servers, e.g. CI's services)
  */
 import { spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { chmodSync, createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
@@ -46,11 +63,21 @@ import {
 } from "./kie2e-services.mjs";
 import { startMailSink } from "./mail-sink.mjs";
 
-export const PORTS = { identity: 4310, coreApi: 4320, knowledge: 4340, smtp: 4325, mail: 4326, adminCallback: 4399 };
+export const PORTS = {
+  identity: 4310,
+  coreApi: 4320,
+  knowledge: 4340,
+  testora: 4350,
+  smtp: 4325,
+  mail: 4326,
+  adminCallback: 4399,
+};
 export const ISSUER = `http://localhost:${PORTS.identity}`;
 export const KNOWLEDGE_URL = `http://localhost:${PORTS.knowledge}`;
+export const TESTORA_URL = `http://localhost:${PORTS.testora}`;
 export const ADMIN_EMAIL = "kie2e-admin@e2e.test";
-export const REDIS_DB = { identity: 11, knowledge: 12 };
+export const REDIS_DB = { identity: 11, knowledge: 12, testora: 13 };
+const TESTORA_DATABASE = "kie2e_testora";
 const DATABASES = ["kie2e_core", "kie2e_identity", "app_knowledge"];
 const ROLES = ["kie2e_core_api", "kie2e_identity", "app_knowledge"];
 
@@ -59,10 +86,23 @@ const secret = (bytes = 32) => randomBytes(bytes).toString("base64url");
 
 export { checkLoopback };
 
-/** One identity clients file: Knowledge (confidential, like QA) on `admission`, and the console client the specs use. */
-export function clientsFile(admission) {
+/**
+ * One identity clients file: Knowledge (confidential, like QA) on `admission`, the console client the specs use, and,
+ * with `testora`, Testora's client (confidential, with its back-channel logout route, as registered in production).
+ */
+export function clientsFile(admission, { testora = false } = {}) {
+  const testoraClient = {
+    client_id: "testora",
+    primary_domain: "localhost",
+    redirect_uris: [`${TESTORA_URL}/api/auth/callback/asafarim`],
+    post_logout_redirect_uris: [`${TESTORA_URL}/`],
+    backchannel_logout_uri: `${TESTORA_URL}/api/auth/backchannel-logout`,
+    client_secret_env: "IDENTITY_CLIENT_SECRET_TESTORA",
+    admission,
+  };
   return {
     clients: [
+      ...(testora ? [testoraClient] : []),
       {
         client_id: "knowledge",
         primary_domain: "localhost",
@@ -164,6 +204,51 @@ async function adminCall(token, method, route, body) {
   return out;
 }
 
+/**
+ * Testora's REAL production server (its standalone build from KIE2E_TESTORA_DIR) as an OIDC client of this identity:
+ * its own database, migrated with its own migrations, and its own Redis db for the shared session runtime.
+ */
+async function startTestora({ adminUrl, redisUrl, clientSecret, dir, server }) {
+  const admin = new pg.Client({ connectionString: adminUrl });
+  await admin.connect();
+  await admin.query(`DROP DATABASE IF EXISTS ${TESTORA_DATABASE} WITH (FORCE)`);
+  await admin.query(`CREATE DATABASE ${TESTORA_DATABASE}`);
+  await admin.end();
+  const databaseUrl = (() => {
+    const u = new URL(adminUrl);
+    u.pathname = `/${TESTORA_DATABASE}`;
+    return u.href;
+  })();
+  const appDir = path.join(dir, "apps/testora");
+  const migrate = spawnSync(path.join(appDir, "node_modules/.bin/tsx"), ["src/db/migrate.ts"], {
+    cwd: appDir,
+    env: { ...process.env, TESTORA_DATABASE_URL: databaseUrl },
+    stdio: "inherit",
+  });
+  if (migrate.status !== 0) throw new Error("Testora's migrations failed");
+  const authSecret = secret();
+  start("testora", process.execPath, [server], {
+    cwd: path.dirname(server),
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      PORT: String(PORTS.testora),
+      HOSTNAME: "127.0.0.1",
+      TESTORA_DATABASE_URL: databaseUrl,
+      TESTORA_SECRET: secret(),
+      TESTORA_OIDC_ISSUER: ISSUER,
+      TESTORA_OIDC_CLIENT_SECRET: clientSecret,
+      TESTORA_AUTH_SECRET: authSecret,
+      AUTH_SECRET: authSecret,
+      AUTH_URL: TESTORA_URL,
+      NEXTAUTH_URL: TESTORA_URL,
+      TESTORA_SESSION_REDIS_URL: `${redisUrl}/${REDIS_DB.testora}`,
+    },
+  });
+  await waitFor(`${TESTORA_URL}/api/auth/csrf`);
+  console.log(`${green("✔")} Testora is up at ${TESTORA_URL} (its own database and Redis db ${REDIS_DB.testora})`);
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   const sep = argv.indexOf("--");
@@ -184,6 +269,13 @@ async function main() {
   rmSync(LOG_DIR, { recursive: true, force: true });
 
   const image = process.env.KIE2E_IDENTITY_IMAGE || "";
+  const testoraDir = process.env.KIE2E_TESTORA_DIR ? path.resolve(process.env.KIE2E_TESTORA_DIR) : "";
+  const testoraServer = testoraDir && path.join(testoraDir, "apps/testora/.next/standalone/apps/testora/server.js");
+  if (testoraDir && !existsSync(testoraServer)) {
+    await releaseRun();
+    console.error(red(`\nknowledge-identity e2e refused to start: no Testora build at ${testoraServer}`));
+    process.exit(1);
+  }
 
   // Servers the harness owns for this run (scripts/dev/kie2e-services.mjs), before anything is dropped or flushed.
   // `releases` run at the end in order: the run locks first, then the harness's own servers are stopped and removed.
@@ -227,6 +319,7 @@ async function main() {
   const clientsPath = path.join(work, "clients.json");
   const passwords = { kie2e_core_api: secret(), kie2e_identity: secret() };
   const clientSecret = secret();
+  const testoraClientSecret = secret();
   const pgHost = new URL(adminUrl);
 
   const coreJwk = generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" });
@@ -249,6 +342,7 @@ async function main() {
     IDENTITY_HOME_URL: `${KNOWLEDGE_URL}/`,
     IDENTITY_CLIENTS_FILE: image ? "/etc/identity/clients.json" : clientsPath,
     IDENTITY_CLIENT_SECRET_KNOWLEDGE: clientSecret,
+    ...(testoraDir ? { IDENTITY_CLIENT_SECRET_TESTORA: testoraClientSecret } : {}),
     IDENTITY_REDIS_URL: `${redisUrl}/${REDIS_DB.identity}`,
     IDENTITY_DATABASE_URL: identityDbUrl,
     IDENTITY_OTP_SECRET: secret(36),
@@ -280,7 +374,10 @@ async function main() {
 
   let identity;
   const startIdentity = async (admission) => {
-    writeFileSync(clientsPath, `${JSON.stringify(clientsFile(admission), null, 2)}\n`);
+    writeFileSync(
+      clientsPath,
+      `${JSON.stringify(clientsFile(admission, { testora: Boolean(testoraDir) }), null, 2)}\n`,
+    );
     // The image runs as its own `node` user: it must be able to read the mounted file (no secret in it: the client
     // secret is named by client_secret_env and passed as an environment variable).
     if (image) {
@@ -389,6 +486,7 @@ async function main() {
       KIE2E_IDENTITY_DATABASE_URL: identityDbUrl,
       KIE2E_KNOWLEDGE_DATABASE_URL: knowledgeDbUrl,
       KIE2E_REDIS_URL: redisUrl,
+      ...(testoraDir ? { KIE2E_TESTORA_URL: TESTORA_URL } : {}),
     };
     // Async: the mail sink runs in THIS process, so the event loop must stay free while the specs run.
     const playwright = (phase, grep) =>
@@ -418,13 +516,28 @@ async function main() {
       });
 
     console.log(bold("\nPhase 1: Knowledge on public admission"));
-    const first = await playwright("public", ["--grep-invert", "@restricted"]);
+    const first = await playwright("public", ["--grep-invert", "@restricted|@two-app"]);
 
     console.log(bold("\nPhase 2: the same identity, Knowledge on restricted admission"));
     await stopIdentity();
     await startIdentity("restricted");
     const second = await playwright("restricted", ["--grep", "@restricted"]);
     exitCode = first || second;
+
+    if (testoraDir) {
+      console.log(bold("\nPhase 3: Knowledge and Testora on one identity (both clients public), the two-app specs"));
+      await stopIdentity();
+      await startIdentity("public");
+      await startTestora({
+        adminUrl,
+        redisUrl,
+        clientSecret: testoraClientSecret,
+        dir: testoraDir,
+        server: testoraServer,
+      });
+      const third = await playwright("two-app", ["--grep", "@two-app"]);
+      exitCode = exitCode || third;
+    }
     console.log(
       exitCode === 0 ? green(bold("\nknowledge-identity e2e: OK")) : red(bold("\nknowledge-identity e2e: FAILED")),
     );

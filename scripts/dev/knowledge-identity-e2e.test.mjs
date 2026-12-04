@@ -2,7 +2,7 @@
 // so it must refuse every non-loopback URL, and its identity clients file must carry no secret value.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkLoopback, clientsFile, ISSUER, KNOWLEDGE_URL, REDIS_DB } from "./knowledge-identity-e2e.mjs";
+import { checkLoopback, clientsFile, ISSUER, KNOWLEDGE_URL, REDIS_DB, TESTORA_URL } from "./knowledge-identity-e2e.mjs";
 
 test("loopback URLs are accepted", () => {
   for (const url of [
@@ -72,4 +72,20 @@ test("a dev-stack-shaped Postgres (its app_knowledge, core, accounts) is refused
   const { decidePostgres } = await import("./kie2e-services.mjs");
   const verdict = decidePostgres(["postgres", "template0", "template1", "core", "os_accounts", "app_knowledge"]);
   assert.equal(verdict.decision, "refuse");
+});
+
+test("P5 (#463): Testora's client only when asked for, confidential by env var, with its back-channel route", () => {
+  assert.equal(
+    clientsFile("public").clients.some((c) => c.client_id === "testora"),
+    false,
+  );
+  const file = clientsFile("public", { testora: true });
+  const testora = file.clients.find((c) => c.client_id === "testora");
+  assert.equal(testora.client_secret_env, "IDENTITY_CLIENT_SECRET_TESTORA");
+  assert.deepEqual(testora.redirect_uris, [`${TESTORA_URL}/api/auth/callback/asafarim`]);
+  assert.equal(testora.backchannel_logout_uri, `${TESTORA_URL}/api/auth/backchannel-logout`);
+  assert.ok(!/client_secret"\s*:/.test(JSON.stringify(file)));
+  for (const u of [...testora.redirect_uris, testora.backchannel_logout_uri]) checkLoopback("testora", u);
+  // Its sessions are in their own Redis db, apart from identity's and Knowledge's.
+  assert.equal(new Set([REDIS_DB.identity, REDIS_DB.knowledge, REDIS_DB.testora]).size, 3);
 });
