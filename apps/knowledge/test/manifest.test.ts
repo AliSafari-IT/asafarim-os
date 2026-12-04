@@ -68,7 +68,7 @@ describe("knowledge manifest", () => {
     expect(author.grants.some((g) => g.endsWith(".any"))).toBe(false);
   });
 
-  it("has a public launcher tile at learn.asafarim.site, after Flow, in the generated registry (#374)", () => {
+  it("has a public launcher tile at asafarim.dev, after Flow, in the generated registry (#374)", () => {
     // core-api's launcher and `platform sync` both build the switcher from launcherEntries.
     const [tile] = launcherEntries([manifest]);
     expect(tile).toEqual({
@@ -77,14 +77,14 @@ describe("knowledge manifest", () => {
       description: expect.stringContaining("articles"),
       glyph: "KN",
       color: "#0e7490",
-      meta: "learn.asafarim.site",
+      meta: "asafarim.dev",
       status: "active",
       // Public: published articles are for everyone, so every signed-in person sees the tile.
       access: "public",
       requiresAccountToUse: true,
       order: 40,
     });
-    expect(manifest.domains?.primary).toBe("learn.asafarim.site");
+    expect(manifest.domains?.primary).toBe("asafarim.dev");
     const keys = registry.apps.map((a) => a.key);
     expect(keys.filter((k) => k === "knowledge")).toHaveLength(1);
     expect(keys.indexOf("knowledge")).toBeGreaterThan(keys.indexOf("flow"));

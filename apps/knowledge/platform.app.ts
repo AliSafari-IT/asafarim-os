@@ -15,7 +15,7 @@ export default defineApp({
   // Live since #361. The dev gateway is generated from this; production routes it through
   // sites/asafarim-os-knowledge.caddy.
   domains: {
-    primary: "learn.asafarim.site",
+    primary: "asafarim.dev",
   },
   runtime: {
     image: "knowledge",
@@ -156,7 +156,7 @@ export default defineApp({
     status: "active",
     launcher: {
       description: "Technical articles and learning from ASafariM: read what has been published, write in the studio.",
-      meta: "learn.asafarim.site",
+      meta: "asafarim.dev",
       // Public: published articles are for everyone, so every signed-in person sees the tile. The studio
       // still needs knowledge.author or knowledge.editor.
       access: "public",

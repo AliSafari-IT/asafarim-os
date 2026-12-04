@@ -110,7 +110,7 @@ Through the dev gateway: <http://knowledge.localhost:8080>. The address `learn.a
 
 | Where                           | Trusted origins                     | Set by                                                                          |
 | ------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------- |
-| Production                      | `https://learn.asafarim.site`       | the manifest (no variable)                                                      |
+| Production                      | `https://asafarim.dev`              | the manifest (no variable)                                                      |
 | QA                              | `https://learn.qa.asafarim.site`    | `KNOWLEDGE_PUBLIC_ORIGIN`, `deploy/compose.qa.yml`                              |
 | `pnpm dev`, directly            | `http://localhost:4140` (canonical) | `KNOWLEDGE_PUBLIC_ORIGIN` in `.dev/app.env`                                     |
 | `pnpm dev`, through the gateway | `http://knowledge.localhost:8080`   | `KNOWLEDGE_DEV_SIGNIN_ORIGINS` in `.dev/app.env`, ignored by a production build |

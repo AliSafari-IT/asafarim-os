@@ -6,7 +6,7 @@ import { etagOf, excerpt, feedAlternates, matchesEtag, renderFeed, xmlEscape, ty
 
 const item = (over: Partial<FeedItem> = {}): FeedItem => ({
   title: "Building AI-Powered Web Apps",
-  url: "https://learn.asafarim.site/articles/ai-apps",
+  url: "https://asafarim.dev/articles/ai-apps",
   summary: "From concept to deployment.",
   publishedAt: new Date("2026-11-26T09:00:00Z"),
   author: "Sara Janssens",
@@ -16,8 +16,8 @@ const item = (over: Partial<FeedItem> = {}): FeedItem => ({
 
 const feed = (items: FeedItem[]) =>
   renderFeed({
-    selfUrl: "https://learn.asafarim.site/feed.xml",
-    siteUrl: "https://learn.asafarim.site/",
+    selfUrl: "https://asafarim.dev/feed.xml",
+    siteUrl: "https://asafarim.dev/",
     title: "ASafariM Knowledge",
     description: "Write, learn, and share technical knowledge.",
     items,
@@ -68,22 +68,20 @@ describe("xmlEscape", () => {
 
 describe("the feed", () => {
   it("is well-formed RSS 2.0 with the channel and item fields in place", () => {
-    const doc = parse(feed([item(), item({ title: "Second", url: "https://learn.asafarim.site/articles/second" })]));
+    const doc = parse(feed([item(), item({ title: "Second", url: "https://asafarim.dev/articles/second" })]));
     const rss = doc.documentElement;
     expect(rss.tagName).toBe("rss");
     expect(rss.getAttribute("version")).toBe("2.0");
     const channel = rss.getElementsByTagName("channel")[0]!;
     const text = (parent: Element, name: string) => parent.getElementsByTagName(name)[0]?.textContent;
     expect(text(channel, "title")).toBe("ASafariM Knowledge");
-    expect(text(channel, "link")).toBe("https://learn.asafarim.site/");
+    expect(text(channel, "link")).toBe("https://asafarim.dev/");
     expect(text(channel, "language")).toBe("en");
-    expect(channel.getElementsByTagName("atom:link")[0]!.getAttribute("href")).toBe(
-      "https://learn.asafarim.site/feed.xml",
-    );
+    expect(channel.getElementsByTagName("atom:link")[0]!.getAttribute("href")).toBe("https://asafarim.dev/feed.xml");
     const items = [...channel.getElementsByTagName("item")];
     expect(items).toHaveLength(2);
     expect(text(items[0]!, "title")).toBe("Building AI-Powered Web Apps");
-    expect(text(items[0]!, "link")).toBe("https://learn.asafarim.site/articles/ai-apps");
+    expect(text(items[0]!, "link")).toBe("https://asafarim.dev/articles/ai-apps");
     expect(items[0]!.getElementsByTagName("guid")[0]!.getAttribute("isPermaLink")).toBe("true");
     expect(text(items[0]!, "pubDate")).toBe("Thu, 26 Nov 2026 09:00:00 GMT");
     expect(text(items[0]!, "dc:creator")).toBe("Sara Janssens");

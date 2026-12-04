@@ -24,7 +24,7 @@ export interface KnowledgeSession {
 function makeOidc() {
   // One runtime for sign-in, sessions and back-channel logout: same store, prefix (central-auth:knowledge) and client.
   const central = asafarimCentralAuth({
-    // The app's own address (KNOWLEDGE_PUBLIC_ORIGIN, else learn.asafarim.site), so a QA copy's sessions stay on QA.
+    // The app's own address (KNOWLEDGE_PUBLIC_ORIGIN, else the manifest's asafarim.dev), so a QA copy's sessions stay on QA.
     // This is the session runtime's OIDC client; Auth.js's own sign-in derives its redirect_uri from the request.
     origin: publicOrigin(),
     issuer,
