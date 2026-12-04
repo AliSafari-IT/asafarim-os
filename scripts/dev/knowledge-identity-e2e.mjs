@@ -35,6 +35,7 @@ import pg from "pg";
 import { bold, green, red, waitFor } from "./infra.mjs";
 import { ROOT } from "./keys.mjs";
 import {
+  acquireRunLock,
   checkLoopback,
   checkPortsFree,
   claimPostgres,
@@ -121,7 +122,7 @@ async function resetDatabases(adminUrl, passwords) {
 const children = new Set();
 // Every service's full output also goes to a file next to the Playwright results (CI uploads them), so a failure
 // can be read without rerunning with KIE2E_VERBOSE. Synthetic people and throwaway keys only.
-const LOG_DIR = path.join(ROOT, "apps/knowledge/test-results/identity-logs");
+const LOG_DIR = process.env.KIE2E_LOG_DIR || path.join(ROOT, "apps/knowledge/test-results/identity-logs");
 function start(name, command, args, { cwd = ROOT, env = process.env } = {}) {
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
   mkdirSync(LOG_DIR, { recursive: true });
@@ -169,6 +170,17 @@ async function main() {
   const own = sep < 0 ? argv : argv.slice(0, sep);
   const playwrightArgs = sep < 0 ? [] : argv.slice(sep + 1);
   const skipBuild = own.includes("--skip-build");
+  // The host-wide run lock FIRST (AUTH-P2-R14): until it is ours, nothing is deleted, built or started, so a second
+  // invocation cannot touch a running one's logs, ports, build, results or container.
+  const runId = `${process.pid}-${randomBytes(4).toString("hex")}`;
+  let releaseRun;
+  try {
+    releaseRun = await acquireRunLock();
+  } catch (err) {
+    console.error(red(`\nknowledge-identity e2e refused to start: ${err.message}`));
+    process.exit(1);
+  }
+  const container = `kie2e-identity-${runId}`;
   rmSync(LOG_DIR, { recursive: true, force: true });
 
   const image = process.env.KIE2E_IDENTITY_IMAGE || "";
@@ -200,12 +212,13 @@ async function main() {
       redisUrl = own.url;
     }
     releases.unshift(await claimPostgres(adminUrl));
-    releases.unshift(await claimRedis(redisUrl, `kie2e-${process.pid}-${Date.now()}`));
+    releases.unshift(await claimRedis(redisUrl, `kie2e-${runId}`));
     console.log(
       `${green("✔")} Postgres and Redis are the harness's own (${process.env.KIE2E_ADMIN_URL ? "claimed" : "started"} / ${process.env.KIE2E_REDIS_URL ? "claimed" : "started"} for this run)`,
     );
   } catch (err) {
     await release();
+    await releaseRun();
     console.error(red(`\nknowledge-identity e2e refused to start: ${err.message}`));
     process.exit(1);
   }
@@ -283,7 +296,7 @@ async function main() {
           "run",
           "--rm",
           "--name",
-          "kie2e-identity",
+          container,
           "--network",
           "host",
           "--read-only",
@@ -307,7 +320,7 @@ async function main() {
     );
   };
   const stopIdentity = async () => {
-    if (image) spawnSync("docker", ["stop", "kie2e-identity"], { stdio: "ignore" });
+    if (image) spawnSync("docker", ["stop", container], { stdio: "ignore" });
     await stop(identity);
   };
 
@@ -418,11 +431,12 @@ async function main() {
   } catch (err) {
     console.error(red(`\nknowledge-identity e2e setup FAILED: ${err.stack ?? err.message}`));
   } finally {
-    if (image) spawnSync("docker", ["stop", "kie2e-identity"], { stdio: "ignore" });
+    if (image) spawnSync("docker", ["stop", container], { stdio: "ignore" });
     for (const c of [...children]) await stop(c);
     await mail?.close();
     rmSync(work, { recursive: true, force: true });
     await release();
+    await releaseRun();
   }
   process.exit(exitCode);
 }

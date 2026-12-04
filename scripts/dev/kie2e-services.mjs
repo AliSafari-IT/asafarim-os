@@ -325,3 +325,34 @@ export async function startOwnRedis() {
   await waitPort(port);
   return { url: `redis://127.0.0.1:${port}`, stop: () => stopChild(child) };
 }
+
+// ---- One harness run per host ----
+
+/**
+ * The host-wide run lock is a listening socket on a fixed loopback port, held for the whole run: binding is atomic,
+ * only one process can hold it, and the kernel releases it if the process dies (no stale lock to judge). The fixed
+ * service ports, the build output, the results folder and the identity container are shared per host, so this is
+ * taken before the harness deletes, builds or starts anything.
+ */
+export const RUN_LOCK_PORT = Number(process.env.KIE2E_LOCK_PORT || 4309);
+
+/** Take the run lock; resolves with release(), or rejects (nothing else done) if another run holds it. */
+export function acquireRunLock(port = RUN_LOCK_PORT) {
+  return new Promise((resolve, reject) => {
+    const srv = createServer((socket) => socket.end("knowledge-identity e2e run lock\n"));
+    srv.once("error", (e) =>
+      reject(
+        e.code === "EADDRINUSE"
+          ? new Error(
+              `another knowledge-identity e2e run holds the run lock (port ${port}). Refusing to start: nothing was ` +
+                "deleted, built or started.",
+            )
+          : e,
+      ),
+    );
+    srv.listen({ port, host: "127.0.0.1", exclusive: true }, () => {
+      srv.unref();
+      resolve(() => new Promise((done) => srv.close(() => done())));
+    });
+  });
+}

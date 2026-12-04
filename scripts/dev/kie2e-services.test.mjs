@@ -168,3 +168,92 @@ test("a fixed port already in use (another run, a dev server) refuses the start"
   }
   await checkPortsFree({ identity: port });
 });
+
+// AUTH-P2-R14: one harness run per host, decided before anything is deleted, built or started.
+describe("the host-wide run lock", () => {
+  test("a second taker is refused while the first holds it; release frees it", async () => {
+    const { acquireRunLock } = await import("./kie2e-services.mjs");
+    const port = await freePort();
+    const release = await acquireRunLock(port);
+    await assert.rejects(acquireRunLock(port), /another knowledge-identity e2e run holds the run lock/);
+    await release();
+    const again = await acquireRunLock(port);
+    await again();
+  });
+
+  test("a holder that dies leaves no stale lock", async () => {
+    const { spawn } = await import("node:child_process");
+    const { acquireRunLock } = await import("./kie2e-services.mjs");
+    const port = await freePort();
+    const child = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const { acquireRunLock } = await import(${JSON.stringify(new URL("./kie2e-services.mjs", import.meta.url).href)});
+         await acquireRunLock(${port}); console.log("held"); setInterval(() => {}, 1000);`,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    await new Promise((resolve) => child.stdout.once("data", resolve));
+    await assert.rejects(acquireRunLock(port), /holds the run lock/);
+    await new Promise((resolve) => {
+      child.once("exit", resolve);
+      child.kill("SIGKILL");
+    });
+    const release = await acquireRunLock(port);
+    await release();
+  });
+
+  test("a second real invocation, overlapping a first that has bound nothing yet, refuses and leaves its logs", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    const { acquireRunLock } = await import("./kie2e-services.mjs");
+    const port = await freePort();
+    // The "first run": it holds the lock and has written its logs, but has not bound a single service port yet.
+    const releaseFirst = await acquireRunLock(port);
+    const logs = mkdtempSync(path.join(tmpdir(), "kie2e-logs-"));
+    const sentinel = path.join(logs, "identity.log");
+    writeFileSync(sentinel, "the first run's log\n");
+    try {
+      const second = spawnSync(process.execPath, [new URL("./knowledge-identity-e2e.mjs", import.meta.url).pathname], {
+        env: { ...process.env, KIE2E_LOCK_PORT: String(port), KIE2E_LOG_DIR: logs },
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      assert.equal(second.status, 1, second.stderr + second.stdout);
+      assert.match(second.stderr, /refused to start: another knowledge-identity e2e run holds the run lock/);
+      assert.doesNotMatch(second.stdout, /✔|Resetting|is up/);
+      assert.equal(readFileSync(sentinel, "utf8"), "the first run's log\n");
+      assert.ok(existsSync(logs));
+    } finally {
+      await releaseFirst();
+      rmSync(logs, { recursive: true, force: true });
+    }
+  });
+
+  test("the harness takes the lock before it deletes, builds or starts anything, and stops only its own container", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./knowledge-identity-e2e.mjs", import.meta.url), "utf8");
+    const main = source.slice(source.indexOf("async function main()"));
+    const lock = main.indexOf("await acquireRunLock()");
+    assert.ok(lock > 0);
+    for (const later of [
+      "rmSync(LOG_DIR",
+      "mkdtempSync(",
+      "checkPortsFree(",
+      "startOwnPostgres(",
+      "startOwnRedis(",
+      "resetDatabases(",
+      "startMailSink(",
+      '"build"',
+      'start("',
+    ])
+      assert.ok(main.indexOf(later) > lock, `${later} before the run lock`);
+    assert.ok(!/"kie2e-identity"/.test(source), "a fixed container name shared by every run");
+    assert.match(source, /docker", \["stop", container\]/);
+    assert.match(source, /const container = `kie2e-identity-\$\{runId\}`/);
+  });
+});
