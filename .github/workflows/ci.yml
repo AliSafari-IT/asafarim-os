@@ -642,8 +642,9 @@ jobs:
     env:
       KIE2E_IDENTITY_IMAGE: kie2e-identity:ci
       KIE2E_REQUIRE_TESTORA: "1"
-      # asafarim-platform PR #995 (#994): Testora on @asafarim/auth-runtime. Move only to a reviewed commit.
-      TWO_APP_PLATFORM_REF: 8b41dd7076d7cef8e890da66925243d987ff0cf1
+      # asafarim-platform PR #995 (#994) after main (#998) was merged in: Testora on @asafarim/auth-runtime.
+      # Move only to a reviewed commit.
+      TWO_APP_PLATFORM_REF: c428a5cffa48768065f959a96c5b6b24439c3f5a
     steps:
       - uses: actions/checkout@v7
         with:
