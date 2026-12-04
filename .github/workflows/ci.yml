@@ -573,3 +573,60 @@ jobs:
             apps/knowledge/test-results/
             apps/knowledge/playwright-report/
           if-no-files-found: ignore
+
+  # P2d (AUTH-P2-R12 handoff; K1-K10 of AUTH-P2-R01 § 5): Knowledge's production build against a REAL identity and
+  # core-api, in a browser. Identity runs from the image built from THIS commit's core/identity/Dockerfile, in local
+  # mode with email codes to a loopback mail sink; synthetic people only (@e2e.test). Postgres and Redis are the
+  # harness's own throwaway instances (it never drops or flushes a server it does not own). Phase 1 runs Knowledge's
+  # client on public admission, phase 2 restarts identity with it on restricted admission (@restricted specs).
+  knowledge-identity-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # No service containers: the harness starts its OWN throwaway Postgres (the runner's PostgreSQL binaries) and
+    # Redis on free ports and removes them afterwards (AUTH-P2-R13 P1, scripts/dev/kie2e-services.mjs).
+    env:
+      KIE2E_IDENTITY_IMAGE: kie2e-identity:ci
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install redis-server (the harness runs its own)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends redis-server
+
+      # The isolation and concurrency regressions, on throwaway servers of their own; here they may not skip.
+      - name: Harness isolation regressions
+        run: node --test scripts/dev/kie2e-services.test.mjs
+        env:
+          KIE2E_REQUIRE_SERVICES: "1"
+
+      - name: Build the identity image from this commit
+        run: docker build -f core/identity/Dockerfile -t kie2e-identity:ci .
+
+      - name: Install the browser
+        run: pnpm --filter @asafarim/knowledge exec playwright install --with-deps chromium
+
+      # core-api runs from source here but imports built workspace packages (dist/).
+      - name: Build Knowledge, core-api's dependencies and their workspace dependencies
+        run: pnpm exec turbo run build --filter=@asafarim/knowledge --filter=@asafarim/core-api... --output-logs=errors-only
+
+      - name: Knowledge with real identity and core-api, end to end
+        run: pnpm e2e:knowledge-identity --skip-build
+
+      - name: Upload the Playwright reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: knowledge-identity-e2e
+          path: |
+            apps/knowledge/test-results/identity-*/
+            apps/knowledge/playwright-report/identity-*/
+          if-no-files-found: ignore
