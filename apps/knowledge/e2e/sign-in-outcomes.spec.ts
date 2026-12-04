@@ -61,8 +61,8 @@ test.describe("sign-in outcomes", () => {
     const callbackCookie = async () => (await request.storageState()).cookies.find((c) => c.name === CALLBACK_COOKIE);
 
     // 1. Start a sign-in as signInAction does (Auth.js's POST /signin/<provider> with the requested callbackUrl).
-    //    (A forged base is covered by the unit tests: with AUTH_URL set, next-auth fixes the request's origin, and a
-    //    forged X-Forwarded-Host meets the separately tracked forwardedOrigin/NextRequest 500 first.)
+    //    (A forged base is covered by the unit tests and by e2e/forwarded-origin.spec.ts, on a second server without
+    //    AUTH_URL: with it set, next-auth fixes the request's origin.)
     const { csrfToken } = (await (await request.get("/api/auth/csrf")).json()) as { csrfToken: string };
     const start = await request.post("/api/auth/signin/asafarim", {
       form: { csrfToken, callbackUrl: back },

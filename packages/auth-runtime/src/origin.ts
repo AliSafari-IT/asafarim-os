@@ -15,8 +15,16 @@ const FORWARDED_HOST = /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?$/;
  * It honours `x-forwarded-host` / `x-forwarded-proto` only when they look like a host and a
  * scheme, and only the same way `trustHost: true` already does for sign-in: the gateway
  * sets them, and an app is never exposed except through it (ADR 0001 §7).
+ *
+ * `rebuild` makes the new request when the origin differs (a request already on the visitor's origin is returned as
+ * is). The default is a plain `Request` with the same method, headers, body and signal. A framework whose handlers need
+ * their own request class passes its own, at its own boundary: Next.js apps pass
+ * `(url, request) => new NextRequest(url, request)`, because next-auth reads `request.nextUrl` whenever AUTH_URL or
+ * NEXTAUTH_URL is set (#455). This module never imports a framework.
  */
-export function withForwardedOrigin(request: Request): Request {
+export function withForwardedOrigin(request: Request): Request;
+export function withForwardedOrigin<R extends Request>(request: R, rebuild: RebuildRequest<R>): R;
+export function withForwardedOrigin(request: Request, rebuild: RebuildRequest<Request> = plainRequest): Request {
   const host = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
   const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
   if (!host || !FORWARDED_HOST.test(host)) return request;
@@ -27,6 +35,14 @@ export function withForwardedOrigin(request: Request): Request {
   url.hostname = hostname;
   url.port = port;
   if (url.href === request.url) return request;
+  return rebuild(url, request);
+}
+
+/** Builds the request on the visitor's origin: `url` is that origin plus the original path and query. */
+export type RebuildRequest<R extends Request> = (url: URL, request: R) => R;
+
+/** The default {@link RebuildRequest}: a plain `Request` carrying the method, headers, body, redirect mode and signal. */
+function plainRequest(url: URL, request: Request): Request {
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   return new Request(url, {
     method: request.method,
@@ -74,7 +90,23 @@ export function endSessionUrl(opts: {
   return url.href;
 }
 
-/** Wrap an Auth.js route handler (`handlers.GET` / `handlers.POST`) so it sees the visitor's origin. */
-export function forwardedOrigin<R extends Request, T>(handler: (request: R) => T): (request: R) => T {
-  return (request) => handler(withForwardedOrigin(request) as R);
+/**
+ * Wrap an Auth.js route handler (`handlers.GET` / `handlers.POST`) so it sees the visitor's origin.
+ *
+ * Pass `rebuild` when the handler needs its own request class; a Next.js route must, because without it a request whose
+ * forwarded origin differs reaches next-auth as a plain `Request`, and next-auth answers 500 when AUTH_URL or
+ * NEXTAUTH_URL is set (#455):
+ *
+ *   // NextRequest from Next.js's server module, imported by the app (this package never does)
+ *   const visitor = (url: URL, request: NextRequest) => new NextRequest(url, request);
+ *   export const GET = forwardedOrigin(handlers.GET, visitor);
+ *   export const POST = forwardedOrigin(handlers.POST, visitor);
+ *
+ * Without `rebuild` the behaviour is unchanged (a plain `Request`, typed as the handler's own for compatibility).
+ */
+export function forwardedOrigin<R extends Request, T>(
+  handler: (request: R) => T,
+  rebuild?: RebuildRequest<R>,
+): (request: R) => T {
+  return (request) => handler(rebuild ? withForwardedOrigin(request, rebuild) : (withForwardedOrigin(request) as R));
 }

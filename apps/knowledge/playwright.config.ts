@@ -12,6 +12,8 @@ const url = new URL(ADMIN_URL);
 url.pathname = "/knowledge_e2e";
 export const E2E_DATABASE_URL = url.toString();
 const PORT = Number(process.env.KNOWLEDGE_E2E_PORT ?? 4141);
+// #455: the same build again, WITHOUT AUTH_URL, so the auth routes are exercised both ways (e2e/forwarded-origin.spec.ts).
+export const NO_AUTH_URL_PORT = Number(process.env.KNOWLEDGE_E2E_NO_AUTH_URL_PORT ?? 4142);
 
 export default defineConfig({
   testDir: "./e2e",
@@ -50,6 +52,20 @@ export default defineConfig({
         // set theirs. Sign-in return URLs are pinned to it (P2c, R07).
         KNOWLEDGE_PUBLIC_ORIGIN: `http://localhost:${PORT}`,
         // Likes and comments on lessons are on (lib/engagement.ts).
+        ENGAGEMENT_SALT: "knowledge-e2e-only-engagement-salt",
+      },
+    },
+    {
+      command: `next start --port ${NO_AUTH_URL_PORT}`,
+      url: `http://localhost:${NO_AUTH_URL_PORT}/health/live`,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      env: {
+        DATABASE_URL: E2E_DATABASE_URL,
+        OIDC_ISSUER: "http://localhost:4198",
+        AUTH_SESSION_REDIS_URL: process.env.KNOWLEDGE_E2E_REDIS_URL ?? "redis://localhost:6379/10",
+        AUTH_SECRET: "knowledge-e2e-only-not-a-secret",
+        KNOWLEDGE_PUBLIC_ORIGIN: `http://localhost:${NO_AUTH_URL_PORT}`,
         ENGAGEMENT_SALT: "knowledge-e2e-only-engagement-salt",
       },
     },

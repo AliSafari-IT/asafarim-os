@@ -13,6 +13,7 @@ import {
   asafarimAuthConfig,
   IDENTITY_SESSION_SECONDS,
   SESSION_COOKIE_NAME,
+  forwardedOrigin,
   withForwardedOrigin,
 } from "../src/authjs.ts";
 import { createNodeAuth } from "../src/node.ts";
@@ -261,6 +262,59 @@ describe("contract: forwarded host handling", () => {
         bad,
       ).toBe("http://localhost:4100/x");
     }
+  });
+
+  it("#455: `rebuild` makes the request on the visitor's origin, so a framework keeps its own request class", async () => {
+    // A stand-in for a framework subclass (Next.js's NextRequest has `nextUrl`); the module itself imports no framework.
+    class FrameworkRequest extends Request {
+      readonly nextUrl: URL;
+      constructor(input: URL | string, init?: RequestInit | Request) {
+        super(input, init);
+        this.nextUrl = new URL(this.url);
+      }
+    }
+    const rebuild = vi.fn((url: URL, request: FrameworkRequest) => new FrameworkRequest(url, request));
+    const post = new FrameworkRequest("http://localhost:4100/api/auth/signin/asafarim?x=1", {
+      method: "POST",
+      headers: {
+        "x-forwarded-host": "learn.asafarim.site",
+        "x-forwarded-proto": "https",
+        "content-type": "text/plain",
+      },
+      body: "csrfToken=t",
+    });
+    const out = withForwardedOrigin(post, rebuild);
+    expect(out).toBeInstanceOf(FrameworkRequest);
+    expect(out.nextUrl.href).toBe("https://learn.asafarim.site/api/auth/signin/asafarim?x=1");
+    expect(out.method).toBe("POST");
+    expect(out.headers.get("content-type")).toBe("text/plain");
+    expect(await out.text()).toBe("csrfToken=t");
+    expect(rebuild).toHaveBeenCalledTimes(1);
+    expect(rebuild.mock.calls[0]![0].href).toBe("https://learn.asafarim.site/api/auth/signin/asafarim?x=1");
+
+    // Not called when nothing changes: the same origin, no forwarded host, or a malformed one.
+    rebuild.mockClear();
+    const cases: Record<string, string>[] = [
+      { "x-forwarded-host": "localhost:4100" },
+      {},
+      { "x-forwarded-host": "evil.example/x" },
+    ];
+    for (const h of cases) {
+      const r = new FrameworkRequest("http://localhost:4100/x", { headers: h });
+      expect(withForwardedOrigin(r, rebuild)).toBe(r);
+    }
+    expect(rebuild).not.toHaveBeenCalled();
+
+    // forwardedOrigin passes it through; without it, the default stays a plain Request (unchanged behaviour).
+    const seen: Request[] = [];
+    const handler = (r: FrameworkRequest) => (seen.push(r), "ok");
+    const differing = () =>
+      new FrameworkRequest("http://localhost:4100/x", { headers: { "x-forwarded-host": "learn.asafarim.site" } });
+    forwardedOrigin(handler, rebuild)(differing());
+    forwardedOrigin(handler)(differing());
+    expect(seen[0]).toBeInstanceOf(FrameworkRequest);
+    expect(seen[1]).not.toBeInstanceOf(FrameworkRequest);
+    expect(seen.map((r) => r.url)).toEqual(["http://learn.asafarim.site/x", "http://learn.asafarim.site/x"]);
   });
 
   it("node: forwarded headers are ignored altogether; every URL comes from configuration", async () => {

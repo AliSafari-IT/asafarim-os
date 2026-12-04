@@ -68,7 +68,7 @@ afterAll(() => rmSync(out, { recursive: true, force: true }));
 describe("packaging: the built package", () => {
   it("is private at 0.1.0 with no registry or publish configuration (publishing is S3)", () => {
     expect(manifest.name).toBe("@asafarim/auth-runtime");
-    expect(manifest.version).toBe("0.3.0");
+    expect(manifest.version).toBe("0.3.1");
     expect(manifest.private).toBe(true);
     expect(manifest.publishConfig).toBeUndefined();
     expect(manifest.scripts.publish).toBeUndefined();
