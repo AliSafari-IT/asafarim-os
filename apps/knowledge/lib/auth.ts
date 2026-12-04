@@ -23,7 +23,10 @@ const nextAuth = NextAuth({
   ...central.config,
   // P2c (AUTH-P2-R01 § 4): any sign-in error (a refused or cancelled sign-in, a missing or mismatched state, a
   // replayed callback) lands on Knowledge's own page, which shows generic copy and never reads the query.
-  pages: { error: "/auth/denied" },
+  // P2 closeout (AUTH-P2-R13 option A): a provider refusal with a VALID state is Auth.js's OAuthCallbackError, whose
+  // kind is "signIn", so it goes to `pages.signIn`, not `pages.error`. Knowledge's own sign-in page shows the same
+  // generic copy for it (only whether `error` is present, never its value), so no refusal reaches Auth.js's page.
+  pages: { signIn: "/auth/sign-in", error: "/auth/denied" },
   // Only a validated path, on the request's origin when it is a configured one (Auth.js's redirect_uri, and so the
   // session cookie, follow the request), else on publicOrigin(); keeps Auth.js's own stored callback URL, so the
   // return path survives the round trip through identity. Local dev and gateway origins: lib/site.ts signInOrigins.
