@@ -40,6 +40,10 @@
  * on its own platform database (kie2e_platform, every Prisma migration applied, one synthetic platform user with a
  * password) with the `testora` link client enabled, turns on Testora's legacy link against it, and then runs the
  * @hub-link specs (T5). Without KIE2E_HUB_DIR nothing about Hub runs and @hub-link is not selected.
+ * KIE2E_REQUIRE_HUB=1 (CI) refuses to start without KIE2E_HUB_DIR and a Hub build, so T5 can never be silently omitted.
+ * T5 always runs against this harness's OWN loopback Hub (HUB_URL below); it cannot target a deployed Hub, and its
+ * fixtures drop and recreate databases, so never point it at staging or production. Staging T5 is a separate,
+ * manual procedure: apps/knowledge/e2e-identity/README-t05-staging.md.
  *   KIE2E_ADMIN_URL=… KIE2E_REDIS_URL=… pnpm e2e:knowledge-identity …   (dedicated servers, e.g. CI's services)
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -357,6 +361,11 @@ async function main() {
     process.exit(1);
   }
   const hubDir = process.env.KIE2E_HUB_DIR ? path.resolve(process.env.KIE2E_HUB_DIR) : "";
+  if (process.env.KIE2E_REQUIRE_HUB === "1" && !hubDir) {
+    await releaseRun();
+    console.error(red("\nknowledge-identity e2e refused to start: T5 is required but KIE2E_HUB_DIR is not set"));
+    process.exit(1);
+  }
   if (hubDir && (!testoraDir || !existsSync(path.join(hubDir, "apps/hub/.next/BUILD_ID")))) {
     await releaseRun();
     console.error(
