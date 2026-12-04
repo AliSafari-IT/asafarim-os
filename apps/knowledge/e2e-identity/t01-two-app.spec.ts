@@ -20,11 +20,12 @@ import {
   subjectOf,
 } from "./harness";
 
-const TESTORA = (() => {
+/** Read when a two-app spec runs, never at import: Playwright loads this file in every phase, also where it is not selected. */
+function testoraUrl(): string {
   const v = process.env.KIE2E_TESTORA_URL;
   if (!v) throw new Error("KIE2E_TESTORA_URL is not set: the two-app specs run in phase 3 with KIE2E_TESTORA_DIR");
   return v;
-})();
+}
 const TESTORA_COOKIE = "__Host-asafarim.session-token.testora";
 const TESTORA_REDIS_DB = 13;
 
@@ -40,8 +41,8 @@ async function sessionAt(page: Page, origin: string): Promise<{ user?: { id?: st
 
 /** Start Testora's sign-in; with a live identity session it returns signed in without asking for anything. */
 async function enterTestora(page: Page, path = "/") {
-  await page.goto(`${TESTORA}/sign-in?callbackUrl=${encodeURIComponent(path)}`);
-  await page.waitForURL((u) => u.origin === TESTORA && !u.pathname.startsWith("/api/auth"), { timeout: 30_000 });
+  await page.goto(`${testoraUrl()}/sign-in?callbackUrl=${encodeURIComponent(path)}`);
+  await page.waitForURL((u) => u.origin === testoraUrl() && !u.pathname.startsWith("/api/auth"), { timeout: 30_000 });
 }
 
 test("T1 @two-app one account, SSO into the second app: same subject, no second sign-in, a session in each app's own store", async ({
@@ -60,7 +61,7 @@ test("T1 @two-app one account, SSO into the second app: same subject, no second 
   expect(seen.some((u) => u.startsWith(`${ISSUER()}/login`))).toBe(false);
 
   const k = await sessionAt(page, KNOWLEDGE);
-  const t = await sessionAt(page, TESTORA);
+  const t = await sessionAt(page, testoraUrl());
   expect(k?.user?.id).toBe(sub);
   expect(t?.user?.id).toBe(sub);
   // One account: one principal for this address, never a second one created by the second app.
@@ -69,7 +70,7 @@ test("T1 @two-app one account, SSO into the second app: same subject, no second 
   ]);
   expect(principals.rows[0].n).toBe(1);
   // Each app keeps its own session: Testora's cookie and runtime store, separate from Knowledge's.
-  expect((await page.context().cookies(TESTORA)).some((c) => c.name === TESTORA_COOKIE)).toBe(true);
+  expect((await page.context().cookies(testoraUrl())).some((c) => c.name === TESTORA_COOKIE)).toBe(true);
   const testoraKeys = (await redis(TESTORA_REDIS_DB, "KEYS", "central-auth:testora:*")) as string[];
   expect(testoraKeys.length).toBeGreaterThan(0);
 });
@@ -81,18 +82,18 @@ test("T2 @two-app app-specific authorization: a fresh account has no Testora rol
   const email = person("t2");
   await signInAtKnowledge(page, email);
   await enterTestora(page);
-  const t = await sessionAt(page, TESTORA);
+  const t = await sessionAt(page, testoraUrl());
   expect(t?.user?.roles).toEqual([]);
 
   // Signed in, but not a tester: Testora's own rule refuses a run, whatever the other app allows.
-  const run = await page.request.post(`${TESTORA}/api/run`, {
+  const run = await page.request.post(`${testoraUrl()}/api/run`, {
     data: {},
     headers: { "content-type": "application/json" },
   });
   expect(run.status()).toBe(403);
 
   // No session at all (a fresh request context, no cookies): a protected API is refused, not served.
-  const anonymous = await request.get(`${TESTORA}/api/projects`, { maxRedirects: 0 });
+  const anonymous = await request.get(`${testoraUrl()}/api/projects`, { maxRedirects: 0 });
   expect([401, 302, 307]).toContain(anonymous.status());
   expect(anonymous.status()).not.toBe(200);
 });
@@ -104,7 +105,7 @@ test("T3 @two-app logout at identity ends both apps: Knowledge at its next check
   const email = person("t3");
   await signInAtKnowledge(page, email);
   await enterTestora(page);
-  expect((await sessionAt(page, TESTORA))?.user?.id).toBeTruthy();
+  expect((await sessionAt(page, testoraUrl()))?.user?.id).toBeTruthy();
   expect((await sessionAt(page, KNOWLEDGE))?.user?.id).toBeTruthy();
 
   // RP-initiated logout from Knowledge's client, confirmed on identity's page.
@@ -122,14 +123,14 @@ test("T3 @two-app logout at identity ends both apps: Knowledge at its next check
   // in Testora). Delivered notices are covered by the runtime's own real-provider tests, not by this spec.
   const loggedOutAt = Date.now();
   await expect
-    .poll(async () => (await sessionAt(page, TESTORA))?.user ?? null, { timeout: 75_000, intervals: [2_000] })
+    .poll(async () => (await sessionAt(page, testoraUrl()))?.user ?? null, { timeout: 75_000, intervals: [2_000] })
     .toBeNull();
   expect(Date.now() - loggedOutAt).toBeLessThanOrEqual(62_000 + 4_000);
 
   // Testora again: identity asks who you are (no silent re-entry after a global logout).
-  await page.goto(`${TESTORA}/sign-in?callbackUrl=%2F`);
+  await page.goto(`${testoraUrl()}/sign-in?callbackUrl=%2F`);
   await page.waitForURL((u) => u.href.startsWith(`${ISSUER()}/login`), { timeout: 30_000 });
   await enterEmailAndCode(page, email);
-  await page.waitForURL((u) => u.origin === TESTORA && !u.pathname.startsWith("/api/auth"), { timeout: 30_000 });
-  expect((await sessionAt(page, TESTORA))?.user?.id).toBe(await subjectOf(email));
+  await page.waitForURL((u) => u.origin === testoraUrl() && !u.pathname.startsWith("/api/auth"), { timeout: 30_000 });
+  expect((await sessionAt(page, testoraUrl()))?.user?.id).toBe(await subjectOf(email));
 });
