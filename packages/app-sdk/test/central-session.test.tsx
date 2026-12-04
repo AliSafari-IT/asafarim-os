@@ -93,3 +93,23 @@ it("reloads a page that shows an ended session only once the server agrees; neve
     marker.remove();
   }
 });
+
+it("autoSignIn={false} (an app's outcome page) records the tab's attempt instead of signing in", async () => {
+  central = { signedIn: true, sessionKey: "central-1" };
+  await act(async () =>
+    root.render(<CentralSession issuer="https://id.example.test" clientId="app" signIn={signIn} autoSignIn={false} />),
+  );
+  await focus();
+  expect(signIn).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem("asafarim-sso:app")).toBe("central-1");
+  // The next page in the tab may sign in automatically, but this central session was already tried: no attempt.
+  await act(async () =>
+    root.render(<CentralSession issuer="https://id.example.test" clientId="app" signIn={signIn} />),
+  );
+  await focus();
+  expect(signIn).not.toHaveBeenCalled();
+  // A new central session is a new attempt, as before.
+  central.sessionKey = "central-2";
+  await focus();
+  expect(signIn).toHaveBeenCalledTimes(1);
+});

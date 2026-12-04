@@ -34,6 +34,17 @@ export function safeReturnPath(value: unknown, fallback = "/"): string {
   return value;
 }
 
+/**
+ * The return path a sign-in page may continue to, from Auth.js's `callbackUrl` query (`pages.signIn` gets an absolute
+ * URL there: `<origin>/<path>`). An absolute URL counts only on exactly one of the trusted origins (a plain prefix, as
+ * in {@link redirectWithin}); its path, like a bare path, must pass {@link safeReturnPath}. Anything else is `/`.
+ */
+export function signInReturnPath(value: unknown, trustedOrigins: readonly string[]): string {
+  if (typeof value !== "string") return "/";
+  const from = trustedOrigins.find((o) => value.startsWith(`${o}/`));
+  return safeReturnPath(from ? value.slice(from.length) : value);
+}
+
 /** The origin of an http(s) URL, or null. */
 function httpOrigin(value: string): string | null {
   try {
