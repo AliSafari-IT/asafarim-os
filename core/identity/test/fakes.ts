@@ -473,6 +473,18 @@ export class MemoryEphemeral implements Ephemeral {
     this.rows.delete(key);
     return v;
   }
+
+  async exchange(key: string, value: string) {
+    const v = this.rows.get(key) ?? null;
+    this.rows.set(key, value);
+    return v;
+  }
+
+  async putUnless(key: string, value: string, _ttl: number, unless: string) {
+    if (this.rows.get(key) === unless) return false;
+    this.rows.set(key, value);
+    return true;
+  }
 }
 
 export class CapturingMailer implements Mailer {

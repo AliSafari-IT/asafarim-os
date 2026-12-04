@@ -71,7 +71,15 @@ export interface Ephemeral {
   peek(key: string): Promise<string | null>;
   /** Returns and deletes the value in one step; null if it's gone or was never there. */
   take(key: string): Promise<string | null>;
+  /** Replaces the value (with a new lifetime) and returns the one it replaced, in one step; null if there was none. */
+  exchange(key: string, value: string, ttlSeconds: number): Promise<string | null>;
+  /** Stores the value unless the current one is exactly `unless`, in one step; false if it was left alone. */
+  putUnless(key: string, value: string, ttlSeconds: number, unless: string): Promise<boolean>;
 }
+
+const PUT_UNLESS = `if redis.call("GET", KEYS[1]) == ARGV[3] then return 0 end
+redis.call("SET", KEYS[1], ARGV[1], "EX", ARGV[2])
+return 1`;
 
 export class RedisEphemeral implements Ephemeral {
   private readonly client: Redis;
@@ -94,6 +102,14 @@ export class RedisEphemeral implements Ephemeral {
 
   async take(key: string): Promise<string | null> {
     return this.client.getdel(this.key(key));
+  }
+
+  async exchange(key: string, value: string, ttlSeconds: number): Promise<string | null> {
+    return (await this.client.call("SET", this.key(key), value, "EX", String(ttlSeconds), "GET")) as string | null;
+  }
+
+  async putUnless(key: string, value: string, ttlSeconds: number, unless: string): Promise<boolean> {
+    return (await this.client.eval(PUT_UNLESS, 1, this.key(key), value, String(ttlSeconds), unless)) === 1;
   }
 }
 

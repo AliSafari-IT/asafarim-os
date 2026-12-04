@@ -187,6 +187,13 @@ const clientKey = (uid: string) => `interaction-client:${uid}`;
 /** One denial context per interaction (two tabs are two interactions), as long as an interaction lives. */
 const denialKey = (uid: string) => `interaction-denial:${uid}`;
 const DENIAL_TTL_SECONDS = 600;
+/**
+ * What Back leaves in place of the context it used (#458 item 1): the interaction is finished, and nothing may issue
+ * it a new context (an interaction GET, a /denied reload) before or after the browser follows the resume URL. Kept
+ * longer than an interaction can live (provider ttl.Interaction is 600 s), so it outlasts the interaction.
+ */
+const DENIAL_CONSUMED = '{"consumed":true}';
+const DENIAL_CONSUMED_TTL_SECONDS = 3600;
 /** What a denial context holds: the principal, the client, and an HMAC of the session token (no proof material). */
 interface DenialContext {
   p: string;
@@ -310,9 +317,14 @@ export function createSignIn(d: SignInDeps): SignIn {
     }
   }
 
-  /** What a request form asks for: known app ids only, and a note without control characters. */
-  function requestDetails(form: URLSearchParams): RequestDetails {
+  /**
+   * What a request form asks for: known app ids only, and a note without control characters. `verifiedClient` is the
+   * one extra id an interaction's own form may carry (#458 item 3): the client the provider says this interaction is
+   * for, bound to its denial context, even when it has no configured name. Never an id taken from the form alone.
+   */
+  function requestDetails(form: URLSearchParams, verifiedClient?: string): RequestDetails {
     const known = new Set(apps.map((a) => a.id));
+    if (verifiedClient) known.add(verifiedClient);
     const picked = [...new Set(form.getAll("app"))].filter((id) => known.has(id)).slice(0, 20);
     const note = (form.get("note") ?? "")
       .replace(/\r\n?/g, "\n")
@@ -1117,6 +1129,13 @@ export function createSignIn(d: SignInDeps): SignIn {
   /** The requesting app's configured name, or a generic label: never the raw client id. */
   const displayName = (clientId: string) => apps.find((a) => a.id === clientId)?.name ?? msg().denied.genericApp;
 
+  /**
+   * The apps an interaction's outcome page offers: the named apps, plus the provider-verified client of this
+   * interaction under the generic label when it has no configured name (#458 item 3), so it can be asked for.
+   */
+  const interactionApps = (clientId: string): readonly AppLink[] =>
+    apps.some((a) => a.id === clientId) ? apps : [...apps, { id: clientId, name: displayName(clientId), href: "" }];
+
   async function interactionAccess(ctx: HttpContext, clientId: string | null): Promise<InteractionAccess> {
     const current = await currentSession(ctx);
     if (!current) return { kind: "none" };
@@ -1136,13 +1155,22 @@ export function createSignIn(d: SignInDeps): SignIn {
     const current = await currentSession(ctx);
     if (!current || !UID.test(uid)) return seeOther(ctx, `/interaction/${encodeURIComponent(uid)}`);
     const value: DenialContext = { p: current.session.principalId, c: clientId, s: sessionBinding(current.token) };
-    await d.ephemeral.put(denialKey(uid), JSON.stringify(value), DENIAL_TTL_SECONDS);
+    // Never over a consumed interaction (#458 item 1): one atomic step, so a GET racing Back cannot recreate it.
+    const issued = await d.ephemeral.putUnless(
+      denialKey(uid),
+      JSON.stringify(value),
+      DENIAL_TTL_SECONDS,
+      DENIAL_CONSUMED,
+    );
+    if (!issued) return deniedRefused(ctx, uid);
     seeOther(ctx, `/interaction/${uid}/denied`);
   }
 
   async function showDenied(ctx: HttpContext, uid: string, clientId: string) {
     const interaction = `/interaction/${uid}`;
     const current = await currentSession(ctx);
+    // Already finished by its Back: say so, never send it round to the interaction for a new context.
+    if ((await d.ephemeral.peek(denialKey(uid))) === DENIAL_CONSUMED) return deniedRefused(ctx, uid);
     const denial = await readDenial(uid);
     // No session, or no context of this session for this interaction and client: the interaction decides afresh.
     if (!current || !denial || !boundTo(denial.value, current, clientId)) return seeOther(ctx, interaction);
@@ -1162,7 +1190,7 @@ export function createSignIn(d: SignInDeps): SignIn {
         uid,
         app: displayName(clientId),
         clientId,
-        apps,
+        apps: interactionApps(clientId),
         pending: variant === "restricted" ? await d.store.pendingRequest(result.principal.id) : null,
         label: result.principal.label,
         methods: result.principal.methods,
@@ -1201,7 +1229,9 @@ export function createSignIn(d: SignInDeps): SignIn {
     }
     // Single use: only the request that takes this exact context goes on. Not re-decided: Back may cancel its own
     // interaction whatever an admin changed since.
-    if ((await d.ephemeral.take(denialKey(uid))) !== denial.raw) {
+    // The context is exchanged for the consumed marker in the same step (#458 item 1), not deleted: a later GET cannot
+    // issue a new one, so a second Back finds nothing to use.
+    if ((await d.ephemeral.exchange(denialKey(uid), DENIAL_CONSUMED, DENIAL_CONSUMED_TTL_SECONDS)) !== denial.raw) {
       deniedRefused(ctx, uid);
       return null;
     }
@@ -1216,7 +1246,7 @@ export function createSignIn(d: SignInDeps): SignIn {
     if (!form || !sameToken(form.get("csrf"), me.session.csrf)) return deniedRefused(ctx, uid, 403);
     const denial = await readDenial(uid);
     if (!denial || !boundTo(denial.value, me, clientId)) return deniedRefused(ctx, uid);
-    await fileRequest(ctx, me, { ...requestDetails(form), locale: currentLocale() });
+    await fileRequest(ctx, me, { ...requestDetails(form, clientId), locale: currentLocale() });
     // The outcome page shows the request (pending) or the suspension, from the server's state.
     seeOther(ctx, `/interaction/${uid}/denied`);
   }

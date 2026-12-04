@@ -338,11 +338,14 @@ function requestForm(opts: {
   submit: string;
   /** Where the form posts: /login/request, or an interaction's own request route (deniedPage). */
   action?: string;
-  /** Checked when there is no pending request yet: the app the person was refused at. */
+  /**
+   * Always checked: the app the person was refused at, together with any apps already requested (#458 item 2), so
+   * updating a pending request for another app does not drop the one refused now.
+   */
   preselect?: string;
 }): string {
   const t = msg().request;
-  const asked = new Set(opts.pending?.apps ?? (opts.preselect ? [opts.preselect] : []));
+  const asked = new Set([...(opts.pending?.apps ?? []), ...(opts.preselect ? [opts.preselect] : [])]);
   const picks = opts.apps.length
     ? `<fieldset class="pick"><legend>${escapeHtml(t.which)}</legend>${opts.apps
         .map(
@@ -522,7 +525,7 @@ export function deniedPage(opts: {
     body = pending
       ? `<p class="notice" role="status">${escapeHtml(m.notConnected.already)} ${escapeHtml(m.notConnected.review)}</p>
 ${pendingStatus(pending, apps)}
-<details class="more"><summary>${escapeHtml(m.account.changeRequest)}</summary>${requestForm({ csrf: opts.csrf, apps, pending, submit: m.request.update, action: `${base}/request` })}</details>`
+<details class="more"><summary>${escapeHtml(m.account.changeRequest)}</summary>${requestForm({ csrf: opts.csrf, apps, pending, submit: m.request.update, action: `${base}/request`, preselect: opts.clientId })}</details>`
       : `<p>${escapeHtml(t.restrictedText(opts.app))}</p>
 ${requestForm({ csrf: opts.csrf, apps, pending: null, submit: m.request.send, action: `${base}/request`, preselect: opts.clientId })}`;
   }
