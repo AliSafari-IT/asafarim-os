@@ -685,7 +685,10 @@ jobs:
           BUILD_STANDALONE: "true"
         run: |
           pnpm install --frozen-lockfile
-          pnpm exec turbo run build --filter=testora --output-logs=errors-only
+          # Testora's workspace dependencies through turbo; Testora itself with pnpm, as its Dockerfile does: turbo's
+          # strict env mode does not pass BUILD_STANDALONE through, and without it there is no standalone server.
+          pnpm exec turbo run build --filter=testora^... --output-logs=errors-only
+          pnpm --filter testora build
           test -f apps/testora/.next/standalone/apps/testora/server.js
 
       - name: Knowledge and Testora on one real identity (phase 3, the two-app specs)
@@ -701,5 +704,6 @@ jobs:
           path: |
             apps/knowledge/test-results/identity-*/
             apps/knowledge/playwright-report/identity-*/
-          if-no-files-found: error
+          # warn: a run that reached the harness always leaves reports; an earlier failure already fails the job.
+          if-no-files-found: warn
           retention-days: 30
