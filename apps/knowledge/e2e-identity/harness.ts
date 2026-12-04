@@ -203,11 +203,15 @@ export async function adminIdToken(page: Page, request: APIRequestContext): Prom
     nonce: randomBytes(8).toString("hex"),
   }))
     authorize.searchParams.set(k, v);
+  // Nothing serves the callback: the code is read from the browser's request for it, which is made whether or not
+  // it loads (route interception alone missed this navigation with CI's Chromium, which then showed an error page).
   let code = "";
-  await page.route(`${callback}*`, async (route) => {
-    code = new URL(route.request().url()).searchParams.get("code") ?? "";
-    await route.fulfill({ status: 200, body: "ok" });
-  });
+  const seen = (url: string) => {
+    if (url.startsWith(callback)) code ||= new URL(url).searchParams.get("code") ?? "";
+  };
+  page.on("request", (r) => seen(r.url()));
+  page.on("framenavigated", (f) => seen(f.url()));
+  await page.route(`${callback}**`, (route) => route.fulfill({ status: 200, body: "ok" }));
   await page.goto(authorize.href);
   await enterEmailAndCode(page, env("KIE2E_ADMIN_EMAIL"));
   await expect
