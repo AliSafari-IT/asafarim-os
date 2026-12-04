@@ -56,8 +56,8 @@ export default async function Image({ params }: { params: Promise<{ slug: string
       </div>
       <div style={{ display: "flex", fontSize, fontWeight: 800, lineHeight: 1.12, letterSpacing: -1 }}>{title}</div>
       <div style={{ display: "flex", justifyContent: "space-between", fontSize: 30, opacity: 0.9 }}>
-        <span>{article ? `By ${byline}` : "learn.asafarim.site"}</span>
-        <span>learn.asafarim.site</span>
+        <span>{article ? `By ${byline}` : "asafarim.dev"}</span>
+        <span>asafarim.dev</span>
       </div>
     </div>,
     { ...size },

@@ -9,7 +9,7 @@
 import manifest from "../platform.app";
 
 /** Only if the manifest declares no primary domain, which this app's always has. */
-const LAST_RESORT_HOST = "learn.asafarim.site";
+const LAST_RESORT_HOST = "asafarim.dev";
 
 export function publicOrigin(env: Record<string, string | undefined> = process.env): string {
   const override = env.KNOWLEDGE_PUBLIC_ORIGIN?.trim();

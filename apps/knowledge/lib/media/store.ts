@@ -27,7 +27,7 @@ export interface MediaStore {
 export interface S3Config extends Credentials {
   /** Where the server reaches the store (e.g. http://os-media:3900 in production). */
   endpoint: string;
-  /** Where browsers reach it for uploads (https://media.learn.asafarim.site); the endpoint when not set. */
+  /** Where browsers reach it for uploads (e.g. https://media.asafarim.dev); the endpoint when not set. */
   publicEndpoint: string;
   bucket: string;
 }

@@ -8,33 +8,33 @@ The production stack of ASafariM OS: the identity service and its own Redis, sin
 every green push to main ([Automatic deploy](#automatic-deploy)); identity's full deploy stays **by hand**. Nothing here
 holds a plaintext secret.
 
-| File                                 | What it is                                                                                                                                |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `deploy/compose.prod.yml`            | `identity`, `os-redis`, `os-site`, `os-docs`, `breinhap-site` and `igs-site`, compose project `asafarim-os`.                              |
-| `deploy/vps-deploy.sh`               | The deploy. Run it from the repository folder on the VPS.                                                                                 |
-| `deploy/redeploy.sh`                 | `pnpm redeploy`: redeploy the landing page and docs with the newest builds, with no shas to look up.                                      |
-| `deploy/ci-deploy.sh`                | The one command the Deploy workflow's SSH key may run (`deploy <sha>`), as a forced command. It hands over to `redeploy.sh <sha>`.        |
-| `.github/workflows/deploy.yml`       | The Deploy workflow: after CI passes on main, wait for the images, then `deploy <sha>` over SSH.                                          |
-| `deploy/lib/live-caddy.sh`           | `--site-only` before the edge cutover: install the site file for the Caddy that serves 443 today.                                         |
-| `deploy/lib/env-check.sh`            | The check that every variable is filled, by name, never by value.                                                                         |
-| `deploy/rollback.caddy`              | An empty site file: publishing it takes this stack's hosts off the edge.                                                                  |
-| `sites/asafarim-os.caddy`            | This stack's site file: `id.asafarim.site` → `os-identity:3000`, `asafarim.site` → `os-site:8080`, `docs.asafarim.site` → `os-docs:3000`. |
-| `sites/asafarim-os-site.caddy`       | The site-only file (`--site-only`): `asafarim.site` → `os-site:8080`, `docs.asafarim.site` → `os-docs:3000`, no `id.asafarim.site`.       |
-| `apps/docs/.env.production.age`      | `os-docs`'s secrets, encrypted (today `AUTH_SECRET` only). Decrypted on the VPS into `.env.docs` (mode 600, git-ignored).                 |
-| `sites/asafarim-os-flow.caddy`       | `flow.asafarim.site` → `os-flow:3000`. Appended to the full site file **only** by a deploy with Flow ([below](#flowasafarimsite)).        |
-| `apps/flow/.env.production.age`      | **Not committed yet.** `os-flow`'s secrets; committing it is what turns Flow on. Decrypted on the VPS into `.env.flow`.                   |
-| `sites/asafarim-os-knowledge.caddy`  | `learn.asafarim.site` → `os-knowledge:3000`. Appended **only** by a deploy with Knowledge ([below](#learnasafarimsite)).                  |
-| `sites/asafarim-os-analytics.caddy`  | `analytics.asafarim.site` → `os-analytics:3000`. Appended **only** by a deploy with analytics ([below](#analyticsasafarimsite)).          |
-| `deploy/compose.qa.yml`              | The QA stack: `learn.qa`, `id.qa` and `mail.qa.asafarim.site`, compose project `asafarim-os-qa` ([below](#learnqaasafarimsite)).          |
-| `deploy/qa-deploy.sh`                | Deploy the QA stack: secrets generated on the VPS on the first run, then the same images as production.                                   |
-| `deploy/analytics/`                  | `websites.json` (every website, fixed ids), `bootstrap.mjs` (run in `os-analytics` by the deploy), `new-env.mjs`.                         |
-| `apps/knowledge/.env.production.age` | **Not committed yet.** `os-knowledge`'s secrets; committing it is what turns Knowledge on. Decrypted into `.env.knowledge`.               |
-| `deploy/knowledge/new-env.mjs`       | Writes `apps/knowledge/.env.production` (and identity's `IDENTITY_CLIENT_SECRET_KNOWLEDGE`) with generated secrets.                       |
-| `deploy/flow/new-env.mjs`            | Writes `apps/flow/.env.production` (and identity's `IDENTITY_CLIENT_SECRET_FLOW`) with generated secrets.                                 |
-| `deploy/nats/nats.conf`              | `os-nats`'s config: the auth callout and core-api's one login, no anonymous way in ([below](#the-event-bus-os-nats)).                     |
-| `core/nats/.env.production.age`      | **Not committed yet.** `os-nats`'s two values; committing it is what turns the bus on. Decrypted on the VPS into `.env.nats`.             |
-| `deploy/nats/new-env.mjs`            | Writes `core/nats/.env.production` and core-api's side of the same login, with a generated key and password.                              |
-| `deploy/identity/clients.json`       | **Not in git.** The client config you put there (below).                                                                                  |
+| File                                 | What it is                                                                                                                                                                                                   |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `deploy/compose.prod.yml`            | `identity`, `os-redis`, `os-site`, `os-docs`, `breinhap-site` and `igs-site`, compose project `asafarim-os`.                                                                                                 |
+| `deploy/vps-deploy.sh`               | The deploy. Run it from the repository folder on the VPS.                                                                                                                                                    |
+| `deploy/redeploy.sh`                 | `pnpm redeploy`: redeploy the landing page and docs with the newest builds, with no shas to look up.                                                                                                         |
+| `deploy/ci-deploy.sh`                | The one command the Deploy workflow's SSH key may run (`deploy <sha>`), as a forced command. It hands over to `redeploy.sh <sha>`.                                                                           |
+| `.github/workflows/deploy.yml`       | The Deploy workflow: after CI passes on main, wait for the images, then `deploy <sha>` over SSH.                                                                                                             |
+| `deploy/lib/live-caddy.sh`           | `--site-only` before the edge cutover: install the site file for the Caddy that serves 443 today.                                                                                                            |
+| `deploy/lib/env-check.sh`            | The check that every variable is filled, by name, never by value.                                                                                                                                            |
+| `deploy/rollback.caddy`              | An empty site file: publishing it takes this stack's hosts off the edge.                                                                                                                                     |
+| `sites/asafarim-os.caddy`            | This stack's site file: `id.asafarim.site` → `os-identity:3000`, `asafarim.site` → `os-site:8080`, `docs.asafarim.site` → `os-docs:3000`.                                                                    |
+| `sites/asafarim-os-site.caddy`       | The site-only file (`--site-only`): `asafarim.site` → `os-site:8080`, `docs.asafarim.site` → `os-docs:3000`, no `id.asafarim.site`.                                                                          |
+| `apps/docs/.env.production.age`      | `os-docs`'s secrets, encrypted (today `AUTH_SECRET` only). Decrypted on the VPS into `.env.docs` (mode 600, git-ignored).                                                                                    |
+| `sites/asafarim-os-flow.caddy`       | `flow.asafarim.site` → `os-flow:3000`. Appended to the full site file **only** by a deploy with Flow ([below](#flowasafarimsite)).                                                                           |
+| `apps/flow/.env.production.age`      | **Not committed yet.** `os-flow`'s secrets; committing it is what turns Flow on. Decrypted on the VPS into `.env.flow`.                                                                                      |
+| `sites/asafarim-os-knowledge.caddy`  | `asafarim.dev` → `os-knowledge:3000`; `learn.asafarim.site` only redirects to it (#462). Appended **only** by a deploy with Knowledge ([below](#asafarimdev-asafarim-knowledge-formerly-learnasafarimsite)). |
+| `sites/asafarim-os-analytics.caddy`  | `analytics.asafarim.site` → `os-analytics:3000`. Appended **only** by a deploy with analytics ([below](#analyticsasafarimsite)).                                                                             |
+| `deploy/compose.qa.yml`              | The QA stack: `learn.qa`, `id.qa` and `mail.qa.asafarim.site`, compose project `asafarim-os-qa` ([below](#learnqaasafarimsite)).                                                                             |
+| `deploy/qa-deploy.sh`                | Deploy the QA stack: secrets generated on the VPS on the first run, then the same images as production.                                                                                                      |
+| `deploy/analytics/`                  | `websites.json` (every website, fixed ids), `bootstrap.mjs` (run in `os-analytics` by the deploy), `new-env.mjs`.                                                                                            |
+| `apps/knowledge/.env.production.age` | **Not committed yet.** `os-knowledge`'s secrets; committing it is what turns Knowledge on. Decrypted into `.env.knowledge`.                                                                                  |
+| `deploy/knowledge/new-env.mjs`       | Writes `apps/knowledge/.env.production` (and identity's `IDENTITY_CLIENT_SECRET_KNOWLEDGE`) with generated secrets.                                                                                          |
+| `deploy/flow/new-env.mjs`            | Writes `apps/flow/.env.production` (and identity's `IDENTITY_CLIENT_SECRET_FLOW`) with generated secrets.                                                                                                    |
+| `deploy/nats/nats.conf`              | `os-nats`'s config: the auth callout and core-api's one login, no anonymous way in ([below](#the-event-bus-os-nats)).                                                                                        |
+| `core/nats/.env.production.age`      | **Not committed yet.** `os-nats`'s two values; committing it is what turns the bus on. Decrypted on the VPS into `.env.nats`.                                                                                |
+| `deploy/nats/new-env.mjs`            | Writes `core/nats/.env.production` and core-api's side of the same login, with a generated key and password.                                                                                                 |
+| `deploy/identity/clients.json`       | **Not in git.** The client config you put there (below).                                                                                                                                                     |
 
 ## docs.asafarim.site
 
@@ -134,7 +134,7 @@ image" workflow (`apps/flow/Dockerfile`), which smoke-tests it before publishing
    Flow's database on `os-postgres` stays. To run an **earlier Flow image** instead, deploy by hand with that image's
    commit as `vps-deploy.sh`'s seventh sha.
 
-## learn.asafarim.site
+## asafarim.dev (ASafariM Knowledge; formerly learn.asafarim.site)
 
 `os-knowledge` runs ASafariM Knowledge (`apps/knowledge`, #354): published articles for everyone, and the studio for
 holders of `knowledge.author` / `knowledge.editor`. It is **off until `apps/knowledge/.env.production.age` is
@@ -182,6 +182,33 @@ knowledge`. It writes the one-time credential and database URL to `.env.core-api
    `learn.asafarim.site`), then
    `COMPOSE_PROFILES=core,knowledge IMAGE_TAG=rollback SITE_IMAGE_TAG=rollback DOCS_IMAGE_TAG=rollback CORE_API_IMAGE_TAG=rollback ADMIN_IMAGE_TAG=rollback FLOW_IMAGE_TAG=rollback KNOWLEDGE_IMAGE_TAG=rollback docker compose -p asafarim-os -f deploy/compose.prod.yml rm -sf os-knowledge`.
    The database on `os-postgres` stays.
+
+### Moving from learn.asafarim.site to asafarim.dev (#462)
+
+The commit that changes the manifest's `domains.primary` to `asafarim.dev` **is** the cutover: its automatic deploy
+publishes the `asafarim.dev` block and turns `learn.asafarim.site` into a redirect. Do not merge it before steps 1 to 3.
+The identity issuer (`id.asafarim.site`) and the passkey RP id do not change.
+
+1. **DNS and TLS.** `dig +short asafarim.dev` answers the same address as `dig +short asafarim.site`. Caddy gets the
+   certificate on the first request after the deploy. `learn.asafarim.site` keeps its record: it now only redirects.
+2. **Backups.** Confirm a fresh, restorable backup of Knowledge's database on `os-postgres` (the move changes no
+   rows: content, profiles and grants are keyed by identity subject, not by host).
+3. **The identity client.** On the VPS, in `deploy/identity/clients.json`, change the `knowledge` client in the same
+   change window, just before the merge: `primary_domain` to `asafarim.dev`, `redirect_uris` to
+   `["https://asafarim.dev/api/auth/callback/asafarim"]`, `post_logout_redirect_uris` to `["https://asafarim.dev/"]`,
+   and any `backchannel_logout_uri` to `https://asafarim.dev/api/auth/backchannel-logout`. Restart identity. identity
+   accepts ONE host per client (`core/identity/src/clients.ts`), so the old and new callbacks cannot both be
+   registered: a sign-in started on the old host in the minutes around the switch fails once and the person signs in
+   again. Media uploads: if `KNOWLEDGE_MEDIA_PUBLIC_ENDPOINT` (or the bucket's CORS) names the old host, change it in
+   `apps/knowledge/.env.production.age` in the same release.
+4. **Merge** this commit; the automatic deploy publishes the new site file.
+5. **Check:** `curl -fsS https://asafarim.dev/health/live`; `curl -sI https://learn.asafarim.site/articles/x` answers
+   301 to `https://asafarim.dev/articles/x`; `curl -sI 'https://learn.asafarim.site/api/auth/callback/asafarim?code=a&state=b'`
+   answers 302 to `https://asafarim.dev/auth/sign-in` with no query; sign in and out once on `asafarim.dev`.
+6. **What people notice:** everyone signs in once more (sessions are per host). Study marks and progress kept in the
+   browser's local storage are per origin and do **not** move to `asafarim.dev`.
+7. **Rollback:** revert this commit and restore the client entry from step 3 (both together). The database is not
+   touched in either direction; people sign in once more on the old host.
 
 ## learn.qa.asafarim.site
 
