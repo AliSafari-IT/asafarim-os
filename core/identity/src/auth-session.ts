@@ -67,6 +67,8 @@ export interface LoginFlow {
 /** Short-lived, single-use values (passkey challenges): stored, then taken exactly once. */
 export interface Ephemeral {
   put(key: string, value: string, ttlSeconds: number): Promise<void>;
+  /** Reads the value without taking it; null if it's gone or was never there. */
+  peek(key: string): Promise<string | null>;
   /** Returns and deletes the value in one step; null if it's gone or was never there. */
   take(key: string): Promise<string | null>;
 }
@@ -84,6 +86,10 @@ export class RedisEphemeral implements Ephemeral {
 
   async put(key: string, value: string, ttlSeconds: number): Promise<void> {
     await this.client.set(this.key(key), value, "EX", ttlSeconds);
+  }
+
+  async peek(key: string): Promise<string | null> {
+    return this.client.get(this.key(key));
   }
 
   async take(key: string): Promise<string | null> {

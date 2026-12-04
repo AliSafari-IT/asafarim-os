@@ -336,9 +336,13 @@ function requestForm(opts: {
   apps: readonly AppLink[];
   pending: PendingRequest | null;
   submit: string;
+  /** Where the form posts: /login/request, or an interaction's own request route (deniedPage). */
+  action?: string;
+  /** Checked when there is no pending request yet: the app the person was refused at. */
+  preselect?: string;
 }): string {
   const t = msg().request;
-  const asked = new Set(opts.pending?.apps ?? []);
+  const asked = new Set(opts.pending?.apps ?? (opts.preselect ? [opts.preselect] : []));
   const picks = opts.apps.length
     ? `<fieldset class="pick"><legend>${escapeHtml(t.which)}</legend>${opts.apps
         .map(
@@ -349,7 +353,7 @@ function requestForm(opts: {
         )
         .join("")}</fieldset>`
     : "";
-  return `<form method="post" action="/login/request">${csrfField(opts.csrf)}${picks}
+  return `<form method="post" action="${escapeHtml(opts.action ?? "/login/request")}">${csrfField(opts.csrf)}${picks}
 <label for="note">${escapeHtml(t.note)} <span class="small" style="font-weight:400">${escapeHtml(t.optional)}</span></label>
 <textarea id="note" name="note" maxlength="${NOTE_MAX}" placeholder="${escapeHtml(t.placeholder)}">${escapeHtml(opts.pending?.note ?? "")}</textarea>
 <button type="submit">${escapeHtml(opts.submit)}</button></form>`;
@@ -451,24 +455,81 @@ export function notConnectedPage(opts: {
   label?: string | null;
   methods?: readonly IdentityMethod[];
   error?: string;
+  /** A suspended person: the suspension, and no request form (AUTH-P2-R10). */
+  suspended?: boolean;
 }): string {
   const apps = opts.apps ?? [];
   const pending = typeof opts.pending === "object" ? opts.pending : null;
-  const isPending = Boolean(opts.pending);
+  const isPending = Boolean(opts.pending) && !opts.suspended;
   const m = msg();
   const t = m.notConnected;
   const who = opts.label ? `<p>${t.signedInAs(escapeHtml(opts.label))}</p>${methodChips(opts.methods ?? [])}` : "";
-  const body = isPending
-    ? `<h1>${escapeHtml(t.pendingTitle)}</h1>${progress(3)}
+  const title = opts.suspended ? m.denied.suspendedTitle : isPending ? t.pendingTitle : t.askTitle;
+  const body = opts.suspended
+    ? `<h1>${escapeHtml(title)}</h1>${err(opts.error)}<p>${escapeHtml(m.denied.suspendedRequest)}</p>`
+    : isPending
+      ? `<h1>${escapeHtml(t.pendingTitle)}</h1>${progress(3)}
 <p class="notice" role="status">${escapeHtml(opts.justRequested ? t.justSent : t.already)} ${escapeHtml(t.review)}</p>
 ${pending ? pendingStatus(pending, apps) : ""}
 ${pending ? `<details class="more"><summary>${escapeHtml(m.account.changeRequest)}</summary>${requestForm({ csrf: opts.csrf, apps, pending, submit: m.request.update })}</details>` : ""}`
-    : `<h1>${escapeHtml(t.askTitle)}</h1>${progress(2)}
+      : `<h1>${escapeHtml(t.askTitle)}</h1>${progress(2)}
 <p>${escapeHtml(t.askText)}</p>
 ${err(opts.error)}${requestForm({ csrf: opts.csrf, apps, pending: null, submit: m.request.send })}`;
   return page(
-    isPending ? t.pendingTitle : t.askTitle,
+    title,
     `${body}
+<div style="margin-top:20px;border-top:1px solid var(--line);padding-top:14px">${who}
+<form method="post" action="/logout">${csrfField(opts.csrf)}<button class="secondary" type="submit" style="margin-left:0">${escapeHtml(m.common.signOut)}</button></form></div>`,
+    { head: `${EXTRA_STYLE}<style>main>.card{max-width:560px}</style>` },
+  );
+}
+
+/**
+ * After a refusal at an app's sign-in (AUTH-P2-R10): why, in the words the server-side outcome allows, and a way back
+ * to the app that ends its sign-in with a bare `access_denied`. `variant` comes from the server's own decision; `app`
+ * from the server-side client record (escaped here). Suspended: no request form.
+ */
+export function deniedPage(opts: {
+  variant: "restricted" | "needs_verification" | "suspended";
+  csrf: string;
+  uid: string;
+  app: string;
+  /** The client id, preselected in the request form. */
+  clientId: string;
+  apps?: readonly AppLink[];
+  pending?: PendingRequest | null;
+  label?: string | null;
+  methods?: readonly IdentityMethod[];
+}): string {
+  const m = msg();
+  const t = m.denied;
+  const base = `/interaction/${encodeURIComponent(opts.uid)}`;
+  const who = opts.label
+    ? `<p>${m.notConnected.signedInAs(escapeHtml(opts.label))}</p>${methodChips(opts.methods ?? [])}`
+    : "";
+  let title: string;
+  let body: string;
+  if (opts.variant === "suspended") {
+    title = t.suspendedTitle;
+    body = `<p>${escapeHtml(t.suspendedText(opts.app))}</p>`;
+  } else if (opts.variant === "needs_verification") {
+    title = t.verifyTitle(opts.app);
+    body = `<p>${escapeHtml(t.verifyText(opts.app))}</p>`;
+  } else {
+    title = t.restrictedTitle(opts.app);
+    const apps = opts.apps ?? [];
+    const pending = opts.pending ?? null;
+    body = pending
+      ? `<p class="notice" role="status">${escapeHtml(m.notConnected.already)} ${escapeHtml(m.notConnected.review)}</p>
+${pendingStatus(pending, apps)}
+<details class="more"><summary>${escapeHtml(m.account.changeRequest)}</summary>${requestForm({ csrf: opts.csrf, apps, pending, submit: m.request.update, action: `${base}/request` })}</details>`
+      : `<p>${escapeHtml(t.restrictedText(opts.app))}</p>
+${requestForm({ csrf: opts.csrf, apps, pending: null, submit: m.request.send, action: `${base}/request`, preselect: opts.clientId })}`;
+  }
+  return page(
+    title,
+    `<h1>${escapeHtml(title)}</h1>${body}
+<form method="post" action="${escapeHtml(`${base}/denied`)}" data-testid="denied-back">${csrfField(opts.csrf)}<button type="submit">${escapeHtml(t.back(opts.app))}</button></form>
 <div style="margin-top:20px;border-top:1px solid var(--line);padding-top:14px">${who}
 <form method="post" action="/logout">${csrfField(opts.csrf)}<button class="secondary" type="submit" style="margin-left:0">${escapeHtml(m.common.signOut)}</button></form></div>`,
     { head: `${EXTRA_STYLE}<style>main>.card{max-width:560px}</style>` },

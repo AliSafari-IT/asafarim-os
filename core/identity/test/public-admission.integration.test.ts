@@ -56,6 +56,7 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
   let rpBase: string;
   let adminId: string;
   let jwks: ReturnType<typeof createLocalJWKSet>;
+  let oidc: ReturnType<typeof createProvider>;
   const mailer = new CapturingMailer();
   const google = new FakeGoogle();
   const sms = new CapturingSender();
@@ -76,6 +77,19 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
     }
     header() {
       return [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+    }
+    get(name: string) {
+      return this.cookies.get(name);
+    }
+    set(name: string, value: string | undefined) {
+      if (value === undefined) this.cookies.delete(name);
+      else this.cookies.set(name, value);
+    }
+    /** This browser's cookies as they are now (a second tab's view, or a copy for another browser). */
+    clone() {
+      const copy = new Jar();
+      for (const [k, v] of this.cookies) copy.set(k, v);
+      return copy;
     }
   }
 
@@ -179,6 +193,7 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
       log,
     });
     late.provider = provider;
+    oidc = provider;
     op.on("request", provider.callback());
   });
 
@@ -244,15 +259,27 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
     return u.href;
   }
 
-  /** Follow redirects until the callback, a login page, or a page that is not a redirect. */
-  async function follow(res: Response, jar: Jar) {
+  /**
+   * Follow redirects until the callback, a login page, or a page that is not a redirect. `url` is the page it
+   * stopped on; `deniedUrl` is set when that is an interaction's outcome page (AUTH-P2-R10).
+   */
+  async function follow(
+    res: Response,
+    jar: Jar,
+    from?: string,
+  ): Promise<{ res: Response; url?: string; callback?: URL; loginUrl?: string; deniedUrl?: string }> {
+    let url = from;
     for (let i = 0; i < 10; i++) {
       const loc = res.headers.get("location");
-      if (!loc || res.status < 300 || res.status > 399) return { res };
+      if (!loc || res.status < 300 || res.status > 399) {
+        const path = url ? new URL(url, issuer).pathname : "";
+        return { res, url, ...(/^\/interaction\/[\w-]+\/denied$/.test(path) ? { deniedUrl: path } : {}) };
+      }
       const next = new URL(loc, issuer);
-      if (next.href.startsWith(`${rpBase}/cb`)) return { res, callback: next };
+      if (next.href.startsWith(`${rpBase}/cb`)) return { res, url, callback: next };
       if (next.pathname === "/login" && next.searchParams.has("uid"))
-        return { res, loginUrl: next.pathname + next.search };
+        return { res, url, loginUrl: next.pathname + next.search };
+      url = next.href;
       res = await get(next.href, jar);
     }
     throw new Error("too many redirects");
@@ -279,18 +306,15 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
   /** From /auth through the code to the end. `callback` is set when the app got its code. */
   async function signInAt(client: string, email: string, jar: Jar, extra: Record<string, string> = {}) {
     const a = await authorize(client, jar, extra);
-    if (a.callback) return { ...a, callback: a.callback };
+    if (a.callback) return { ...a, callback: a.callback, next: undefined as string | undefined };
     expect(a.loginUrl, "expected the login page").toBeTruthy();
     const { res } = await codeSignIn(a.loginUrl!, email, jar);
-    if (res.status === 200) {
-      let location = refreshOf(await res.text())!;
-      for (let i = 0; i < 8 && !location.startsWith(`${rpBase}/cb`); i++) {
-        const step = await get(location, jar);
-        location = new URL(step.headers.get("location") ?? "/", issuer).href;
-      }
-      return { verifier: a.verifier, res, callback: new URL(location) as URL | undefined };
-    }
-    return { verifier: a.verifier, res, callback: undefined as URL | undefined };
+    // A proof for an app's sign-in continues by a page that navigates back to the interaction, admitted or not.
+    expect(res.status).toBe(200);
+    const next = refreshOf(await res.text())!;
+    expect(next).toMatch(/^\/interaction\/[\w-]+$/);
+    const end = await follow(await get(next, jar), jar, next);
+    return { ...end, verifier: a.verifier, next };
   }
 
   async function token(client: string, body: Record<string, string>) {
@@ -372,14 +396,15 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
     // A cold sign-in at the restricted app.
     const cold = await signInAt(RES, NEWBIE, jar);
     expect(cold.callback).toBeUndefined();
-    expect(cold.res.status).toBe(303);
-    expect(cold.res.headers.get("location")).toBe("/login");
-    expect(await (await get("/login", jar)).text()).toContain("Ask for access");
+    // Back to the app's interaction, which shows why (AUTH-P2-R10), not identity's generic access page.
+    expect(cold.deniedUrl).toBe(`${cold.next}/denied`);
+    expect(await cold.res.text()).toContain("No access to Restricted app yet");
     // Signed in to the public app first, then the restricted app: same answer, from the existing session.
     const jar2 = new Jar();
     expect((await signInAt(PUB, NEWBIE, jar2)).callback).toBeDefined();
     const again = await authorize(RES, jar2);
     expect(again.callback).toBeUndefined();
+    expect(again.deniedUrl).toBeDefined();
     expect(await admissionsOf(sub)).toEqual([PUB]);
     expect(await count("connection_requests", "status = 'pending'")).toBe(pendingBefore);
   });
@@ -390,6 +415,372 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
     expect(first.callback).toBeDefined();
     const second = await authorize(PUB, jar);
     expect(second.callback).toBeDefined();
+  });
+
+  // ---- a refused sign-in: the outcome page and Back to the app (AUTH-P2-R10) ------------------------
+
+  /** The app's outcome page in this browser: after a fresh code sign-in (`email`), or from its existing session. */
+  async function outcomePage(client: string, jar: Jar, email?: string, extra: Record<string, string> = {}) {
+    let page: Awaited<ReturnType<typeof follow>>;
+    if (email) {
+      const a = await authorize(client, jar, extra);
+      expect(a.loginUrl, "expected the login page").toBeTruthy();
+      const { res } = await codeSignIn(a.loginUrl!, email, jar);
+      // The same navigating page as an admitted proof (no redirect under form-action 'self'), to the interaction.
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-security-policy")).toContain("form-action 'none'");
+      const next = refreshOf(await res.text())!;
+      expect(next).toBe(
+        new URL(a.loginUrl!, issuer).searchParams.get("uid") &&
+          `/interaction/${new URL(a.loginUrl!, issuer).searchParams.get("uid")}`,
+      );
+      page = await follow(await get(next, jar), jar, next);
+    } else {
+      page = await authorize(client, jar, extra);
+    }
+    expect(page.callback, "no callback before Back").toBeUndefined();
+    expect(page.deniedUrl, "the outcome page").toBeDefined();
+    expect(page.res.status).toBe(200);
+    const html = await page.res.text();
+    const path = page.deniedUrl!;
+    return { path, uid: path.split("/")[2]!, html, csrf: csrfOf(html), res: page.res };
+  }
+
+  /**
+   * Back to the app: POST the outcome page's form. On success that answers with a page (not a redirect: the form's
+   * `form-action 'self'` would block the hop to the app) that navigates to oidc-provider's resume URL; follow it.
+   */
+  async function back(path: string, jar: Jar, csrf: string) {
+    const res = await post(path, jar, { csrf });
+    if (res.status !== 200) return { res };
+    return leave(res, jar);
+  }
+
+  /** The page Back answers with: no redirect, a script-free and form-free CSP, then on to the app's callback. */
+  async function leave(res: Response, jar: Jar) {
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.headers.get("content-security-policy")).toContain("form-action 'none'");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const href = refreshOf(await res.text())!;
+    expect(new URL(href).origin, "the resume URL is on the issuer").toBe(issuer);
+    expect(new URL(href).pathname).toMatch(/^\/auth\/[\w-]+$/);
+    return follow(await get(href, jar), jar);
+  }
+
+  /** What the app's callback received after Back: a bare access_denied with its own state and the issuer. */
+  function expectBareDenial(callback: URL | undefined, state = "st") {
+    expect(callback, "the app's registered callback").toBeDefined();
+    expect(`${callback!.origin}${callback!.pathname}`).toBe(`${rpBase}/cb`);
+    const q = callback!.searchParams;
+    expect(q.get("error")).toBe("access_denied");
+    expect(q.get("state")).toBe(state);
+    expect(q.get("iss")).toBe(issuer);
+    for (const k of ["error_description", "error_uri", "code", "id_token", "access_token"])
+      expect(q.has(k), k).toBe(false);
+  }
+
+  const sessions = () => new RedisAuthSessions(redis);
+  /** The words a page shows (tags removed): its language links repeat its own URL, query included, escaped. */
+  const visible = (html: string) => html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>|<[^>]*>/g, " ");
+  const pendingOf = (sub: string) => count("connection_requests", `principal_id = '${sub}' AND status = 'pending'`);
+
+  it("R10 restricted, fresh proof: why, the request form for this app, and Back ends the app's sign-in with a bare access_denied", async () => {
+    const email = "r10-restricted@example.test";
+    const jar = new Jar();
+    const page = await outcomePage(RES, jar, email, { state: "s-fresh" });
+    expect(page.html).toContain("No access to Restricted app yet");
+    expect(page.html).toContain(`action="/interaction/${page.uid}/request"`);
+    expect(page.html).toMatch(new RegExp(`name="app" value="${RES}" checked`));
+    expect(page.html).toContain(`action="/interaction/${page.uid}/denied"`);
+    expect(page.html).toContain('action="/logout"');
+    expect(page.res.headers.get("cache-control")).toBe("no-store");
+    expect(page.res.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(page.res.headers.get("content-security-policy")).toContain("default-src");
+    expect(page.html).toContain('<meta name="robots" content="noindex">');
+    // One audit row for the refusal, as before; nothing about the account in the page's URL.
+    const sub = (await principalOf(email))!;
+    expect(await count("audit_log", `event = 'login.not_authorized' AND principal_id = '${sub}'`)).toBe(1);
+    expect(page.path).toBe(`/interaction/${page.uid}/denied`);
+
+    const { callback } = await back(page.path, jar, page.csrf);
+    expectBareDenial(callback, "s-fresh");
+    // The identity session stays: a later sign-in at a public app needs no code.
+    expect((await authorize(PUB, jar)).callback).toBeDefined();
+    expect(await count("audit_log", `event = 'login.not_authorized' AND principal_id = '${sub}'`)).toBe(1);
+  });
+
+  it("R10 restricted, existing session: the same page from SSO, a reload is stable, Back works once", async () => {
+    const jar = new Jar();
+    expect((await signInAt(PUB, "r10-sso@example.test", jar)).callback).toBeDefined();
+    const page = await outcomePage(RES, jar, undefined, { state: "s-sso" });
+    expect(page.html).toContain("No access to Restricted app yet");
+    // A reload shows the same page.
+    const reload = await get(page.path, jar);
+    expect(reload.status).toBe(200);
+    expect(await reload.text()).toContain("No access to Restricted app yet");
+
+    // Back, and the same POST again before the browser follows the first answer to oidc-provider's resume: the
+    // context was taken by the first, so the second finishes nothing (the interaction itself is still there).
+    const first = await post(page.path, jar, { csrf: page.csrf });
+    expect(first.status).toBe(200);
+    const early = await post(page.path, jar, { csrf: page.csrf });
+    expect(early.status).toBe(400);
+    expect(early.headers.get("location")).toBeNull();
+    expectBareDenial((await leave(first, jar)).callback, "s-sso");
+    // And after the resume: the interaction is gone too.
+    const replay = await post(page.path, jar, { csrf: page.csrf });
+    expect(replay.status).toBe(400);
+    expect(replay.headers.get("location")).toBeNull();
+  });
+
+  it("R10 the request form keeps the app's context: pending, requested and reload stay on the outcome page", async () => {
+    const email = "r10-request@example.test";
+    const jar = new Jar();
+    const page = await outcomePage(RES, jar, email, { state: "s-req" });
+    const sub = (await principalOf(email))!;
+    const mails = mailer.notices(ADMIN).length;
+    const sent = await post(`/interaction/${page.uid}/request`, jar, { csrf: page.csrf, app: RES, note: "please" });
+    expect(sent.status).toBe(303);
+    expect(sent.headers.get("location")).toBe(page.path);
+    expect(await pendingOf(sub)).toBe(1);
+    expect(mailer.notices(ADMIN).length).toBe(mails + 1);
+    const pending = await (await get(page.path, jar)).text();
+    expect(pending).toContain("already asked for access.");
+    expect(pending).toContain(`action="/interaction/${page.uid}/denied"`);
+    // Reload, then Back still ends this sign-in.
+    expect((await get(page.path, jar)).status).toBe(200);
+    expectBareDenial((await back(page.path, jar, page.csrf)).callback, "s-req");
+    expect(await pendingOf(sub)).toBe(1);
+  });
+
+  it("R10 a grant after the page: the page completes the sign-in; Back still cancels its own interaction", async () => {
+    const email = "r10-grant@example.test";
+    const jarA = new Jar();
+    const a = await outcomePage(RES, jarA, email, { state: "s-a" });
+    const jarB = jarA.clone();
+    const b = await outcomePage(RES, jarB, undefined, { state: "s-b" });
+    const sub = (await principalOf(email))!;
+    await store.requestConnection(sub, { apps: [RES], note: null });
+    const [request] = (await store.pendingRequests()).filter((r) => r.principalId === sub);
+    await store.decideRequest(request!.id, "approved", adminId);
+
+    // Tab A reloads: admitted now, so the interaction completes with a code.
+    const reload = await follow(await get(a.path, jarA), jarA, a.path);
+    expect(reload.callback?.searchParams.get("code")).toBeTruthy();
+    expect(reload.callback?.searchParams.get("state")).toBe("s-a");
+    // Tab B presses Back: it cancels its own interaction, whatever changed.
+    expectBareDenial((await back(b.path, jarB, b.csrf)).callback, "s-b");
+  });
+
+  it("R10 two tabs: each Back ends only its own interaction; a swapped uid or another browser finishes nothing", async () => {
+    const jar = new Jar();
+    expect((await signInAt(PUB, "r10-tabs@example.test", jar)).callback).toBeDefined();
+    const one = await outcomePage(RES, jar, undefined, { state: "tab-1" });
+    const tab1 = jar.clone();
+    const two = await outcomePage(RES, jar, undefined, { state: "tab-2" });
+    const tab2 = jar;
+    expect(one.uid).not.toBe(two.uid);
+
+    // Tab 2's interaction cookie on tab 1's path: the interaction read is tab 2's, not this uid's.
+    const swapped = await post(one.path, tab2.clone(), { csrf: one.csrf });
+    expect(swapped.status).toBe(400);
+    expect(await swapped.text()).toContain("This sign-in has expired");
+    // Another browser: no interaction cookie, no session.
+    for (const res of [await get(one.path, new Jar()), await post(one.path, new Jar(), { csrf: one.csrf })]) {
+      expect(res.status).toBe(400);
+      expect(res.headers.get("location")).toBeNull();
+    }
+    // Another principal's session with this browser's interaction cookie: refused, the context stays.
+    const other = new Jar();
+    expect((await signInAt(PUB, "r10-tabs-other@example.test", other)).callback).toBeDefined();
+    const thief = tab1.clone();
+    thief.set("identity_auth", other.get("identity_auth"));
+    const otherCsrf = csrfOf(await (await get("/account", other)).text());
+    expect((await post(one.path, thief, { csrf: otherCsrf })).status).toBe(400);
+
+    expectBareDenial((await back(one.path, tab1, one.csrf)).callback, "tab-1");
+    expectBareDenial((await back(two.path, tab2, two.csrf)).callback, "tab-2");
+  });
+
+  it("R10 invalid CSRF never uses up the context; logout between page and POST finishes nothing", async () => {
+    const jar = new Jar();
+    const page = await outcomePage(RES, jar, "r10-csrf@example.test", { state: "s-csrf" });
+    for (const csrf of ["", "forged", page.csrf.slice(1)]) {
+      const res = await post(page.path, jar, { csrf });
+      expect(res.status).toBe(403);
+      expect(res.headers.get("location")).toBeNull();
+    }
+    expect((await post(page.path, jar, {} as Record<string, string>)).status).toBe(403);
+    // The valid context is still there: a valid Back works after all those.
+    expectBareDenial((await back(page.path, jar, page.csrf)).callback, "s-csrf");
+
+    // Logout between the page and Back: the old CSRF belongs to no session, nothing is finished, and the
+    // interaction is still waiting for a sign-in.
+    const jar2 = new Jar();
+    const page2 = await outcomePage(RES, jar2, "r10-csrf@example.test", { state: "s-out" });
+    expect((await post("/logout", jar2, { csrf: page2.csrf })).status).toBe(200);
+    const res = await post(page2.path, jar2, { csrf: page2.csrf });
+    expect(res.status).toBe(403);
+    expect(res.headers.get("location")).toBeNull();
+    const still = await get(`/interaction/${page2.uid}`, jar2);
+    expect(still.headers.get("location")).toBe(`/login?uid=${page2.uid}`);
+  });
+
+  it("R10 suspended: the suspension, no request form, and a request POST writes nothing and mails nobody", async () => {
+    const email = "r10-suspended@example.test";
+    const jar = new Jar();
+    // Admitted to the public app (something to suspend), refused at the restricted one, then suspended.
+    expect((await signInAt(PUB, email, jar)).callback).toBeDefined();
+    const page = await outcomePage(RES, jar, undefined, { state: "s-susp" });
+    const sub = (await principalOf(email))!;
+    expect(await store.revoke(sub, adminId)).toBe(true);
+    const html = await (await get(page.path, jar)).text();
+    expect(html).toContain("Your access is suspended");
+    expect(html).toContain("Restricted app");
+    expect(html).not.toContain("/request");
+
+    const mails = mailer.sent.length;
+    const audits = await count("audit_log", `principal_id = '${sub}'`);
+    const viaPage = await post(`/interaction/${page.uid}/request`, jar, { csrf: page.csrf, app: RES, note: "x" });
+    expect(viaPage.status).toBe(303);
+    expect(viaPage.headers.get("location")).toBe(page.path);
+    const direct = await post("/login/request", jar, { csrf: page.csrf, app: RES, note: "x" });
+    expect(direct.status).toBe(403);
+    const directHtml = await direct.text();
+    expect(directHtml).toContain("Your account is suspended, so you can&#39;t ask for access.");
+    expect(directHtml).not.toContain('action="/login/request"');
+    // The standalone page agrees.
+    const standalone = await (await get("/login", jar)).text();
+    expect(standalone).toContain("Your access is suspended");
+    expect(standalone).not.toContain('action="/login/request"');
+    expect(await pendingOf(sub)).toBe(0);
+    expect(await count("connection_requests", `principal_id = '${sub}'`)).toBe(0);
+    expect(mailer.sent.length).toBe(mails);
+    expect(await count("audit_log", `principal_id = '${sub}'`)).toBe(audits);
+    expect(await store.requestConnection(sub, { apps: [RES], note: null })).toBe("suspended");
+    expect(await count("connection_requests", `principal_id = '${sub}'`)).toBe(0);
+
+    // Back still ends the sign-in, bare.
+    expectBareDenial((await back(page.path, jar, page.csrf)).callback, "s-susp");
+  });
+
+  it("R10 needs_verification: honest instructions, Back and sign-out, and still no admission", async () => {
+    const p = await db.query("INSERT INTO principals DEFAULT VALUES RETURNING id");
+    const id = p.rows[0].id as string;
+    await db.query(
+      "INSERT INTO identities (method, identifier, principal_id) VALUES ('email', 'r10-unproved@example.test', $1)",
+      [id],
+    );
+    const jar = new Jar();
+    jar.set("identity_auth", (await sessions().create(id)).token);
+    const page = await outcomePage(PUB, jar, undefined, { state: "s-verify" });
+    expect(page.html).toContain("Public app needs a confirmed email address or phone number");
+    expect(page.html).toContain("sign in again with a code sent to your email address or phone");
+    expect(page.html).not.toContain("/request");
+    expect(page.html).toContain('action="/logout"');
+    expect(await admissionsOf(id)).toEqual([]);
+    expectBareDenial((await back(page.path, jar, page.csrf)).callback, "s-verify");
+    expect(await admissionsOf(id)).toEqual([]);
+  });
+
+  it("R10 a session whose principal is gone gets the ordinary sign-in, and its outcome page sends it there", async () => {
+    const jar = new Jar();
+    jar.set("identity_auth", (await sessions().create("00000000-0000-4000-8000-000000000000")).token);
+    const a = await authorize(RES, jar);
+    expect(a.loginUrl).toMatch(/^\/login\?uid=/);
+    expect(a.loginUrl).not.toContain("fresh=1");
+    const uid = new URL(a.loginUrl!, issuer).searchParams.get("uid")!;
+    const page = await get(`/interaction/${uid}/denied`, jar);
+    expect(page.status).toBe(303);
+    expect(page.headers.get("location")).toBe(`/interaction/${uid}`);
+    expect((await post(`/interaction/${uid}/denied`, jar, { csrf: "x" })).status).toBe(403);
+  });
+
+  it("R10 the page decides from the server only: forged query values change nothing", async () => {
+    const jar = new Jar();
+    const page = await outcomePage(RES, jar, "r10-forged@example.test");
+    const forged = await get(`${page.path}?reason=suspended&app=Evil%20App&client_id=${PUB}&uid=x`, jar);
+    const html = visible(await forged.text());
+    expect(html).toContain("No access to Restricted app yet");
+    expect(html).not.toContain("Evil");
+    expect(html).not.toContain("suspended");
+    // A forged context (another client) for this interaction is not this interaction's: refused, nothing finished.
+    const sub = (await principalOf("r10-forged@example.test"))!;
+    await new RedisEphemeral(redis).put(
+      `interaction-denial:${page.uid}`,
+      JSON.stringify({ p: sub, c: PUB, s: "forged" }),
+      60,
+    );
+    expect((await post(page.path, jar, { csrf: page.csrf })).status).toBe(400);
+    // The interaction decides afresh on the next view, and a new context is bound to this session.
+    const again = await get(page.path, jar);
+    expect(again.status).toBe(303);
+    expect(again.headers.get("location")).toBe(`/interaction/${page.uid}`);
+    const fixed = await follow(await get(`/interaction/${page.uid}`, jar), jar, `/interaction/${page.uid}`);
+    expect(fixed.deniedUrl).toBe(page.path);
+    expectBareDenial((await back(page.path, jar, page.csrf)).callback);
+  });
+
+  it("R10 a lapsed remembered client: the proof goes back to the interaction, which admits at a public app", async () => {
+    const email = "r10-slow@example.test";
+    const jar = new Jar();
+    const a = await authorize(PUB, jar, { state: "s-slow" });
+    const uid = new URL(a.loginUrl!, issuer).searchParams.get("uid")!;
+    // The 10-minute record of which app asked is gone; the interaction (its own client_id) is not.
+    expect(await new RedisEphemeral(redis).take(`interaction-client:${uid}`)).toBe(PUB);
+    const { res } = await codeSignIn(a.loginUrl!, email, jar);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-security-policy")).toContain("form-action 'none'");
+    const next = refreshOf(await res.text())!;
+    expect(next).toBe(`/interaction/${uid}`);
+    const end = await follow(await get(next, jar), jar, next);
+    expect(end.callback?.searchParams.get("code")).toBeTruthy();
+    expect(end.callback?.searchParams.get("state")).toBe("s-slow");
+    const sub = (await principalOf(email))!;
+    expect(await admissionsOf(sub)).toEqual([PUB]);
+    const audit = await db.query(
+      "SELECT event, detail FROM audit_log WHERE principal_id = $1 AND event LIKE 'login.%' ORDER BY id",
+      [sub],
+    );
+    expect(audit.rows.map((r) => r.event)).toEqual(["login.not_authorized", "login.granted"]);
+    expect(audit.rows[0].detail).not.toHaveProperty("clientId");
+    expect(audit.rows[1].detail).toMatchObject({ clientId: PUB, via: "session" });
+  });
+
+  it("R10 an expired interaction: identity's own sign-in, no callback made up, no app link", async () => {
+    const jar = new Jar();
+    const page = await outcomePage(RES, jar, "r10-expired@example.test");
+    const interaction = await oidc.Interaction.find(page.uid);
+    await interaction!.destroy();
+    for (const res of [await get(page.path, jar), await post(page.path, jar, { csrf: page.csrf })]) {
+      expect(res.status).toBe(400);
+      expect(res.headers.get("location")).toBeNull();
+      const html = await res.text();
+      expect(html).toContain("This sign-in has expired");
+      expect(html).toContain('href="/login"');
+      expect(html).not.toContain(rpBase);
+      expect(html).not.toContain("res.example");
+    }
+  });
+
+  it("R10 before a proof, nothing differs by account: the login page and the code step answer alike", async () => {
+    const suspended = "r10-pre-susp@example.test";
+    const restricted = "r10-pre-res@example.test";
+    await store.revoke(await pid(store.verifiedLogin("email", suspended)), adminId);
+    await pid(store.verifiedLogin("email", restricted));
+    const answers: string[] = [];
+    for (const email of ["r10-pre-unknown@example.test", suspended, restricted]) {
+      const jar = new Jar();
+      const a = await authorize(RES, jar, {}, "&reason=suspended&app=Evil");
+      await resetLimits();
+      const login = await get(`${a.loginUrl!}&reason=suspended&app=Evil`, jar);
+      const html = await login.text();
+      expect(visible(html)).not.toContain("Evil");
+      const start = await post("/login/start", jar, { csrf: csrfOf(html), via: "email", identifier: email });
+      answers.push(`${login.status} ${start.status} ${start.headers.get("location")}`);
+    }
+    expect(new Set(answers).size).toBe(1);
   });
 
   // ---- suspension wins ----------------------------------------------------------------------------
@@ -417,9 +808,16 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
     expect(again.callback).toBeUndefined();
     expect(again.res.status, "a clean refusal, not a server error").not.toBe(500);
     // A cold sign-in with a fresh code: no code either, and signing in again creates nothing.
-    const cold = await signInAt(client, email, new Jar());
+    const coldJar = new Jar();
+    const cold = await signInAt(client, email, coldJar);
     expect(cold.callback).toBeUndefined();
-    expect(cold.res.headers.get("location")).toBe("/login");
+    // Both refusals show the suspension, with no request form (AUTH-P2-R10).
+    for (const page of [again, cold]) {
+      expect(page.deniedUrl).toBeDefined();
+      const html = await page.res.text();
+      expect(html).toContain("Your access is suspended");
+      expect(html).not.toContain("/request");
+    }
     return sub;
   }
 
@@ -599,7 +997,10 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
       admission: "public",
       client_id: PUB,
     });
-    expect(res.status).toBe(303); // not authorized: sent to the access page
+    // Not authorized: back to the interaction (a navigating page), which shows the outcome page for RES.
+    expect(res.status).toBe(200);
+    const next = refreshOf(await res.text())!;
+    expect((await follow(await get(next, jar), jar, next)).deniedUrl).toBe(`${next}/denied`);
     expect(await admissionsOf((await principalOf(email))!)).toEqual([]);
   });
 

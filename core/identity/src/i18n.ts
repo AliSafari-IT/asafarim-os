@@ -210,6 +210,21 @@ export interface Messages {
     /** HTML: `label` is already escaped. */
     signedInAs: (label: string) => string;
   };
+  denied: {
+    /** The requesting app, when the client has no configured name. */
+    genericApp: string;
+    restrictedTitle: (app: string) => string;
+    restrictedText: (app: string) => string;
+    verifyTitle: (app: string) => string;
+    verifyText: (app: string) => string;
+    suspendedTitle: string;
+    suspendedText: (app: string) => string;
+    /** A suspended person's request for access is refused. */
+    suspendedRequest: string;
+    back: (app: string) => string;
+    expiredTitle: string;
+    expiredText: string;
+  };
   flow: {
     expiredTitle: string;
     expiredText: string;
@@ -439,6 +454,22 @@ const EN: Messages = {
     askText:
       "You're signed in, but your account isn't connected to ASafariM yet. Tell an administrator what you need: they'll review it and you'll get an email.",
     signedInAs: (label) => `Signed in as <strong>${label}</strong>`,
+  },
+  denied: {
+    genericApp: "this app",
+    restrictedTitle: (app) => `No access to ${app} yet`,
+    restrictedText: (app) =>
+      `You're signed in, but your account doesn't have access to ${app} yet. You can ask an administrator for it: you'll get an email when it's decided.`,
+    verifyTitle: (app) => `${app} needs a confirmed email address or phone number`,
+    verifyText: (app) =>
+      `You're signed in, but this account hasn't confirmed an email address or phone number with a one-time code yet, and ${app} asks for one. Sign out, then sign in again with a code sent to your email address or phone.`,
+    suspendedTitle: "Your access is suspended",
+    suspendedText: (app) =>
+      `Your ASafariM account is suspended, so you can't use ${app}. If you think this is a mistake, contact an administrator.`,
+    suspendedRequest: "Your account is suspended, so you can't ask for access. Contact an administrator.",
+    back: (app) => `Back to ${app}`,
+    expiredTitle: "This sign-in has expired",
+    expiredText: "The app's sign-in request is no longer valid. Start again from the app.",
   },
   flow: {
     expiredTitle: "This page has expired",
@@ -684,6 +715,22 @@ const NL: Messages = {
     askText:
       "Je bent aangemeld, maar je account is nog niet verbonden met ASafariM. Vertel een beheerder wat je nodig hebt: die bekijkt het en je krijgt een e-mail.",
     signedInAs: (label) => `Aangemeld als <strong>${label}</strong>`,
+  },
+  denied: {
+    genericApp: "deze app",
+    restrictedTitle: (app) => `Nog geen toegang tot ${app}`,
+    restrictedText: (app) =>
+      `Je bent aangemeld, maar je account heeft nog geen toegang tot ${app}. Je kunt een beheerder om toegang vragen: je krijgt een e-mail zodra er beslist is.`,
+    verifyTitle: (app) => `${app} vraagt een bevestigd e-mailadres of telefoonnummer`,
+    verifyText: (app) =>
+      `Je bent aangemeld, maar dit account heeft nog geen e-mailadres of telefoonnummer bevestigd met een eenmalige code, en ${app} vraagt daarom. Meld je af en meld je opnieuw aan met een code naar je e-mailadres of telefoon.`,
+    suspendedTitle: "Je toegang is opgeschort",
+    suspendedText: (app) =>
+      `Je ASafariM-account is opgeschort, dus je kunt ${app} niet gebruiken. Denk je dat dit een vergissing is, neem dan contact op met een beheerder.`,
+    suspendedRequest: "Je account is opgeschort, dus je kunt geen toegang vragen. Neem contact op met een beheerder.",
+    back: (app) => `Terug naar ${app}`,
+    expiredTitle: "Deze aanmelding is verlopen",
+    expiredText: "De aanmeldaanvraag van de app is niet meer geldig. Begin opnieuw vanuit de app.",
   },
   flow: {
     expiredTitle: "Deze pagina is verlopen",
@@ -945,6 +992,22 @@ const FR: Messages = {
       "Vous êtes connecté, mais votre compte n’est pas encore relié à ASafariM. Dites à un administrateur ce dont vous avez besoin : il examinera votre demande et vous recevrez un e-mail.",
     signedInAs: (label) => `Connecté en tant que <strong>${label}</strong>`,
   },
+  denied: {
+    genericApp: "cette application",
+    restrictedTitle: (app) => `Pas encore d’accès à ${app}`,
+    restrictedText: (app) =>
+      `Vous êtes connecté, mais votre compte n’a pas encore accès à ${app}. Vous pouvez le demander à un administrateur : vous recevrez un e-mail une fois la décision prise.`,
+    verifyTitle: (app) => `${app} demande une adresse e-mail ou un numéro de téléphone confirmé`,
+    verifyText: (app) =>
+      `Vous êtes connecté, mais ce compte n’a pas encore confirmé d’adresse e-mail ni de numéro de téléphone avec un code à usage unique, et ${app} en demande un. Déconnectez-vous, puis reconnectez-vous avec un code envoyé à votre adresse e-mail ou à votre téléphone.`,
+    suspendedTitle: "Votre accès est suspendu",
+    suspendedText: (app) =>
+      `Votre compte ASafariM est suspendu : vous ne pouvez pas utiliser ${app}. Si vous pensez qu’il s’agit d’une erreur, contactez un administrateur.`,
+    suspendedRequest: "Votre compte est suspendu : vous ne pouvez pas demander d’accès. Contactez un administrateur.",
+    back: (app) => `Retour à ${app}`,
+    expiredTitle: "Cette connexion a expiré",
+    expiredText: "La demande de connexion de l’application n’est plus valable. Recommencez depuis l’application.",
+  },
   flow: {
     expiredTitle: "Cette page a expiré",
     expiredText: "Pour votre sécurité, les pages de connexion ne sont valables que peu de temps.",
@@ -1194,6 +1257,23 @@ const DE: Messages = {
     askText:
       "Sie sind angemeldet, aber Ihr Konto ist noch nicht mit ASafariM verbunden. Sagen Sie einem Administrator, was Sie brauchen: Er prüft es, und Sie erhalten eine E-Mail.",
     signedInAs: (label) => `Angemeldet als <strong>${label}</strong>`,
+  },
+  denied: {
+    genericApp: "diese App",
+    restrictedTitle: (app) => `Noch kein Zugang zu ${app}`,
+    restrictedText: (app) =>
+      `Sie sind angemeldet, aber Ihr Konto hat noch keinen Zugang zu ${app}. Sie können ihn bei einem Administrator anfragen: Sie erhalten eine E-Mail, sobald entschieden ist.`,
+    verifyTitle: (app) => `${app} verlangt eine bestätigte E-Mail-Adresse oder Telefonnummer`,
+    verifyText: (app) =>
+      `Sie sind angemeldet, aber dieses Konto hat noch keine E-Mail-Adresse oder Telefonnummer mit einem Einmalcode bestätigt, und ${app} verlangt das. Melden Sie sich ab und wieder an, mit einem Code an Ihre E-Mail-Adresse oder Ihr Telefon.`,
+    suspendedTitle: "Ihr Zugang ist gesperrt",
+    suspendedText: (app) =>
+      `Ihr ASafariM-Konto ist gesperrt, daher können Sie ${app} nicht nutzen. Wenn Sie das für einen Fehler halten, wenden Sie sich an einen Administrator.`,
+    suspendedRequest:
+      "Ihr Konto ist gesperrt, daher können Sie keinen Zugang anfragen. Wenden Sie sich an einen Administrator.",
+    back: (app) => `Zurück zu ${app}`,
+    expiredTitle: "Diese Anmeldung ist abgelaufen",
+    expiredText: "Die Anmeldeanfrage der App ist nicht mehr gültig. Beginnen Sie in der App neu.",
   },
   flow: {
     expiredTitle: "Diese Seite ist abgelaufen",

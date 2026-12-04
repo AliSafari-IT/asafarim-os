@@ -255,7 +255,8 @@ export type ReactivateOutcome =
   | "not_suspended"
   | "unknown";
 
-export type RequestOutcome = "created" | "updated" | "already_pending" | "already_connected";
+/** `suspended`: a revoked connection asks for nothing; nothing is written (AUTH-P2-R10). */
+export type RequestOutcome = "created" | "updated" | "already_pending" | "already_connected" | "suspended";
 
 export interface IdentityStore {
   /** Someone proved this identity (a phone in E.164, a lower-case email): their principal, created on first proof. Grants nothing. */
@@ -696,6 +697,8 @@ export class PgIdentityStore implements IdentityStore {
       const conn = await c.query<{ status: string }>("SELECT status FROM connections WHERE principal_id = $1", [
         principalId,
       ]);
+      // A suspension beats everything (admission.ts): a suspended person can't ask, and no request is written.
+      if (conn.rows[0]?.status === "revoked") return "suspended";
       if (conn.rows[0]?.status === "active" && details.apps.length === 0) return "already_connected";
       const inserted = await c.query(
         `INSERT INTO connection_requests (principal_id, apps, note, locale) VALUES ($1, $2, $3, $4)

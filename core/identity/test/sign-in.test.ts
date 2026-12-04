@@ -400,6 +400,29 @@ describe("local sign-in", () => {
     expect(res.status).toBe(400);
   });
 
+  it("a suspended person's request for access never reaches the store, writes nothing and mails nobody", async () => {
+    await store.addConnection("email", OTHER, "x");
+    const b = new Browser();
+    await emailSignIn(b, OTHER);
+    const userId = (await store.connections()).find((c) => c.label === OTHER)!.principalId;
+    await store.revoke(userId, "x");
+    let asked = 0;
+    const original = store.requestConnection.bind(store);
+    store.requestConnection = async (...args) => {
+      asked++;
+      return original(...args);
+    };
+    const sent = mailer.sent.length;
+    const csrf = csrfOf((await go(b, "GET", "/login")).body);
+    const res = await go(b, "POST", "/login/request", { csrf, note: "let me in" });
+    expect(res.status).toBe(403);
+    expect(res.body).toContain("Your account is suspended");
+    expect(res.body).not.toContain('action="/login/request"');
+    expect(asked).toBe(0);
+    expect(await store.pendingRequests()).toEqual([]);
+    expect(mailer.sent.length).toBe(sent);
+  });
+
   it("a revoked person's passkey proves who they are but grants nothing", async () => {
     await store.addConnection("email", OTHER, "x");
     const b = new Browser();

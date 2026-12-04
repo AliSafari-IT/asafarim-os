@@ -465,9 +465,13 @@ describe.skipIf(!REDIS_URL)("OIDC sign-in with the SMS method (Redis, in-memory 
     if (res.status !== 200) return { res, verifier };
     let location = refreshOf(await res.text())!;
     expect(location).toBe(new URL(interaction, issuer).pathname);
+    const back = location;
     for (let i = 0; i < 6 && !location.startsWith(`${rpBase}/cb`); i++) {
       res = await get(location, jar);
-      location = new URL(res.headers.get("location")!, issuer).href;
+      const next = res.headers.get("location");
+      // A refusal: the interaction sends the browser to its outcome page instead of the app.
+      if (!next || next.endsWith("/denied")) return { res, verifier, location: back };
+      location = new URL(next, issuer).href;
     }
     return { res, verifier, callback: new URL(location) };
   }
@@ -578,11 +582,17 @@ describe.skipIf(!REDIS_URL)("OIDC sign-in with the SMS method (Redis, in-memory 
 
   it("an unconnected number proves itself but gets no code for the app", async () => {
     const jar = new Jar();
-    const { res } = await signInAs(OTHER, jar);
-    expect(res.status).toBe(303);
-    expect(res.headers.get("location")).toBe("/login");
-    const page = await (await get("/login", jar)).text();
-    expect(page).toContain("Ask for access");
+    const { callback, location } = await signInAs(OTHER, jar);
+    // Back to the app's interaction (a page that navigates, as for an admitted proof), which shows why and offers
+    // the way back (AUTH-P2-R10).
+    expect(callback).toBeUndefined();
+    const interaction = location!;
+    expect(interaction).toMatch(/^\/interaction\/[\w-]+$/);
+    const denied = await get(interaction, jar);
+    expect(denied.headers.get("location")).toBe(`${interaction}/denied`);
+    const page = await (await get(`${interaction}/denied`, jar)).text();
+    expect(page).toContain("No access to");
+    expect(page).toContain(`action="${interaction}/request"`);
   });
 
   it("revoking ends the provider session and refresh tokens stop working", async () => {
@@ -609,10 +619,15 @@ describe.skipIf(!REDIS_URL)("OIDC sign-in with the SMS method (Redis, in-memory 
     ).toBe("invalid_grant");
     const ui = await fetch(`${issuer}/me`, { headers: { authorization: `Bearer ${t.json.access_token}` } });
     expect(ui.status).toBe(401);
-    // The browser's next sign-in starts from the SMS step again.
+    // The browser's identity session is still there (only the provider's ended), and its principal is suspended:
+    // the next sign-in gets the suspension page, with no code and no request form (AUTH-P2-R10).
     const { challenge } = pkce();
     const res = await get(authUrl(challenge), jar);
-    const next = await get(res.headers.get("location")!, jar);
-    expect(next.headers.get("location")).toMatch(/^\/login\?uid=/);
+    const interaction = res.headers.get("location")!;
+    const next = await get(interaction, jar);
+    expect(next.headers.get("location")).toBe(`${new URL(interaction, issuer).pathname}/denied`);
+    const page = await (await get(next.headers.get("location")!, jar)).text();
+    expect(page).toContain("Your access is suspended");
+    expect(page).not.toContain("/request");
   });
 });
