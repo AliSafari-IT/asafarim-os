@@ -43,6 +43,9 @@ const SECRET = randomBytes(32).toString("base64url");
 const PUB = "pubapp";
 const PUB2 = "pubtwo";
 const RES = "resapp";
+/** #458: a second named restricted app, and a restricted client with no configured name. */
+const RES_B = "resbee";
+const RES_UNNAMED = "resnoname";
 
 describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + Postgres + Redis", () => {
   const dbName = `identity_pub_${randomBytes(4).toString("hex")}`;
@@ -146,6 +149,19 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
           redirect_uris: [`${rpBase}/cb`],
           client_secret_env: "RES_SECRET",
         },
+        {
+          client_id: RES_B,
+          name: "Second restricted app",
+          primary_domain: "resb.example",
+          redirect_uris: [`${rpBase}/cb`],
+          client_secret_env: "RES_SECRET",
+        },
+        {
+          client_id: RES_UNNAMED,
+          primary_domain: "resnoname.example",
+          redirect_uris: [`${rpBase}/cb`],
+          client_secret_env: "RES_SECRET",
+        },
       ],
     };
     const { admissionPolicies, appLinks } = await import("../src/clients.ts");
@@ -224,12 +240,12 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
     return res;
   }
 
-  async function post(url: string, jar: Jar, form: Record<string, string>) {
+  async function post(url: string, jar: Jar, form: Record<string, string> | URLSearchParams) {
     const res = await fetch(new URL(url, issuer), {
       method: "POST",
       redirect: "manual",
       headers: { cookie: jar.header(), "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams(form),
+      body: form instanceof URLSearchParams ? form : new URLSearchParams(form),
     });
     jar.take(res);
     return res;
@@ -712,6 +728,99 @@ describe.skipIf(!REDIS_URL || !DATABASE_URL)("public admission, real provider + 
     // The interaction now treats the browser as signed out: the ordinary sign-in.
     const again = await get(`/interaction/${page.uid}`, jar);
     expect(again.headers.get("location")).toBe(`/login?uid=${page.uid}`);
+  });
+
+  const denialRaw = (uid: string) => new RedisEphemeral(redis).peek(`interaction-denial:${uid}`);
+
+  it("#458-1 POST Back, then a GET of the interaction before the resume, then Back again: refused, nothing reissued", async () => {
+    const jar = new Jar();
+    const page = await outcomePage(RES, jar, "i458-one@example.test", { state: "s-458-1" });
+    const first = await post(page.path, jar, { csrf: page.csrf });
+    expect(first.status).toBe(200);
+    // Before the browser follows the resume URL: the interaction GET (and a /denied reload) must not issue a new
+    // context; both answer with the finished page, no redirect to /denied.
+    for (const path of [`/interaction/${page.uid}`, page.path]) {
+      const res = await get(path, jar);
+      expect(res.status, path).toBe(400);
+      expect(res.headers.get("location"), path).toBeNull();
+    }
+    expect(await denialRaw(page.uid)).toBe('{"consumed":true}');
+    const second = await post(page.path, jar, { csrf: page.csrf });
+    expect(second.status).toBe(400);
+    expect(refreshOf(await second.text())).toBeUndefined();
+    // The first Back still ends the app's sign-in exactly once.
+    expectBareDenial((await leave(first, jar)).callback, "s-458-1");
+  });
+
+  it("#458-1 concurrent GETs and Backs: exactly one Back proceeds, and no GET reissues a context", async () => {
+    const jar = new Jar();
+    const page = await outcomePage(RES, jar, "i458-race@example.test", { state: "s-458-r" });
+    const results = await Promise.all([
+      post(page.path, jar, { csrf: page.csrf }),
+      get(`/interaction/${page.uid}`, jar),
+      post(page.path, jar, { csrf: page.csrf }),
+      get(`/interaction/${page.uid}`, jar),
+      post(page.path, jar, { csrf: page.csrf }),
+      get(page.path, jar),
+    ]);
+    const backs = [results[0], results[2], results[4]];
+    expect(backs.filter((r) => r!.status === 200)).toHaveLength(1);
+    // Whatever the GETs did, the context ends consumed: a further Back finds nothing.
+    expect(await denialRaw(page.uid)).toBe('{"consumed":true}');
+    expect((await post(page.path, jar, { csrf: page.csrf })).status).toBe(400);
+    expectBareDenial(
+      (
+        await leave(
+          backs.find((r) => r!.status === 200)!,
+          jar,
+        )
+      ).callback,
+      "s-458-r",
+    );
+  });
+
+  it("#458-2 a pending request for app A, then refused at app B: B is checked with A, and an update keeps both", async () => {
+    const email = "i458-two@example.test";
+    const jar = new Jar();
+    const a = await outcomePage(RES, jar, email, { state: "s-a" });
+    expect((await post(`/interaction/${a.uid}/request`, jar, { csrf: a.csrf, app: RES })).status).toBe(303);
+    const sub = (await principalOf(email))!;
+    const b = await outcomePage(RES_B, jar, undefined, { state: "s-b" });
+    expect(b.html).toContain("already asked for access.");
+    // The update form, submitted as it is, asks for both.
+    expect(b.html).toMatch(new RegExp(`name="app" value="${RES}" checked`));
+    expect(b.html).toMatch(new RegExp(`name="app" value="${RES_B}" checked`));
+    const checked = [...b.html.matchAll(/name="app" value="([^"]+)" checked/g)].map((m) => m[1]);
+    const form = new URLSearchParams({ csrf: b.csrf });
+    for (const v of checked) form.append("app", v!);
+    const update = await post(`/interaction/${b.uid}/request`, jar, form);
+    expect(update.status).toBe(303);
+    const row = await db.query("SELECT apps FROM connection_requests WHERE principal_id = $1 AND status = 'pending'", [
+      sub,
+    ]);
+    expect(row.rows).toHaveLength(1);
+    expect([...(row.rows[0].apps as string[])].sort()).toEqual([RES, RES_B].sort());
+    // Reload: both still checked.
+    const reload = await (await get(b.path, jar)).text();
+    expect(reload).toMatch(new RegExp(`name="app" value="${RES}" checked`));
+    expect(reload).toMatch(new RegExp(`name="app" value="${RES_B}" checked`));
+  });
+
+  it("#458-3 an unnamed registered client: offered under the generic label, requestable, and only that verified id", async () => {
+    const email = "i458-three@example.test";
+    const jar = new Jar();
+    const page = await outcomePage(RES_UNNAMED, jar, email, { state: "s-unnamed" });
+    expect(page.html).toMatch(new RegExp(`name="app" value="${RES_UNNAMED}" checked`));
+    expect(visible(page.html)).not.toContain(RES_UNNAMED);
+    const sub = (await principalOf(email))!;
+    const form = new URLSearchParams({ csrf: page.csrf });
+    form.append("app", RES_UNNAMED);
+    form.append("app", "made-up-client");
+    expect((await post(`/interaction/${page.uid}/request`, jar, form)).status).toBe(303);
+    const row = await db.query("SELECT apps FROM connection_requests WHERE principal_id = $1 AND status = 'pending'", [
+      sub,
+    ]);
+    expect(row.rows[0].apps).toEqual([RES_UNNAMED]);
   });
 
   it("R10 a session whose principal is gone gets the ordinary sign-in, and its outcome page sends it there", async () => {
