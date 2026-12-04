@@ -1,4 +1,4 @@
-# learn.asafarim.site: ASafariM Knowledge (apps/knowledge). Build from the repository root:
+# asafarim.dev (formerly learn.asafarim.site): ASafariM Knowledge (apps/knowledge). Build from the repository root:
 #   docker build -f apps/knowledge/Dockerfile -t asafarim-os/knowledge .
 # Stage 1 installs knowledge and its workspace packages, builds the packages, then the app as a Next.js standalone
 # server. Stage 2 runs that server as a non-root user on :3000; it works with a read-only root filesystem and

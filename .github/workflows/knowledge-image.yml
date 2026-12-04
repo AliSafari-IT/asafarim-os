@@ -1,4 +1,4 @@
-# Build and publish the os-knowledge image: learn.asafarim.site, ASafariM Knowledge (apps/knowledge).
+# Build and publish the os-knowledge image: asafarim.dev (formerly learn.asafarim.site), ASafariM Knowledge (apps/knowledge).
 #
 # deploy/compose.prod.yml runs ghcr.io/alisafari-it/asafarim-os:knowledge-<tag> as os-knowledge. This workflow is what
 # puts that image there, the same way site-image.yml publishes os-site's. It builds apps/knowledge/Dockerfile

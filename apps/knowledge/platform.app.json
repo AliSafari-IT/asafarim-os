@@ -1,11 +1,11 @@
 {
   "id": "knowledge",
   "name": "ASafariM Knowledge",
-  "version": "0.7.10",
+  "version": "0.8.0",
   "platform": ">=0.1 <1",
   "owner": "ASafariM Digital",
   "domains": {
-    "primary": "learn.asafarim.site"
+    "primary": "asafarim.dev"
   },
   "runtime": {
     "image": "knowledge",
@@ -163,7 +163,7 @@
     "status": "active",
     "launcher": {
       "description": "Technical articles and learning from ASafariM: read what has been published, write in the studio.",
-      "meta": "learn.asafarim.site",
+      "meta": "asafarim.dev",
       "access": "public",
       "requiresAccountToUse": true,
       "order": 40

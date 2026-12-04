@@ -100,7 +100,7 @@ describe("what counts as a view", () => {
 });
 
 describe("referring sites", () => {
-  const own = ["learn.asafarim.site"];
+  const own = ["asafarim.dev"];
 
   it("keeps only the host name: never a path, query, fragment, port or credentials", () => {
     expect(refererSource("https://news.ycombinator.com/item?id=123&secret=abc#c", own)).toBe("news.ycombinator.com");
@@ -122,8 +122,8 @@ describe("referring sites", () => {
     ]) {
       expect(refererSource(r, own), String(r)).toBe("");
     }
-    expect(refererSource("https://learn.asafarim.site/articles/a", own)).toBe("");
-    expect(refererSource("https://www.learn.asafarim.site/", own)).toBe("");
+    expect(refererSource("https://asafarim.dev/articles/a", own)).toBe("");
+    expect(refererSource("https://www.asafarim.dev/", own)).toBe("");
   });
 
   it("keeps a sibling asafarim.site app as a source", () => {

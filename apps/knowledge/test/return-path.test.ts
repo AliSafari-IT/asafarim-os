@@ -53,7 +53,7 @@ describe("safeReturnPath", () => {
 });
 
 describe("redirectWithin (Auth.js redirect callback)", () => {
-  const origin = "https://learn.asafarim.site";
+  const origin = "https://asafarim.dev";
   const redirect = redirectWithin([origin]);
   // What a request says its base is: with trustHost, the Host / X-Forwarded-Host headers. Never used for the answer.
   const forgedBase = "https://evil.example";
@@ -79,12 +79,12 @@ describe("redirectWithin (Auth.js redirect callback)", () => {
     for (const url of [
       "https://evil.example/studio",
       `${forgedBase}/studio`, // the request's own claimed base: Auth.js's default would accept it
-      "http://learn.asafarim.site/studio", // another scheme
-      "https://learn.asafarim.site:8443/studio", // another port
+      "http://asafarim.dev/studio", // another scheme
+      "https://asafarim.dev:8443/studio", // another port
       "https://LEARN.asafarim.site/studio", // not the exact form we issue
-      "https://learn.asafarim.site.evil.example/studio",
-      "https://learn.asafarim.site@evil.example/studio",
-      "https://learn.asafarim.site", // no path at all: not something we issued
+      "https://asafarim.dev.evil.example/studio",
+      "https://asafarim.dev@evil.example/studio",
+      "https://asafarim.dev", // no path at all: not something we issued
       `${origin}//evil.example`,
       `${origin}/\\evil.example`,
       `${origin}/%2F%2Fevil.example`,
@@ -131,10 +131,10 @@ describe("redirectWithin with several trusted origins (R07: Auth.js's redirect_u
 });
 
 describe("signInReturnPath (/auth/sign-in's callbackUrl)", () => {
-  const origins = ["https://learn.asafarim.site", "http://localhost:4340"];
+  const origins = ["https://asafarim.dev", "http://localhost:4340"];
   it("keeps a safe path, bare or on exactly a trusted origin", () => {
     expect(signInReturnPath("/studio/courses?x=1", origins)).toBe("/studio/courses?x=1");
-    expect(signInReturnPath("https://learn.asafarim.site/studio", origins)).toBe("/studio");
+    expect(signInReturnPath("https://asafarim.dev/studio", origins)).toBe("/studio");
     expect(signInReturnPath("http://localhost:4340/articles/a#b", origins)).toBe("/articles/a#b");
   });
   it("anything else is the home page", () => {
@@ -143,8 +143,8 @@ describe("signInReturnPath (/auth/sign-in's callbackUrl)", () => {
       ["/studio"],
       "",
       "https://evil.example/studio",
-      "https://learn.asafarim.site.evil.example/studio",
-      "https://learn.asafarim.site//evil.example",
+      "https://asafarim.dev.evil.example/studio",
+      "https://asafarim.dev//evil.example",
       "https://LEARN.asafarim.site/studio",
       "http://localhost:43400/studio",
       "//evil.example",
@@ -157,7 +157,7 @@ describe("signInReturnPath (/auth/sign-in's callbackUrl)", () => {
 
 describe("signInOrigins (lib/site.ts)", () => {
   it("is the public origin, plus the dev-only extras outside a production build", () => {
-    expect(signInOrigins({})).toEqual(["https://learn.asafarim.site"]);
+    expect(signInOrigins({})).toEqual(["https://asafarim.dev"]);
     expect(signInOrigins({ KNOWLEDGE_PUBLIC_ORIGIN: "https://learn.qa.asafarim.site" })).toEqual([
       "https://learn.qa.asafarim.site",
     ]);
@@ -172,7 +172,7 @@ describe("signInOrigins (lib/site.ts)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(
       signInOrigins({ NODE_ENV: "production", KNOWLEDGE_DEV_SIGNIN_ORIGINS: "http://knowledge.localhost:8080" }),
-    ).toEqual(["https://learn.asafarim.site"]);
+    ).toEqual(["https://asafarim.dev"]);
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });

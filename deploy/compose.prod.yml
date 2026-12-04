@@ -441,7 +441,7 @@ services:
       os_core:
 
   os-knowledge:
-    # learn.asafarim.site: ASafariM Knowledge's Next.js server (apps/knowledge/Dockerfile), published by
+    # asafarim.dev (formerly learn.asafarim.site): ASafariM Knowledge's Next.js server (apps/knowledge/Dockerfile), published by
     # .github/workflows/knowledge-image.yml. KNOWLEDGE_IMAGE_TAG is the full commit sha of that build;
     # deploy/vps-deploy.sh always sets it. Its own "knowledge" profile, which deploy/vps-deploy.sh turns on (next to
     # "core") once apps/knowledge/.env.production.age is committed: without it the env_file below would not exist, and
@@ -488,7 +488,7 @@ services:
       retries: 3
     networks:
       edge_net:
-        # Unique on the shared edge_net; sites/asafarim-os-knowledge.caddy proxies learn.asafarim.site to it.
+        # Unique on the shared edge_net; sites/asafarim-os-knowledge.caddy proxies asafarim.dev to it.
         aliases:
           - os-knowledge
       # core-api and the app's own database (os-postgres). Not os_net: Knowledge never reaches identity's Redis.

@@ -5,11 +5,11 @@
  * before-send hook drops anything sent while the address is under /studio (client navigation included).
  *
  * UMAMI_WEBSITE_ID overrides the website (empty turns counting off); only production builds count, and only on
- * learn.asafarim.site (data-domains), so local and CI runs send nothing.
+ * asafarim.dev (data-domains), so local and CI runs send nothing.
  */
 export const UMAMI_SCRIPT_URL = "https://analytics.asafarim.site/script.js";
 export const DEFAULT_UMAMI_WEBSITE_ID = "07183cbc-f0aa-47f1-8e0f-c9639f9277eb";
-export const UMAMI_DOMAINS = "learn.asafarim.site";
+export const UMAMI_DOMAINS = "asafarim.dev";
 /** The global the tracker's data-before-send names. */
 export const UMAMI_BEFORE_SEND = "knowledgeUmamiBeforeSend";
 

@@ -7,8 +7,8 @@ import { articleUrl, publicOrigin } from "../lib/site";
 
 describe("the public address", () => {
   it("is the manifest's primary domain, over https, unless overridden", () => {
-    expect(publicOrigin({})).toBe("https://learn.asafarim.site");
-    expect(articleUrl("hello-world", publicOrigin({}))).toBe("https://learn.asafarim.site/articles/hello-world");
+    expect(publicOrigin({})).toBe("https://asafarim.dev");
+    expect(articleUrl("hello-world", publicOrigin({}))).toBe("https://asafarim.dev/articles/hello-world");
   });
 
   it("accepts an http(s) override (local development) and keeps only its origin", () => {
@@ -20,30 +20,30 @@ describe("the public address", () => {
 
   it("ignores an override that isn't a plain web origin", () => {
     for (const bad of ["", "   ", "not a url", "javascript:alert(1)", "ftp://x.test", "data:text/html,<b>"]) {
-      expect(publicOrigin({ KNOWLEDGE_PUBLIC_ORIGIN: bad }), bad).toBe("https://learn.asafarim.site");
+      expect(publicOrigin({ KNOWLEDGE_PUBLIC_ORIGIN: bad }), bad).toBe("https://asafarim.dev");
     }
   });
 });
 
 describe("share links", () => {
-  const url = "https://learn.asafarim.site/articles/ai-apps";
+  const url = "https://asafarim.dev/articles/ai-apps";
 
   it("builds the LinkedIn, X and email links exactly", () => {
     const [linkedin, x, email] = shareLinks({ url, title: "Building AI-Powered Web Apps" });
     expect(linkedin).toEqual({
       id: "linkedin",
       label: "LinkedIn",
-      href: "https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Flearn.asafarim.site%2Farticles%2Fai-apps",
+      href: "https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fasafarim.dev%2Farticles%2Fai-apps",
     });
     expect(x).toEqual({
       id: "x",
       label: "X",
-      href: "https://x.com/intent/post?text=Building%20AI-Powered%20Web%20Apps&url=https%3A%2F%2Flearn.asafarim.site%2Farticles%2Fai-apps",
+      href: "https://x.com/intent/post?text=Building%20AI-Powered%20Web%20Apps&url=https%3A%2F%2Fasafarim.dev%2Farticles%2Fai-apps",
     });
     expect(email).toEqual({
       id: "email",
       label: "Email",
-      href: "mailto:?subject=Building%20AI-Powered%20Web%20Apps&body=Building%20AI-Powered%20Web%20Apps%0A%0Ahttps%3A%2F%2Flearn.asafarim.site%2Farticles%2Fai-apps",
+      href: "mailto:?subject=Building%20AI-Powered%20Web%20Apps&body=Building%20AI-Powered%20Web%20Apps%0A%0Ahttps%3A%2F%2Fasafarim.dev%2Farticles%2Fai-apps",
     });
   });
 
