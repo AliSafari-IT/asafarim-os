@@ -1,0 +1,396 @@
+#!/usr/bin/env node
+/**
+ * `pnpm e2e:knowledge-identity` (P2d, AUTH-P2-R01 § 5): Knowledge's account and profile acceptance (K1–K10) against
+ * the REAL services, in a real browser, with synthetic people only:
+ *
+ *   identity  core/identity in local mode (email codes into a loopback SMTP sink), Knowledge's client on public
+ *             admission like the QA stack; its own database and Redis db. In CI the identity IMAGE built from the
+ *             tested commit (KIE2E_IDENTITY_IMAGE, run with --network host); locally core/identity/src/server.ts.
+ *   core-api  core/core-api: the registry, Knowledge's install (its database and credential), role grants and
+ *             mappings, the access token Knowledge's authorization comes from.
+ *   Knowledge apps/knowledge's production build (`next start`), configured as QA runs it.
+ *
+ * Everything is the harness's own: databases kie2e_core, kie2e_identity and core-api's app_knowledge, Redis dbs 11
+ * (identity) and 12 (Knowledge sessions), keys and secrets made for this run in a temporary folder. The databases
+ * are dropped and the Redis dbs flushed at the start, so the Postgres and Redis must be throwaway ones on loopback
+ * (CI's service containers, or a local test server); anything else is refused before anything is touched.
+ *
+ * Phases (apps/knowledge/playwright.identity.config.ts, specs in apps/knowledge/e2e-identity/):
+ *   1. Knowledge's client on `public` admission: every spec not tagged @restricted.
+ *   2. The same identity restarted with Knowledge's client on `restricted` admission: the @restricted specs (K3, and
+ *      the returning-session and cross-tab denial returns).
+ *
+ *   KIE2E_ADMIN_URL=postgres://postgres:…@127.0.0.1:5432/postgres KIE2E_REDIS_URL=redis://127.0.0.1:6379 \
+ *     pnpm e2e:knowledge-identity [--skip-build] [-- <playwright args>]
+ */
+import { spawn, spawnSync } from "node:child_process";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import pg from "pg";
+import { bold, green, red, waitFor } from "./infra.mjs";
+import { ROOT } from "./keys.mjs";
+import { startMailSink } from "./mail-sink.mjs";
+
+export const PORTS = { identity: 4310, coreApi: 4320, knowledge: 4340, smtp: 4325, mail: 4326, adminCallback: 4399 };
+export const ISSUER = `http://localhost:${PORTS.identity}`;
+export const KNOWLEDGE_URL = `http://localhost:${PORTS.knowledge}`;
+export const ADMIN_EMAIL = "kie2e-admin@e2e.test";
+export const REDIS_DB = { identity: 11, knowledge: 12 };
+const DATABASES = ["kie2e_core", "kie2e_identity", "app_knowledge"];
+const ROLES = ["kie2e_core_api", "kie2e_identity", "app_knowledge"];
+
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+const KNOWLEDGE_DIR = path.join(ROOT, "apps/knowledge");
+const secret = (bytes = 32) => randomBytes(bytes).toString("base64url");
+
+/** Refuse anything but loopback: the harness drops databases and flushes Redis dbs. */
+export function checkLoopback(name, url) {
+  const host = new URL(url).hostname;
+  if (!LOOPBACK.has(host)) throw new Error(`${name} must point at a throwaway server on loopback (got ${host})`);
+}
+
+/** One identity clients file: Knowledge (confidential, like QA) on `admission`, and the console client the specs use. */
+export function clientsFile(admission) {
+  return {
+    clients: [
+      {
+        client_id: "knowledge",
+        primary_domain: "localhost",
+        redirect_uris: [`${KNOWLEDGE_URL}/api/auth/callback/asafarim`],
+        post_logout_redirect_uris: [`${KNOWLEDGE_URL}/`],
+        client_secret_env: "IDENTITY_CLIENT_SECRET_KNOWLEDGE",
+        admission,
+      },
+      {
+        // The Admin console's client id: identity's admin API (suspend, K4) accepts only its ID tokens. Public (PKCE);
+        // its callback is never served, the spec reads the code from the redirect.
+        client_id: "core-admin",
+        primary_domain: "localhost",
+        redirect_uris: [`http://localhost:${PORTS.adminCallback}/callback`],
+        post_logout_redirect_uris: [`http://localhost:${PORTS.adminCallback}/`],
+      },
+    ],
+  };
+}
+
+/** Raw RESP: SELECT the db, FLUSHDB. No client library needed. */
+function flushRedisDb(url, db) {
+  const u = new URL(url);
+  return new Promise((resolve, reject) => {
+    const s = createConnection({ host: u.hostname, port: Number(u.port || 6379) });
+    let out = "";
+    s.on("data", (d) => {
+      out += d.toString();
+      if ((out.match(/\r\n/g) ?? []).length >= 2) {
+        s.end();
+        if (out.startsWith("+OK\r\n+OK")) resolve();
+        else reject(new Error(`redis db ${db}: ${out.trim()}`));
+      }
+    });
+    s.on("error", reject);
+    s.write(`SELECT ${db}\r\nFLUSHDB\r\n`);
+  });
+}
+
+const dbUrl = (admin, user, password, database) => {
+  const u = new URL(admin);
+  u.username = user;
+  u.password = password;
+  u.pathname = `/${database}`;
+  return u.href;
+};
+
+async function resetDatabases(adminUrl, passwords) {
+  const admin = new pg.Client({ connectionString: adminUrl });
+  await admin.connect();
+  const ident = async (template, ...names) => {
+    const args = names.map((_, i) => `$${i + 2}::text`).join(", ");
+    const { rows } = await admin.query(`SELECT format($1::text, ${args}) AS sql`, [template, ...names]);
+    await admin.query(rows[0].sql);
+  };
+  try {
+    for (const d of DATABASES) await ident("DROP DATABASE IF EXISTS %I WITH (FORCE)", d);
+    for (const r of ROLES) await ident("DROP ROLE IF EXISTS %I", r);
+    for (const [role, database] of [
+      ["kie2e_core_api", "kie2e_core"],
+      ["kie2e_identity", "kie2e_identity"],
+    ]) {
+      const { rows } = await admin.query(
+        "SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', $1::text, $2::text) AS sql",
+        [role, passwords[role]],
+      );
+      await admin.query(rows[0].sql);
+      await ident("CREATE DATABASE %I OWNER %I", database, role);
+      await ident("REVOKE CONNECT ON DATABASE %I FROM PUBLIC", database);
+    }
+  } finally {
+    await admin.end();
+  }
+}
+
+const children = new Set();
+function start(name, command, args, { cwd = ROOT, env = process.env } = {}) {
+  const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+  const log = (d) => process.stdout.write(`[${name}] ${d}`);
+  child.stdout.on("data", (d) => process.env.KIE2E_VERBOSE && log(d));
+  child.stderr.on("data", log);
+  child.once("exit", (code, signal) => {
+    children.delete(child);
+    if (code || signal) console.error(`[${name}] exited (${signal ?? code})`);
+  });
+  children.add(child);
+  return child;
+}
+
+async function stop(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise((resolve) => {
+    child.once("exit", resolve);
+    child.kill("SIGTERM");
+  });
+}
+
+async function adminCall(token, method, route, body) {
+  const res = await fetch(`http://localhost:${PORTS.coreApi}${route}`, {
+    method,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", connection: "close" },
+    body,
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`core-api ${method} ${route}: ${res.status} ${JSON.stringify(out)}`);
+  return out;
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const sep = argv.indexOf("--");
+  const own = sep < 0 ? argv : argv.slice(0, sep);
+  const playwrightArgs = sep < 0 ? [] : argv.slice(sep + 1);
+  const skipBuild = own.includes("--skip-build");
+
+  const adminUrl = process.env.KIE2E_ADMIN_URL ?? "postgres://postgres:postgres-dev-only@127.0.0.1:55440/postgres";
+  const redisUrl = (process.env.KIE2E_REDIS_URL ?? "redis://127.0.0.1:56380").replace(/\/\d*$/, "");
+  const image = process.env.KIE2E_IDENTITY_IMAGE || "";
+  checkLoopback("KIE2E_ADMIN_URL", adminUrl);
+  checkLoopback("KIE2E_REDIS_URL", redisUrl);
+
+  const work = mkdtempSync(path.join(tmpdir(), "kie2e-"));
+  const clientsPath = path.join(work, "clients.json");
+  const passwords = { kie2e_core_api: secret(), kie2e_identity: secret() };
+  const clientSecret = secret();
+  const pgHost = new URL(adminUrl);
+
+  const coreJwk = generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" });
+  coreJwk.kid = `kie2e-core-${Date.now()}`;
+  const oidcJwk = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" });
+  Object.assign(oidcJwk, { kid: `kie2e-es256-${Date.now()}`, alg: "ES256", use: "sig" });
+
+  const identityDbUrl = dbUrl(adminUrl, "kie2e_identity", passwords.kie2e_identity, "kie2e_identity");
+  const coreDbUrl = dbUrl(adminUrl, "kie2e_core_api", passwords.kie2e_core_api, "kie2e_core");
+  const coreAdminToken = secret();
+
+  const identityEnv = {
+    // NODE_ENV=development: identity refuses a loopback issuer otherwise (config.ts); nothing else in local sign-in
+    // depends on it here (the dev-log mailer is not used: codes go through real SMTP to the sink).
+    NODE_ENV: "development",
+    PORT: String(PORTS.identity),
+    IDENTITY_ISSUER: ISSUER,
+    IDENTITY_LOGIN_METHOD: "local",
+    IDENTITY_SIGN_IN_METHODS: "email",
+    IDENTITY_HOME_URL: `${KNOWLEDGE_URL}/`,
+    IDENTITY_CLIENTS_FILE: image ? "/etc/identity/clients.json" : clientsPath,
+    IDENTITY_CLIENT_SECRET_KNOWLEDGE: clientSecret,
+    IDENTITY_REDIS_URL: `${redisUrl}/${REDIS_DB.identity}`,
+    IDENTITY_DATABASE_URL: identityDbUrl,
+    IDENTITY_OTP_SECRET: secret(36),
+    IDENTITY_COOKIE_KEYS: secret(36),
+    IDENTITY_OIDC_JWKS: JSON.stringify({ keys: [oidcJwk] }),
+    IDENTITY_BOOTSTRAP_ADMIN_EMAIL: ADMIN_EMAIL,
+    IDENTITY_AUDIT_READERS: "core-admin",
+    IDENTITY_SMTP_HOST: "127.0.0.1",
+    IDENTITY_SMTP_PORT: String(PORTS.smtp),
+    IDENTITY_SMTP_SECURITY: "none",
+    IDENTITY_SMTP_FROM: "ASafariM e2e <no-reply@e2e.test>",
+  };
+
+  const coreApiEnv = {
+    NODE_ENV: "development",
+    PORT: String(PORTS.coreApi),
+    CORE_API_URL: `http://localhost:${PORTS.coreApi}`,
+    CORE_API_DATABASE_URL: coreDbUrl,
+    CORE_API_PROVISIONER_URL: adminUrl,
+    CORE_API_APP_DB_HOST: pgHost.hostname,
+    CORE_API_APP_DB_PORT: pgHost.port || "5432",
+    CORE_API_ADMIN_TOKEN: coreAdminToken,
+    CORE_API_TOKEN_SIGNING_JWK: JSON.stringify(coreJwk),
+    CORE_API_IDENTITY_ISSUER: ISSUER,
+    CORE_API_ADMIN_CLIENT_ID: "core-admin",
+    CORE_API_APP_URL_TEMPLATE: KNOWLEDGE_URL,
+    OS_APP_KNOWLEDGE_UPSTREAM: `localhost:${PORTS.knowledge}`,
+  };
+
+  let identity;
+  const startIdentity = async (admission) => {
+    writeFileSync(clientsPath, `${JSON.stringify(clientsFile(admission), null, 2)}\n`);
+    // The image runs as its own `node` user: it must be able to read the mounted file (no secret in it: the client
+    // secret is named by client_secret_env and passed as an environment variable).
+    if (image) {
+      chmodSync(work, 0o755);
+      chmodSync(clientsPath, 0o644);
+    }
+    if (image) {
+      const envArgs = Object.keys(identityEnv).flatMap((k) => ["-e", k]);
+      identity = start(
+        "identity",
+        "docker",
+        [
+          "run",
+          "--rm",
+          "--name",
+          "kie2e-identity",
+          "--network",
+          "host",
+          "--read-only",
+          "--tmpfs",
+          "/tmp:size=8m",
+          ...envArgs,
+          "-v",
+          `${clientsPath}:/etc/identity/clients.json:ro`,
+          image,
+        ],
+        { env: { ...process.env, ...identityEnv } },
+      );
+    } else {
+      identity = start("identity", process.execPath, [path.join(ROOT, "core/identity/src/server.ts")], {
+        env: { ...process.env, ...identityEnv },
+      });
+    }
+    await waitFor(`${ISSUER}/readyz`);
+    console.log(
+      `${green("✔")} identity is up (${image ? `image ${image}` : "source"}), Knowledge on ${admission} admission`,
+    );
+  };
+  const stopIdentity = async () => {
+    if (image) spawnSync("docker", ["stop", "kie2e-identity"], { stdio: "ignore" });
+    await stop(identity);
+  };
+
+  let exitCode = 1;
+  let mail;
+  try {
+    console.log(bold("Resetting the harness's databases and Redis dbs…"));
+    await resetDatabases(adminUrl, passwords);
+    for (const db of Object.values(REDIS_DB)) await flushRedisDb(redisUrl, db);
+
+    mail = await startMailSink({ smtpPort: PORTS.smtp, httpPort: PORTS.mail });
+    await startIdentity("public");
+
+    start("core-api", process.execPath, [path.join(ROOT, "core/core-api/src/server.ts")], {
+      env: { ...process.env, ...coreApiEnv },
+    });
+    await waitFor(`http://localhost:${PORTS.coreApi}/readyz`);
+    console.log(`${green("✔")} core-api is up`);
+
+    const manifest = readFileSync(path.join(KNOWLEDGE_DIR, "platform.app.json"), "utf8");
+    const installed = await adminCall(coreAdminToken, "POST", "/admin/v1/apps/knowledge/install", manifest);
+    await adminCall(coreAdminToken, "POST", "/admin/v1/apps/knowledge/activate");
+    const knowledgeDbUrl = installed.database.url;
+    console.log(`${green("✔")} Knowledge installed in core-api (database ${installed.database.name}) and activated`);
+
+    const next = path.join(KNOWLEDGE_DIR, "node_modules/next/dist/bin/next");
+    if (!skipBuild) {
+      console.log(bold("Building Knowledge…"));
+      const b = spawnSync(process.execPath, [next, "build"], { cwd: KNOWLEDGE_DIR, stdio: "inherit" });
+      if (b.status !== 0) throw new Error("next build failed");
+    }
+    const knowledgeEnv = {
+      ...process.env,
+      NODE_ENV: "production",
+      DATABASE_URL: knowledgeDbUrl,
+      ASAFARIM_APP_ID: "knowledge",
+      ASAFARIM_REGISTRY_CREDENTIAL: installed.credential,
+      CORE_API_URL: `http://localhost:${PORTS.coreApi}`,
+      OIDC_ISSUER: ISSUER,
+      OIDC_CLIENT_SECRET: clientSecret,
+      AUTH_SECRET: secret(),
+      AUTH_SESSION_REDIS_URL: `${redisUrl}/${REDIS_DB.knowledge}`,
+      KNOWLEDGE_PUBLIC_ORIGIN: KNOWLEDGE_URL,
+      ENGAGEMENT_SALT: secret(),
+      // Knowledge's permission cache: 1 s instead of 60 s, as `pnpm dev` runs it, so a grant or revocation made by a
+      // spec reaches Knowledge within a second (production: within 60 s).
+      ASAFARIM_ACCESS_TTL_MS: "1000",
+    };
+    start("knowledge", process.execPath, [next, "start", "--port", String(PORTS.knowledge)], {
+      cwd: KNOWLEDGE_DIR,
+      env: knowledgeEnv,
+    });
+    await waitFor(`${KNOWLEDGE_URL}/health/ready`);
+    console.log(`${green("✔")} Knowledge is up at ${KNOWLEDGE_URL}`);
+
+    const specEnv = {
+      ...process.env,
+      KIE2E_BASE_URL: KNOWLEDGE_URL,
+      KIE2E_ISSUER: ISSUER,
+      KIE2E_MAIL_URL: `http://127.0.0.1:${PORTS.mail}`,
+      KIE2E_ADMIN_EMAIL: ADMIN_EMAIL,
+      KIE2E_ADMIN_CALLBACK: `http://localhost:${PORTS.adminCallback}/callback`,
+      KIE2E_CORE_API_URL: `http://localhost:${PORTS.coreApi}`,
+      KIE2E_CORE_ADMIN_TOKEN: coreAdminToken,
+      KIE2E_CORE_DATABASE_URL: coreDbUrl,
+      KIE2E_IDENTITY_DATABASE_URL: identityDbUrl,
+      KIE2E_KNOWLEDGE_DATABASE_URL: knowledgeDbUrl,
+      KIE2E_REDIS_URL: redisUrl,
+    };
+    // Async: the mail sink runs in THIS process, so the event loop must stay free while the specs run.
+    const playwright = (phase, grep) =>
+      new Promise((resolve) => {
+        const child = spawn(
+          "pnpm",
+          [
+            "--filter",
+            "@asafarim/knowledge",
+            "exec",
+            "playwright",
+            "test",
+            "-c",
+            "playwright.identity.config.ts",
+            "--output",
+            `test-results/identity-${phase}`,
+            ...grep,
+            ...playwrightArgs,
+          ],
+          {
+            cwd: ROOT,
+            stdio: "inherit",
+            env: { ...specEnv, PLAYWRIGHT_HTML_OUTPUT_DIR: `playwright-report/identity-${phase}` },
+          },
+        );
+        child.once("exit", (code) => resolve(code ?? 1));
+      });
+
+    console.log(bold("\nPhase 1: Knowledge on public admission"));
+    const first = await playwright("public", ["--grep-invert", "@restricted"]);
+
+    console.log(bold("\nPhase 2: the same identity, Knowledge on restricted admission"));
+    await stopIdentity();
+    await startIdentity("restricted");
+    const second = await playwright("restricted", ["--grep", "@restricted"]);
+    exitCode = first || second;
+    console.log(
+      exitCode === 0 ? green(bold("\nknowledge-identity e2e: OK")) : red(bold("\nknowledge-identity e2e: FAILED")),
+    );
+  } catch (err) {
+    console.error(red(`\nknowledge-identity e2e setup FAILED: ${err.stack ?? err.message}`));
+  } finally {
+    if (image) spawnSync("docker", ["stop", "kie2e-identity"], { stdio: "ignore" });
+    for (const c of [...children]) await stop(c);
+    await mail?.close();
+    rmSync(work, { recursive: true, force: true });
+  }
+  process.exit(exitCode);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) await main();
