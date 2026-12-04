@@ -34,9 +34,16 @@
  *   KIE2E_TESTORA_DIR=/path/to/asafarim-platform pnpm e2e:knowledge-identity …   (adds phase 3, the two-app specs)
  *   KIE2E_TESTORA_DIR=… pnpm e2e:knowledge-identity --two-app-only …              (phase 3 alone: CI's two-app-e2e job)
  * KIE2E_REQUIRE_TESTORA=1 (CI) refuses to start without a Testora build, so phase 3 can never be silently omitted.
+ *
+ * P3b T5 (#339), opt-in: with KIE2E_HUB_DIR also set (a checkout of asafarim-platform whose Hub is built, `pnpm
+ * --filter @asafarim/hub build`, with the account-link endpoints of PR B), phase 3 also starts Hub's production server
+ * on its own platform database (kie2e_platform, every Prisma migration applied, one synthetic platform user with a
+ * password) with the `testora` link client enabled, turns on Testora's legacy link against it, and then runs the
+ * @hub-link specs (T5). Without KIE2E_HUB_DIR nothing about Hub runs and @hub-link is not selected.
  *   KIE2E_ADMIN_URL=… KIE2E_REDIS_URL=… pnpm e2e:knowledge-identity …   (dedicated servers, e.g. CI's services)
  */
 import { spawn, spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -70,6 +77,7 @@ export const PORTS = {
   coreApi: 4320,
   knowledge: 4340,
   testora: 4350,
+  hub: 4360,
   smtp: 4325,
   mail: 4326,
   adminCallback: 4399,
@@ -77,6 +85,10 @@ export const PORTS = {
 export const ISSUER = `http://localhost:${PORTS.identity}`;
 export const KNOWLEDGE_URL = `http://localhost:${PORTS.knowledge}`;
 export const TESTORA_URL = `http://localhost:${PORTS.testora}`;
+export const HUB_URL = `http://localhost:${PORTS.hub}`;
+const PLATFORM_DATABASE = "kie2e_platform";
+/** T5's synthetic Hub-era account: the platform user whose id a Testora account links. Never a real person. */
+export const LEGACY_EMAIL = "kie2e-legacy@e2e.test";
 export const ADMIN_EMAIL = "kie2e-admin@e2e.test";
 export const REDIS_DB = { identity: 11, knowledge: 12, testora: 13 };
 const TESTORA_DATABASE = "kie2e_testora";
@@ -210,7 +222,7 @@ async function adminCall(token, method, route, body) {
  * Testora's REAL production server (its standalone build from KIE2E_TESTORA_DIR) as an OIDC client of this identity:
  * its own database, migrated with its own migrations, and its own Redis db for the shared session runtime.
  */
-async function startTestora({ adminUrl, redisUrl, clientSecret, dir, server }) {
+async function startTestora({ adminUrl, redisUrl, clientSecret, dir, server, link }) {
   const admin = new pg.Client({ connectionString: adminUrl });
   await admin.connect();
   await admin.query(`DROP DATABASE IF EXISTS ${TESTORA_DATABASE} WITH (FORCE)`);
@@ -245,11 +257,73 @@ async function startTestora({ adminUrl, redisUrl, clientSecret, dir, server }) {
       AUTH_URL: TESTORA_URL,
       NEXTAUTH_URL: TESTORA_URL,
       TESTORA_SESSION_REDIS_URL: `${redisUrl}/${REDIS_DB.testora}`,
+      ...(link
+        ? {
+            TESTORA_LEGACY_LINK_ENABLED: "true",
+            TESTORA_LINK_HUB_ORIGIN: HUB_URL,
+            TESTORA_LINK_CLIENT_SECRET: link.secret,
+          }
+        : {}),
     },
   });
   await waitFor(`${TESTORA_URL}/api/auth/csrf`);
   console.log(`${green("✔")} Testora is up at ${TESTORA_URL} (its own database and Redis db ${REDIS_DB.testora})`);
   return { databaseUrl };
+}
+
+/**
+ * Hub's REAL production server (`next start` of its build in KIE2E_HUB_DIR) for T5: its own platform database with
+ * every Prisma migration applied and one synthetic platform user, the `testora` link client enabled with Testora's
+ * loopback callback. Returns what the T5 specs need (the synthetic account's id and password are harness-made).
+ */
+async function startHub({ adminUrl, dir, linkSecret }) {
+  const admin = new pg.Client({ connectionString: adminUrl });
+  await admin.connect();
+  await admin.query(`DROP DATABASE IF EXISTS ${PLATFORM_DATABASE} WITH (FORCE)`);
+  await admin.query(`CREATE DATABASE ${PLATFORM_DATABASE}`);
+  await admin.end();
+  const u = new URL(adminUrl);
+  u.pathname = `/${PLATFORM_DATABASE}`;
+  const databaseUrl = u.href;
+  const dbDir = path.join(dir, "packages/db");
+  const migrate = spawnSync(path.join(dbDir, "node_modules/.bin/prisma"), ["migrate", "deploy"], {
+    cwd: dbDir,
+    env: { ...process.env, DATABASE_URL: databaseUrl },
+    stdio: "inherit",
+  });
+  if (migrate.status !== 0) throw new Error("the platform migrations failed");
+
+  const legacyId = `ckkie2elegacy${randomBytes(6).toString("hex")}`;
+  const legacyPassword = `Kie2e-${secret(18)}`;
+  const bcrypt = createRequire(path.join(dir, "packages/auth/package.json"))("bcryptjs");
+  const hash = await bcrypt.hash(legacyPassword, 4);
+  const db = new pg.Client({ connectionString: databaseUrl });
+  await db.connect();
+  await db.query(
+    `INSERT INTO "User" (id, email, name, password, "isActive", "updatedAt") VALUES ($1, $2, 'KIE2E legacy', $3, true, now())`,
+    [legacyId, LEGACY_EMAIL, hash],
+  );
+  await db.end();
+
+  const hubDir = path.join(dir, "apps/hub");
+  start("hub", path.join(hubDir, "node_modules/.bin/next"), ["start", "-p", String(PORTS.hub), "-H", "127.0.0.1"], {
+    cwd: hubDir,
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      DATABASE_URL: databaseUrl,
+      AUTH_SECRET: secret(),
+      AUTH_URL: HUB_URL,
+      AUTH_TRUST_HOST: "true",
+      AUTH_COOKIE_DOMAIN: "localhost",
+      HUB_LINK_CLIENTS: "testora",
+      HUB_LINK_CLIENT_SECRET_TESTORA: linkSecret,
+      HUB_LINK_CALLBACK_TESTORA: `${TESTORA_URL}/settings/account/link/callback`,
+    },
+  });
+  await waitFor(`${HUB_URL}/sign-in`);
+  console.log(`${green("✔")} Hub is up at ${HUB_URL} (its own platform database, the testora link client enabled)`);
+  return { databaseUrl, legacyId, legacyPassword };
 }
 
 async function main() {
@@ -279,6 +353,14 @@ async function main() {
     await releaseRun();
     console.error(
       red("\nknowledge-identity e2e refused to start: the two-app phase is required but KIE2E_TESTORA_DIR is not set"),
+    );
+    process.exit(1);
+  }
+  const hubDir = process.env.KIE2E_HUB_DIR ? path.resolve(process.env.KIE2E_HUB_DIR) : "";
+  if (hubDir && (!testoraDir || !existsSync(path.join(hubDir, "apps/hub/.next/BUILD_ID")))) {
+    await releaseRun();
+    console.error(
+      red("\nknowledge-identity e2e refused to start: KIE2E_HUB_DIR needs KIE2E_TESTORA_DIR and a Hub build"),
     );
     process.exit(1);
   }
@@ -529,7 +611,7 @@ async function main() {
     exitCode = 0;
     if (!twoAppOnly) {
       console.log(bold("\nPhase 1: Knowledge on public admission"));
-      const first = await playwright("public", ["--grep-invert", "@restricted|@two-app"]);
+      const first = await playwright("public", ["--grep-invert", "@restricted|@two-app|@hub-link"]);
 
       console.log(bold("\nPhase 2: the same identity, Knowledge on restricted admission"));
       await stopIdentity();
@@ -542,17 +624,31 @@ async function main() {
       console.log(bold("\nPhase 3: Knowledge and Testora on one identity (both clients public), the two-app specs"));
       await stopIdentity();
       await startIdentity("public");
+      const linkSecret = hubDir ? secret() : "";
+      const hub = hubDir ? await startHub({ adminUrl, dir: hubDir, linkSecret }) : null;
       const testora = await startTestora({
         adminUrl,
         redisUrl,
         clientSecret: testoraClientSecret,
         dir: testoraDir,
         server: testoraServer,
+        link: hub ? { secret: linkSecret } : null,
       });
       // T4 (P3b) runs Testora's owner CLI (access:bootstrap) against this run's own Testora database.
       specEnv.KIE2E_TESTORA_DATABASE_URL = testora.databaseUrl;
       const third = await playwright("two-app", ["--grep", "@two-app"]);
       exitCode = exitCode || third;
+      if (hub) {
+        console.log(bold("\nPhase 3b: Testora's legacy-account link through Hub (T5)"));
+        Object.assign(specEnv, {
+          KIE2E_HUB_URL: HUB_URL,
+          KIE2E_LEGACY_EMAIL: LEGACY_EMAIL,
+          KIE2E_LEGACY_PASSWORD: hub.legacyPassword,
+          KIE2E_LEGACY_ID: hub.legacyId,
+        });
+        const fourth = await playwright("hub-link", ["--grep", "@hub-link"]);
+        exitCode = exitCode || fourth;
+      }
     }
     console.log(
       exitCode === 0 ? green(bold("\nknowledge-identity e2e: OK")) : red(bold("\nknowledge-identity e2e: FAILED")),
