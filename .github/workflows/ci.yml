@@ -630,3 +630,81 @@ jobs:
             apps/knowledge/test-results/identity-*/
             apps/knowledge/playwright-report/identity-*/
           if-no-files-found: ignore
+
+  # P5 (#463): the two-app proof. The REAL Testora (its production server, built from a PINNED asafarim-platform
+  # commit) next to Knowledge on ONE real identity: T1 one account + SSO, T2 app-specific authorization, T3 logout and
+  # the missed-notice bound. Phase 3 only (phases 1-2 are knowledge-identity-e2e). KIE2E_REQUIRE_TESTORA makes a missing
+  # checkout or build a failure, never a silent omission. Staged evidence: packed runtime, loopback, not a registry
+  # install and not final-domain production.
+  two-app-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      KIE2E_IDENTITY_IMAGE: kie2e-identity:ci
+      KIE2E_REQUIRE_TESTORA: "1"
+      # asafarim-platform PR #995 (#994) after main (#998) was merged in: Testora on @asafarim/auth-runtime.
+      # Move only to a reviewed commit.
+      TWO_APP_PLATFORM_REF: c428a5cffa48768065f959a96c5b6b24439c3f5a
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check out asafarim-platform at the pinned commit
+        uses: actions/checkout@v7
+        with:
+          repository: AliSafari-IT/asafarim-platform
+          ref: ${{ env.TWO_APP_PLATFORM_REF }}
+          path: _two-app/asafarim-platform
+          persist-credentials: false
+      - name: The checkout is exactly the pinned commit
+        run: test "$(git -C _two-app/asafarim-platform rev-parse HEAD)" = "$TWO_APP_PLATFORM_REF"
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install redis-server (the harness runs its own)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends redis-server
+
+      - name: Build the identity image from this commit
+        run: docker build -f core/identity/Dockerfile -t kie2e-identity:ci .
+
+      - name: Install the browser
+        run: pnpm --filter @asafarim/knowledge exec playwright install --with-deps chromium
+
+      - name: Build Knowledge, core-api's dependencies and their workspace dependencies
+        run: pnpm exec turbo run build --filter=@asafarim/knowledge --filter=@asafarim/core-api... --output-logs=errors-only
+
+      - name: Build Testora (standalone production server) at the pinned commit
+        working-directory: _two-app/asafarim-platform
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+          BUILD_STANDALONE: "true"
+        run: |
+          pnpm install --frozen-lockfile
+          # Testora's workspace dependencies through turbo; Testora itself with pnpm, as its Dockerfile does: turbo's
+          # strict env mode does not pass BUILD_STANDALONE through, and without it there is no standalone server.
+          pnpm exec turbo run build --filter=testora^... --output-logs=errors-only
+          pnpm --filter testora build
+          test -f apps/testora/.next/standalone/apps/testora/server.js
+
+      - name: Knowledge and Testora on one real identity (phase 3, the two-app specs)
+        run: pnpm e2e:knowledge-identity --skip-build --two-app-only
+        env:
+          KIE2E_TESTORA_DIR: ${{ github.workspace }}/_two-app/asafarim-platform
+
+      - name: Upload the two-app evidence (reports and service logs)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: two-app-e2e
+          path: |
+            apps/knowledge/test-results/identity-*/
+            apps/knowledge/playwright-report/identity-*/
+          # warn: a run that reached the harness always leaves reports; an earlier failure already fails the job.
+          if-no-files-found: warn
+          retention-days: 30
