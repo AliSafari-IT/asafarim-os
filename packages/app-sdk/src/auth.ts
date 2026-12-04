@@ -15,4 +15,5 @@ export {
   visitorOrigin,
   withForwardedOrigin,
   type AuthConfigOptions,
+  type RebuildRequest,
 } from "@asafarim/auth-runtime/authjs";

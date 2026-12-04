@@ -3,6 +3,15 @@
 The package is private and not published to any registry. Versions follow semantic versioning so that the first
 registry release, when one is approved, starts from an accurate history.
 
+## 0.3.1
+
+- **A framework's own request class through the forwarded-origin helpers (#455).** `withForwardedOrigin(request,
+rebuild)` and `forwardedOrigin(handler, rebuild)` take an optional `rebuild(url, request)` that makes the request on
+  the visitor's origin; new exported type `RebuildRequest`. Next.js routes pass
+  `(url, request) => new NextRequest(url, request)`: next-auth reads `request.nextUrl` whenever AUTH_URL or NEXTAUTH_URL
+  is set, and the plain `Request` built before answered 500 for every auth route once the forwarded origin differed.
+  The module still imports no framework. Without `rebuild`, behaviour is unchanged (a plain `Request`). Additive.
+
 ## 0.3.0
 
 - **Back-channel logout for Auth.js apps (P2b; AUTH-P2-R01 § 3).** New `centralBackchannelLogoutHandler(runtime)` in

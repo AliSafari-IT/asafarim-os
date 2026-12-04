@@ -104,6 +104,28 @@ hooks: {
 - Auth.js: pass `{ exposeAuthorization: (authz) => ({ roles: ... }) }` as `centralAuthConfig`'s third argument; a proxy
   uses `centralSessionView(runtime, decodedToken)`, never role fields of the decoded cookie.
 
+## Forwarded origin in Next.js routes (0.3.1)
+
+Behind the gateway, an Auth.js route handler sees its own origin, so `forwardedOrigin` rebuilds the request on the
+visitor's (well-formed `x-forwarded-host` / `x-forwarded-proto` only). In a Next.js route, pass a rebuild that keeps
+the request a `NextRequest`: next-auth reads `request.nextUrl` whenever `AUTH_URL` or `NEXTAUTH_URL` is set, and a
+plain `Request` makes every auth route answer 500 once the forwarded origin differs (#455). This package imports no
+framework; the rebuild lives in the app.
+
+```ts
+// app/api/auth/[...nextauth]/route.ts
+import { forwardedOrigin } from "@asafarim/app-sdk";
+import { NextRequest } from "next/server";
+import { handlers } from "@/lib/auth";
+
+const visitor = (url: URL, request: NextRequest) => new NextRequest(url, request);
+export const GET = forwardedOrigin(handlers.GET, visitor);
+export const POST = forwardedOrigin(handlers.POST, visitor);
+```
+
+With `AUTH_URL` set, next-auth then replaces the origin with `AUTH_URL` anyway. Without it, Auth.js (`trustHost`)
+builds its `redirect_uri` from the forwarded host, so the proxy in front must overwrite `X-Forwarded-Host`.
+
 ## Back-channel logout for Auth.js apps (0.3.0)
 
 ```ts
