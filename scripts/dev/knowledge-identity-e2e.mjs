@@ -25,7 +25,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -132,11 +132,23 @@ async function resetDatabases(adminUrl, passwords) {
 }
 
 const children = new Set();
+// Every service's full output also goes to a file next to the Playwright results (CI uploads them), so a failure
+// can be read without rerunning with KIE2E_VERBOSE. Synthetic people and throwaway keys only.
+const LOG_DIR = path.join(ROOT, "apps/knowledge/test-results/identity-logs");
 function start(name, command, args, { cwd = ROOT, env = process.env } = {}) {
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+  mkdirSync(LOG_DIR, { recursive: true });
+  const file = createWriteStream(path.join(LOG_DIR, `${name}.log`), { flags: "a" });
   const log = (d) => process.stdout.write(`[${name}] ${d}`);
-  child.stdout.on("data", (d) => process.env.KIE2E_VERBOSE && log(d));
-  child.stderr.on("data", log);
+  child.stdout.on("data", (d) => {
+    file.write(d);
+    if (process.env.KIE2E_VERBOSE) log(d);
+  });
+  child.stderr.on("data", (d) => {
+    file.write(d);
+    log(d);
+  });
+  child.once("close", () => file.end());
   child.once("exit", (code, signal) => {
     children.delete(child);
     if (code || signal) console.error(`[${name}] exited (${signal ?? code})`);
@@ -170,6 +182,7 @@ async function main() {
   const own = sep < 0 ? argv : argv.slice(0, sep);
   const playwrightArgs = sep < 0 ? [] : argv.slice(sep + 1);
   const skipBuild = own.includes("--skip-build");
+  rmSync(LOG_DIR, { recursive: true, force: true });
 
   const adminUrl = process.env.KIE2E_ADMIN_URL ?? "postgres://postgres:postgres-dev-only@127.0.0.1:55440/postgres";
   const redisUrl = (process.env.KIE2E_REDIS_URL ?? "redis://127.0.0.1:56380").replace(/\/\d*$/, "");

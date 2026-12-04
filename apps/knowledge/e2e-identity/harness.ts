@@ -210,7 +210,23 @@ export async function adminIdToken(page: Page, request: APIRequestContext): Prom
   });
   await page.goto(authorize.href);
   await enterEmailAndCode(page, env("KIE2E_ADMIN_EMAIL"));
-  await expect.poll(() => code, { timeout: 30_000 }).not.toBe("");
+  await expect
+    .poll(() => code, {
+      timeout: 30_000,
+      message: "core-admin's callback never came",
+    })
+    .not.toBe("")
+    .catch(async (e: unknown) => {
+      const text = (
+        await page
+          .locator("body")
+          .innerText()
+          .catch(() => "")
+      )
+        .replace(/\s+/g, " ")
+        .slice(0, 400);
+      throw new Error(`${String(e)}\nadmin browser at ${page.url()}: ${text}`);
+    });
   const token = await request.post(`${ISSUER()}/token`, {
     form: {
       grant_type: "authorization_code",
