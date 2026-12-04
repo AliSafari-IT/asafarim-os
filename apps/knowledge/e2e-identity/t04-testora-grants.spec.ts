@@ -30,7 +30,9 @@ test.afterAll(closePools);
 
 async function signInAtTestora(page: Page, email: string) {
   await page.goto(`${testoraUrl()}/sign-in?callbackUrl=%2F`);
-  await page.waitForURL((u) => u.href.startsWith(`${ISSUER()}/login`) || u.origin === testoraUrl(), { timeout: 30_000 });
+  await page.waitForURL((u) => u.href.startsWith(`${ISSUER()}/login`) || u.origin === testoraUrl(), {
+    timeout: 30_000,
+  });
   if (page.url().startsWith(`${ISSUER()}/login`)) await enterEmailAndCode(page, email);
   await page.waitForURL((u) => u.origin === testoraUrl() && !u.pathname.startsWith("/api/auth"), { timeout: 30_000 });
 }
@@ -48,7 +50,9 @@ const roles = async (page: Page) =>
 
 /** A tester-only write: 403 without the role; with it the guard passes and the empty body is refused later (4xx ≠ 403). */
 const runStatus = async (page: Page) =>
-  (await page.request.post(`${testoraUrl()}/api/run`, { data: {}, headers: { "content-type": "application/json" } })).status();
+  (
+    await page.request.post(`${testoraUrl()}/api/run`, { data: {}, headers: { "content-type": "application/json" } })
+  ).status();
 
 const access = (page: Page, method: "POST" | "DELETE", route: string, data: unknown = {}) =>
   page.request.fetch(`${testoraUrl()}${route}`, { method, data, headers: { "content-type": "application/json" } });
@@ -68,7 +72,10 @@ function bootstrapCode(): string {
     encoding: "utf8",
   });
   expect(out.status, "access:bootstrap").toBe(0);
-  const code = out.stdout.split("\n").map((l) => l.trim()).find((l) => /^[A-Za-z0-9_-]{43}$/.test(l));
+  const code = out.stdout
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => /^[A-Za-z0-9_-]{43}$/.test(l));
   expect(code, "bootstrap code printed").toBeTruthy();
   return code!;
 }
@@ -86,7 +93,10 @@ test("T4 @two-app Testora-owned grants: bootstrap, invite → tester within 60 s
   // Owner-run bootstrap: code from the CLI, redeemed in the owner's live session.
   const bootstrap = await access(owner.page, "POST", "/api/access/bootstrap", { code: bootstrapCode() });
   expect(bootstrap.status()).toBe(200);
-  const tBootstrap = await within(async () => (await roles(owner.page)).includes("superadmin"), "owner becomes superadmin");
+  const tBootstrap = await within(
+    async () => (await roles(owner.page)).includes("superadmin"),
+    "owner becomes superadmin",
+  );
   // A second bootstrap is refused now that an admin exists.
   expect((await access(owner.page, "POST", "/api/access/bootstrap", { code: "x".repeat(43) })).status()).toBe(409);
 
@@ -108,14 +118,18 @@ test("T4 @two-app Testora-owned grants: bootstrap, invite → tester within 60 s
   };
   const grant = overview.grants.find((g) => g.label === "t4 tester" && !g.revokedAt);
   expect(grant).toBeTruthy();
-  expect((await access(owner.page, "DELETE", `/api/access/grants/${grant!.id}`, { reason: "role_change" })).status()).toBe(200);
+  expect(
+    (await access(owner.page, "DELETE", `/api/access/grants/${grant!.id}`, { reason: "role_change" })).status(),
+  ).toBe(200);
   const tRevoke = await within(async () => (await runStatus(tester.page)) === 403, "tester write refused again");
 
   // The identity admin: `identity.admin` at identity, nothing at Testora.
   const idAdmin = await newPerson(browser, env("KIE2E_ADMIN_EMAIL"));
   expect(await roles(idAdmin.page)).toEqual([]);
   expect(await runStatus(idAdmin.page)).toBe(403);
-  expect((await access(idAdmin.page, "POST", "/api/access/invites", { role: "tester", label: "x" })).status()).toBe(403);
+  expect((await access(idAdmin.page, "POST", "/api/access/invites", { role: "tester", label: "x" })).status()).toBe(
+    403,
+  );
 
   console.log(
     JSON.stringify({ evidence: "T4", bootstrapMs: tBootstrap, grantMs: tGrant, revokeMs: tRevoke, boundMs: BOUND_MS }),
