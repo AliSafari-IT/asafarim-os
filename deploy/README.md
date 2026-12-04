@@ -185,30 +185,62 @@ knowledge`. It writes the one-time credential and database URL to `.env.core-api
 
 ### Moving from learn.asafarim.site to asafarim.dev (#462)
 
-The commit that changes the manifest's `domains.primary` to `asafarim.dev` **is** the cutover: its automatic deploy
-publishes the `asafarim.dev` block and turns `learn.asafarim.site` into a redirect. Do not merge it before steps 1 to 3.
-The identity issuer (`id.asafarim.site`) and the passkey RP id do not change.
+Merging the commit that changes the manifest's `domains.primary` to `asafarim.dev` **is** the cutover. The automatic
+deploy that follows a green main publishes the `asafarim.dev` block and turns `learn.asafarim.site` into a redirect.
+The identity issuer (`id.asafarim.site`) and the passkey RP id do not change. A review approval of the PR is not the
+authorization for this procedure: the owner authorizes the coordinated cutover separately.
 
-1. **DNS and TLS.** `dig +short asafarim.dev` answers the same address as `dig +short asafarim.site`. Caddy gets the
-   certificate on the first request after the deploy. `learn.asafarim.site` keeps its record: it now only redirects.
-2. **Backups.** Confirm a fresh, restorable backup of Knowledge's database on `os-postgres` (the move changes no
-   rows: content, profiles and grants are keyed by identity subject, not by host).
-3. **The identity client.** On the VPS, in `deploy/identity/clients.json`, change the `knowledge` client in the same
-   change window, just before the merge: `primary_domain` to `asafarim.dev`, `redirect_uris` to
-   `["https://asafarim.dev/api/auth/callback/asafarim"]`, `post_logout_redirect_uris` to `["https://asafarim.dev/"]`,
-   and any `backchannel_logout_uri` to `https://asafarim.dev/api/auth/backchannel-logout`. Restart identity. identity
-   accepts ONE host per client (`core/identity/src/clients.ts`), so the old and new callbacks cannot both be
-   registered: a sign-in started on the old host in the minutes around the switch fails once and the person signs in
-   again. Media uploads: if `KNOWLEDGE_MEDIA_PUBLIC_ENDPOINT` (or the bucket's CORS) names the old host, change it in
-   `apps/knowledge/.env.production.age` in the same release.
-4. **Merge** this commit; the automatic deploy publishes the new site file.
-5. **Check:** `curl -fsS https://asafarim.dev/health/live`; `curl -sI https://learn.asafarim.site/articles/x` answers
-   301 to `https://asafarim.dev/articles/x`; `curl -sI 'https://learn.asafarim.site/api/auth/callback/asafarim?code=a&state=b'`
-   answers 302 to `https://asafarim.dev/auth/sign-in` with no query; sign in and out once on `asafarim.dev`.
-6. **What people notice:** everyone signs in once more (sessions are per host). Study marks and progress kept in the
-   browser's local storage are per origin and do **not** move to `asafarim.dev`.
-7. **Rollback:** revert this commit and restore the client entry from step 3 (both together). The database is not
-   touched in either direction; people sign in once more on the old host.
+**The unavoidable sign-in outage.** identity accepts ONE host per client (`core/identity/src/clients.ts`), so the
+`knowledge` client can name either the old or the new callback, never both. Sign-in to Knowledge therefore fails from
+the moment the new site file is published (step 6) until identity has restarted with the new client entry (step 7).
+Reading public pages is not affected. The procedure keeps that window to **the minutes between the deploy finishing and
+the client switch**, because the client is changed only AFTER the new site is live. It is never open while CI runs or
+images build, and a failed CI or deploy leaves production as it was. Also expected: everyone signs in once more
+(sessions are per host), and a sign-in in flight at the switch fails once. Study marks and progress in the browser's
+local storage are per origin and **do not move** to `asafarim.dev`.
+
+**Preflight (no effect on users; all of it before the merge):**
+
+1. **DNS:** `dig +short asafarim.dev` answers the same address as `dig +short asafarim.site`. `learn.asafarim.site`
+   keeps its record; afterwards it only redirects.
+2. **Backup:** a fresh, restorable backup of Knowledge's database on `os-postgres`. The move changes no rows: content,
+   profiles and grants are keyed by identity subject, not by host.
+3. **The PR head is current and green:** rebased on main, and every required check is green on that exact head.
+4. **The new client entry, prepared but not active:** on the VPS, copy `deploy/identity/clients.json` to
+   `deploy/identity/clients.json.before-462` (the rollback copy), and write the new entry into
+   `deploy/identity/clients.json.after-462`. In the new entry, change the `knowledge` client only:
+   - `primary_domain` to `asafarim.dev`
+   - `redirect_uris` to `["https://asafarim.dev/api/auth/callback/asafarim"]`
+   - `post_logout_redirect_uris` to `["https://asafarim.dev/"]`
+   - any `backchannel_logout_uri` to `https://asafarim.dev/api/auth/backchannel-logout`
+     Do not change the live file yet.
+5. **Media:** if `KNOWLEDGE_MEDIA_PUBLIC_ENDPOINT` (or the bucket's CORS) names the old host, the new value is already
+   in `apps/knowledge/.env.production.age` in this same PR.
+
+**Cutover (owner-authorized window):**
+
+6. **Merge**, then watch main CI and the automatic deploy to completion. If CI or the deploy fails **before** the site
+   file is published, nothing has changed for users: **abort**. Leave the client as it is and revert the merge commit
+   (or fix forward on a new PR).
+7. **Immediately after the deploy reports success:** `cp deploy/identity/clients.json.after-462 deploy/identity/clients.json`
+   and restart identity the usual by-hand way. Sign-in works again from here.
+8. **Checks (within minutes):**
+   - `curl -fsS https://asafarim.dev/health/live`;
+   - `curl -sI https://learn.asafarim.site/articles/x` answers 301 to `https://asafarim.dev/articles/x`;
+   - `curl -sI 'https://learn.asafarim.site/api/auth/callback/asafarim?code=a&state=b'` answers 302 to
+     `https://asafarim.dev/auth/sign-in`, **with no query**: a callback's code and state are never forwarded;
+   - sign in and sign out once on `asafarim.dev`.
+
+**Abort / rollback after step 7** (a failed check, or identity refusing the new file):
+
+9. Restore the client entry at once: `cp deploy/identity/clients.json.before-462 deploy/identity/clients.json` and
+   restart identity. Then revert the merge commit and let it deploy; the old site file comes back with it. Sign-in is
+   down from step 9 until that deploy finishes, and nothing else is touched. If identity refuses the new file at step 7,
+   it keeps running with the restored old file, and the same revert applies.
+   - The database is not touched in either direction.
+   - People sign in once more on the old host.
+   - Never roll back by deleting users or by widening a client's admission.
+10. **After a stable transition period:** remove the two `*-462` files.
 
 ## learn.qa.asafarim.site
 
