@@ -642,9 +642,10 @@ jobs:
     env:
       KIE2E_IDENTITY_IMAGE: kie2e-identity:ci
       KIE2E_REQUIRE_TESTORA: "1"
-      # asafarim-platform PR #995 (#994) after main (#998) was merged in: Testora on @asafarim/auth-runtime.
-      # Move only to a reviewed commit.
-      TWO_APP_PLATFORM_REF: c428a5cffa48768065f959a96c5b6b24439c3f5a
+      # asafarim-platform PR #999 (P3b PR A, stacked on #995 at c428a5c): Testora's own (iss, sub) grants, which T4
+      # needs (bootstrap CLI, /api/access). Move only to a reviewed commit; after #999 merges into #995's branch, pin
+      # #995's head.
+      TWO_APP_PLATFORM_REF: e864ec2c35022646a3713ba06964b6787e7ccc84
     steps:
       - uses: actions/checkout@v7
         with:
