@@ -633,19 +633,24 @@ jobs:
 
   # P5 (#463): the two-app proof. The REAL Testora (its production server, built from a PINNED asafarim-platform
   # commit) next to Knowledge on ONE real identity: T1 one account + SSO, T2 app-specific authorization, T3 logout and
-  # the missed-notice bound. Phase 3 only (phases 1-2 are knowledge-identity-e2e). KIE2E_REQUIRE_TESTORA makes a missing
+  # the missed-notice bound; T4 Testora's own grants; T5 the legacy link through a real Hub (phase 3b). Phase 3 only
+  # (phases 1-2 are knowledge-identity-e2e). KIE2E_REQUIRE_TESTORA makes a missing
   # checkout or build a failure, never a silent omission. Staged evidence: packed runtime, loopback, not a registry
   # install and not final-domain production.
   two-app-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       KIE2E_IDENTITY_IMAGE: kie2e-identity:ci
       KIE2E_REQUIRE_TESTORA: "1"
-      # asafarim-platform PR #999 (P3b PR A, stacked on #995 at c428a5c): Testora's own (iss, sub) grants, which T4
-      # needs (bootstrap CLI, /api/access). Move only to a reviewed commit; after #999 merges into #995's branch, pin
-      # #995's head.
-      TWO_APP_PLATFORM_REF: e864ec2c35022646a3713ba06964b6787e7ccc84
+      # asafarim-platform #995's branch head after P3b PR A (#999, Codex-accepted e864ec2) was merged into it: Testora on
+      # @asafarim/auth-runtime with its own (iss, sub) grants (T4). Same tree as e864ec2. Move only to a reviewed commit.
+      TWO_APP_PLATFORM_REF: 0941c986f81a87a9ee335ec7cf326dac21d1a674
+      # P3b T5: Hub with the account-link endpoints (asafarim-platform PR B, #1000), from its own PINNED commit and its
+      # own checkout (Hub's PR is based on main, not on #995's branch). KIE2E_REQUIRE_HUB makes a missing checkout or
+      # build a failure, so the @hub-link specs can never be silently excluded. Move only to a reviewed commit.
+      KIE2E_REQUIRE_HUB: "1"
+      TWO_APP_HUB_REF: c34b376c400e1402a8450850a6d4b552f41b86dc
     steps:
       - uses: actions/checkout@v7
         with:
@@ -659,6 +664,15 @@ jobs:
           persist-credentials: false
       - name: The checkout is exactly the pinned commit
         run: test "$(git -C _two-app/asafarim-platform rev-parse HEAD)" = "$TWO_APP_PLATFORM_REF"
+      - name: Check out asafarim-platform at the pinned Hub commit
+        uses: actions/checkout@v7
+        with:
+          repository: AliSafari-IT/asafarim-platform
+          ref: ${{ env.TWO_APP_HUB_REF }}
+          path: _two-app/hub-platform
+          persist-credentials: false
+      - name: The Hub checkout is exactly the pinned commit
+        run: test "$(git -C _two-app/hub-platform rev-parse HEAD)" = "$TWO_APP_HUB_REF"
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -693,10 +707,21 @@ jobs:
           pnpm --filter testora build
           test -f apps/testora/.next/standalone/apps/testora/server.js
 
-      - name: Knowledge and Testora on one real identity (phase 3, the two-app specs)
+      - name: Build Hub (production server) at the pinned Hub commit
+        working-directory: _two-app/hub-platform
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec turbo run build --filter=@asafarim/hub^... --output-logs=errors-only
+          pnpm --filter @asafarim/hub build
+          test -f apps/hub/.next/BUILD_ID
+
+      - name: Knowledge, Testora and Hub on one real identity (phase 3 T1-T4, phase 3b T5)
         run: pnpm e2e:knowledge-identity --skip-build --two-app-only
         env:
           KIE2E_TESTORA_DIR: ${{ github.workspace }}/_two-app/asafarim-platform
+          KIE2E_HUB_DIR: ${{ github.workspace }}/_two-app/hub-platform
 
       - name: Upload the two-app evidence (reports and service logs)
         if: always()
