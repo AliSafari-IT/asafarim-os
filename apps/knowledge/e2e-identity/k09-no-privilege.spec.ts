@@ -26,7 +26,17 @@ const ACCESS_COOKIE = "__Host-asafarim.access";
 
 /** Ask Knowledge for a fresh core-api access token (the gateway's path) and decode what it carries. */
 async function accessClaims(page: Page): Promise<{ sub: string; roles: string[]; perms: string[] }> {
-  await page.goto("/api/asafarim/session?next=/");
+  // The page may still be finishing a navigation of its own (the central-session probe's return to "/" after a
+  // sign-in or a renewal); wait for it, and retry only a navigation that one interrupted, never a failed request.
+  for (let attempt = 1; ; attempt++) {
+    await page.waitForLoadState("load");
+    try {
+      await page.goto("/api/asafarim/session?next=/");
+      break;
+    } catch (e) {
+      if (attempt >= 5 || !/is interrupted by another navigation/.test(String(e))) throw e;
+    }
+  }
   const cookie = (await page.context().cookies()).find((c) => c.name === ACCESS_COOKIE);
   expect(cookie, "an access token cookie").toBeTruthy();
   return JSON.parse(Buffer.from(cookie!.value.split(".")[1]!, "base64url").toString("utf8"));
