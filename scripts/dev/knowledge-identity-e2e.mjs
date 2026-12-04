@@ -32,6 +32,8 @@
  *
  *   pnpm e2e:knowledge-identity [--skip-build] [-- <playwright args>]
  *   KIE2E_TESTORA_DIR=/path/to/asafarim-platform pnpm e2e:knowledge-identity …   (adds phase 3, the two-app specs)
+ *   KIE2E_TESTORA_DIR=… pnpm e2e:knowledge-identity --two-app-only …              (phase 3 alone: CI's two-app-e2e job)
+ * KIE2E_REQUIRE_TESTORA=1 (CI) refuses to start without a Testora build, so phase 3 can never be silently omitted.
  *   KIE2E_ADMIN_URL=… KIE2E_REDIS_URL=… pnpm e2e:knowledge-identity …   (dedicated servers, e.g. CI's services)
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -255,6 +257,7 @@ async function main() {
   const own = sep < 0 ? argv : argv.slice(0, sep);
   const playwrightArgs = sep < 0 ? [] : argv.slice(sep + 1);
   const skipBuild = own.includes("--skip-build");
+  const twoAppOnly = own.includes("--two-app-only");
   // The host-wide run lock FIRST (AUTH-P2-R14): until it is ours, nothing is deleted, built or started, so a second
   // invocation cannot touch a running one's logs, ports, build, results or container.
   const runId = `${process.pid}-${randomBytes(4).toString("hex")}`;
@@ -271,6 +274,13 @@ async function main() {
   const image = process.env.KIE2E_IDENTITY_IMAGE || "";
   const testoraDir = process.env.KIE2E_TESTORA_DIR ? path.resolve(process.env.KIE2E_TESTORA_DIR) : "";
   const testoraServer = testoraDir && path.join(testoraDir, "apps/testora/.next/standalone/apps/testora/server.js");
+  if ((twoAppOnly || process.env.KIE2E_REQUIRE_TESTORA === "1") && !testoraDir) {
+    await releaseRun();
+    console.error(
+      red("\nknowledge-identity e2e refused to start: the two-app phase is required but KIE2E_TESTORA_DIR is not set"),
+    );
+    process.exit(1);
+  }
   if (testoraDir && !existsSync(testoraServer)) {
     await releaseRun();
     console.error(red(`\nknowledge-identity e2e refused to start: no Testora build at ${testoraServer}`));
@@ -515,14 +525,17 @@ async function main() {
         child.once("exit", (code) => resolve(code ?? 1));
       });
 
-    console.log(bold("\nPhase 1: Knowledge on public admission"));
-    const first = await playwright("public", ["--grep-invert", "@restricted|@two-app"]);
+    exitCode = 0;
+    if (!twoAppOnly) {
+      console.log(bold("\nPhase 1: Knowledge on public admission"));
+      const first = await playwright("public", ["--grep-invert", "@restricted|@two-app"]);
 
-    console.log(bold("\nPhase 2: the same identity, Knowledge on restricted admission"));
-    await stopIdentity();
-    await startIdentity("restricted");
-    const second = await playwright("restricted", ["--grep", "@restricted"]);
-    exitCode = first || second;
+      console.log(bold("\nPhase 2: the same identity, Knowledge on restricted admission"));
+      await stopIdentity();
+      await startIdentity("restricted");
+      const second = await playwright("restricted", ["--grep", "@restricted"]);
+      exitCode = first || second;
+    }
 
     if (testoraDir) {
       console.log(bold("\nPhase 3: Knowledge and Testora on one identity (both clients public), the two-app specs"));
