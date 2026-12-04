@@ -249,6 +249,7 @@ async function startTestora({ adminUrl, redisUrl, clientSecret, dir, server }) {
   });
   await waitFor(`${TESTORA_URL}/api/auth/csrf`);
   console.log(`${green("✔")} Testora is up at ${TESTORA_URL} (its own database and Redis db ${REDIS_DB.testora})`);
+  return { databaseUrl };
 }
 
 async function main() {
@@ -496,7 +497,7 @@ async function main() {
       KIE2E_IDENTITY_DATABASE_URL: identityDbUrl,
       KIE2E_KNOWLEDGE_DATABASE_URL: knowledgeDbUrl,
       KIE2E_REDIS_URL: redisUrl,
-      ...(testoraDir ? { KIE2E_TESTORA_URL: TESTORA_URL } : {}),
+      ...(testoraDir ? { KIE2E_TESTORA_URL: TESTORA_URL, KIE2E_TESTORA_DIR: testoraDir } : {}),
     };
     // Async: the mail sink runs in THIS process, so the event loop must stay free while the specs run.
     const playwright = (phase, grep) =>
@@ -541,13 +542,15 @@ async function main() {
       console.log(bold("\nPhase 3: Knowledge and Testora on one identity (both clients public), the two-app specs"));
       await stopIdentity();
       await startIdentity("public");
-      await startTestora({
+      const testora = await startTestora({
         adminUrl,
         redisUrl,
         clientSecret: testoraClientSecret,
         dir: testoraDir,
         server: testoraServer,
       });
+      // T4 (P3b) runs Testora's owner CLI (access:bootstrap) against this run's own Testora database.
+      specEnv.KIE2E_TESTORA_DATABASE_URL = testora.databaseUrl;
       const third = await playwright("two-app", ["--grep", "@two-app"]);
       exitCode = exitCode || third;
     }
