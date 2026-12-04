@@ -10,28 +10,39 @@
  *             mappings, the access token Knowledge's authorization comes from.
  *   Knowledge apps/knowledge's production build (`next start`), configured as QA runs it.
  *
- * Everything is the harness's own: databases kie2e_core, kie2e_identity and core-api's app_knowledge, Redis dbs 11
- * (identity) and 12 (Knowledge sessions), keys and secrets made for this run in a temporary folder. The databases
- * are dropped and the Redis dbs flushed at the start, so the Postgres and Redis must be throwaway ones on loopback
- * (CI's service containers, or a local test server); anything else is refused before anything is touched.
+ * Everything is the harness's own: databases kie2e_core, kie2e_identity and core-api's app_knowledge (a fixed name,
+ * core-api provision.ts), Redis dbs 11 (identity) and 12 (Knowledge sessions), keys and secrets made for this run in
+ * a temporary folder. Because it drops and flushes them, it never uses a server it does not own (AUTH-P2-R13 P1,
+ * scripts/dev/kie2e-services.mjs): by default it starts its OWN throwaway Postgres and Redis on free ports and removes
+ * them afterwards; a server handed in with KIE2E_ADMIN_URL / KIE2E_REDIS_URL is used only if it is empty (then
+ * claimed with a marker) or already carries the harness's marker, and is locked for the run. The dev stack's servers
+ * are refused. The fixed service ports below must be free, so two runs cannot overlap.
  *
  * Phases (apps/knowledge/playwright.identity.config.ts, specs in apps/knowledge/e2e-identity/):
  *   1. Knowledge's client on `public` admission: every spec not tagged @restricted.
  *   2. The same identity restarted with Knowledge's client on `restricted` admission: the @restricted specs (K3, and
  *      the returning-session and cross-tab denial returns).
  *
- *   KIE2E_ADMIN_URL=postgres://postgres:…@127.0.0.1:5432/postgres KIE2E_REDIS_URL=redis://127.0.0.1:6379 \
- *     pnpm e2e:knowledge-identity [--skip-build] [-- <playwright args>]
+ *   pnpm e2e:knowledge-identity [--skip-build] [-- <playwright args>]
+ *   KIE2E_ADMIN_URL=… KIE2E_REDIS_URL=… pnpm e2e:knowledge-identity …   (dedicated servers, e.g. CI's services)
  */
 import { spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { chmodSync, createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
 import { bold, green, red, waitFor } from "./infra.mjs";
 import { ROOT } from "./keys.mjs";
+import {
+  checkLoopback,
+  checkPortsFree,
+  claimPostgres,
+  claimRedis,
+  flushRedisDb,
+  startOwnPostgres,
+  startOwnRedis,
+} from "./kie2e-services.mjs";
 import { startMailSink } from "./mail-sink.mjs";
 
 export const PORTS = { identity: 4310, coreApi: 4320, knowledge: 4340, smtp: 4325, mail: 4326, adminCallback: 4399 };
@@ -42,15 +53,10 @@ export const REDIS_DB = { identity: 11, knowledge: 12 };
 const DATABASES = ["kie2e_core", "kie2e_identity", "app_knowledge"];
 const ROLES = ["kie2e_core_api", "kie2e_identity", "app_knowledge"];
 
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const KNOWLEDGE_DIR = path.join(ROOT, "apps/knowledge");
 const secret = (bytes = 32) => randomBytes(bytes).toString("base64url");
 
-/** Refuse anything but loopback: the harness drops databases and flushes Redis dbs. */
-export function checkLoopback(name, url) {
-  const host = new URL(url).hostname;
-  if (!LOOPBACK.has(host)) throw new Error(`${name} must point at a throwaway server on loopback (got ${host})`);
-}
+export { checkLoopback };
 
 /** One identity clients file: Knowledge (confidential, like QA) on `admission`, and the console client the specs use. */
 export function clientsFile(admission) {
@@ -74,25 +80,6 @@ export function clientsFile(admission) {
       },
     ],
   };
-}
-
-/** Raw RESP: SELECT the db, FLUSHDB. No client library needed. */
-function flushRedisDb(url, db) {
-  const u = new URL(url);
-  return new Promise((resolve, reject) => {
-    const s = createConnection({ host: u.hostname, port: Number(u.port || 6379) });
-    let out = "";
-    s.on("data", (d) => {
-      out += d.toString();
-      if ((out.match(/\r\n/g) ?? []).length >= 2) {
-        s.end();
-        if (out.startsWith("+OK\r\n+OK")) resolve();
-        else reject(new Error(`redis db ${db}: ${out.trim()}`));
-      }
-    });
-    s.on("error", reject);
-    s.write(`SELECT ${db}\r\nFLUSHDB\r\n`);
-  });
 }
 
 const dbUrl = (admin, user, password, database) => {
@@ -184,11 +171,44 @@ async function main() {
   const skipBuild = own.includes("--skip-build");
   rmSync(LOG_DIR, { recursive: true, force: true });
 
-  const adminUrl = process.env.KIE2E_ADMIN_URL ?? "postgres://postgres:postgres-dev-only@127.0.0.1:55440/postgres";
-  const redisUrl = (process.env.KIE2E_REDIS_URL ?? "redis://127.0.0.1:56380").replace(/\/\d*$/, "");
   const image = process.env.KIE2E_IDENTITY_IMAGE || "";
-  checkLoopback("KIE2E_ADMIN_URL", adminUrl);
-  checkLoopback("KIE2E_REDIS_URL", redisUrl);
+
+  // Servers the harness owns for this run (scripts/dev/kie2e-services.mjs), before anything is dropped or flushed.
+  // `releases` run at the end in order: the run locks first, then the harness's own servers are stopped and removed.
+  const releases = [];
+  const release = async () => {
+    for (const r of releases.splice(0)) await r().catch((e) => console.error(red(`release: ${e.message}`)));
+  };
+  let adminUrl;
+  let redisUrl;
+  try {
+    await checkPortsFree(PORTS);
+    if (process.env.KIE2E_ADMIN_URL) {
+      adminUrl = process.env.KIE2E_ADMIN_URL;
+      checkLoopback("KIE2E_ADMIN_URL", adminUrl);
+    } else {
+      const own = await startOwnPostgres();
+      releases.push(own.stop);
+      adminUrl = own.url;
+    }
+    if (process.env.KIE2E_REDIS_URL) {
+      redisUrl = process.env.KIE2E_REDIS_URL.replace(/\/\d*$/, "");
+      checkLoopback("KIE2E_REDIS_URL", redisUrl);
+    } else {
+      const own = await startOwnRedis();
+      releases.push(own.stop);
+      redisUrl = own.url;
+    }
+    releases.unshift(await claimPostgres(adminUrl));
+    releases.unshift(await claimRedis(redisUrl, `kie2e-${process.pid}-${Date.now()}`));
+    console.log(
+      `${green("✔")} Postgres and Redis are the harness's own (${process.env.KIE2E_ADMIN_URL ? "claimed" : "started"} / ${process.env.KIE2E_REDIS_URL ? "claimed" : "started"} for this run)`,
+    );
+  } catch (err) {
+    await release();
+    console.error(red(`\nknowledge-identity e2e refused to start: ${err.message}`));
+    process.exit(1);
+  }
 
   const work = mkdtempSync(path.join(tmpdir(), "kie2e-"));
   const clientsPath = path.join(work, "clients.json");
@@ -402,6 +422,7 @@ async function main() {
     for (const c of [...children]) await stop(c);
     await mail?.close();
     rmSync(work, { recursive: true, force: true });
+    await release();
   }
   process.exit(exitCode);
 }

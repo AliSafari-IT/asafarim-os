@@ -576,36 +576,15 @@ jobs:
 
   # P2d (AUTH-P2-R12 handoff; K1-K10 of AUTH-P2-R01 § 5): Knowledge's production build against a REAL identity and
   # core-api, in a browser. Identity runs from the image built from THIS commit's core/identity/Dockerfile, in local
-  # mode with email codes to a loopback mail sink; synthetic people only (@e2e.test). Every database and Redis db is
-  # throwaway (scripts/dev/knowledge-identity-e2e.mjs refuses non-loopback URLs). Phase 1 runs Knowledge's client on
-  # public admission, phase 2 restarts identity with it on restricted admission (@restricted specs).
+  # mode with email codes to a loopback mail sink; synthetic people only (@e2e.test). Postgres and Redis are the
+  # harness's own throwaway instances (it never drops or flushes a server it does not own). Phase 1 runs Knowledge's
+  # client on public admission, phase 2 restarts identity with it on restricted admission (@restricted specs).
   knowledge-identity-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    services:
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_PASSWORD: postgres-ci-only
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
+    # No service containers: the harness starts its OWN throwaway Postgres (the runner's PostgreSQL binaries) and
+    # Redis on free ports and removes them afterwards (AUTH-P2-R13 P1, scripts/dev/kie2e-services.mjs).
     env:
-      KIE2E_ADMIN_URL: postgres://postgres:postgres-ci-only@127.0.0.1:5432/postgres
-      KIE2E_REDIS_URL: redis://127.0.0.1:6379
       KIE2E_IDENTITY_IMAGE: kie2e-identity:ci
     steps:
       - uses: actions/checkout@v7
@@ -619,6 +598,15 @@ jobs:
 
       - name: Install
         run: pnpm install --frozen-lockfile
+
+      - name: Install redis-server (the harness runs its own)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends redis-server
+
+      # The isolation and concurrency regressions, on throwaway servers of their own; here they may not skip.
+      - name: Harness isolation regressions
+        run: node --test scripts/dev/kie2e-services.test.mjs
+        env:
+          KIE2E_REQUIRE_SERVICES: "1"
 
       - name: Build the identity image from this commit
         run: docker build -f core/identity/Dockerfile -t kie2e-identity:ci .
