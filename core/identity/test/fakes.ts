@@ -177,6 +177,7 @@ export class MemoryStore implements IdentityStore {
     principalId: string,
     details: RequestDetails = { apps: [], note: null },
   ): Promise<RequestOutcome> {
+    if (this.connectionsById.get(principalId)?.status === "revoked") return "suspended";
     if (this.connectionsById.get(principalId)?.status === "active" && details.apps.length === 0)
       return "already_connected";
     const open = this.requests.find((r) => r.principalId === principalId && r.status === "pending");
@@ -461,6 +462,10 @@ export class MemoryEphemeral implements Ephemeral {
 
   async put(key: string, value: string) {
     this.rows.set(key, value);
+  }
+
+  async peek(key: string) {
+    return this.rows.get(key) ?? null;
   }
 
   async take(key: string) {

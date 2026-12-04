@@ -212,6 +212,22 @@ export function continuePage(uid: string): string {
   );
 }
 
+/**
+ * After "Back to the app" (AUTH-P2-R10): navigates to oidc-provider's resume URL (`href`, on the issuer), which
+ * redirects to the app's callback with a bare access_denied. Not a redirect: Back is a form POST under
+ * `form-action 'self'`, and Chromium applies form-action to every redirect of that submission, so the hop to the
+ * app's domain would be blocked. A meta refresh is a new navigation; a visible link is the fallback.
+ */
+export function leavingPage(href: string, app: string): string {
+  const safe = escapeHtml(href);
+  const m = msg();
+  return page(
+    m.denied.back(app),
+    `<h1>${escapeHtml(m.denied.back(app))}</h1><p><a class="button" href="${safe}">${escapeHtml(m.common.continue)}</a></p>`,
+    { head: `<meta http-equiv="refresh" content="0;url=${safe}">`, themeToggle: false },
+  );
+}
+
 /** This page runs no script and starts no form: nothing but its own navigation, and nobody may frame it. */
 export const CONTINUE_PAGE_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";

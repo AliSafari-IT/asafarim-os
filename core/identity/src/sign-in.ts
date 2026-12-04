@@ -62,6 +62,7 @@ import {
   adminPage,
   codePage,
   continueToPage,
+  deniedPage,
   loginPage,
   messagePage,
   notConnectedPage,
@@ -74,6 +75,7 @@ import {
   type IdentityStore,
   type Principal,
   type RequestDetails,
+  type RequestOutcome,
   accessOfPrincipal,
 } from "./store.ts";
 import {
@@ -131,6 +133,11 @@ export interface SignInDeps {
   log: Logger;
 }
 
+export type InteractionAccess =
+  | { kind: "authorized"; principalId: string; authTime: number }
+  | { kind: "denied"; principalId: string; authTime: number }
+  | { kind: "none" };
+
 /** A browser whose auth session belongs to a principal admission.ts allows for the client asked about. */
 export interface AuthorizedPrincipal {
   principalId: string;
@@ -143,6 +150,29 @@ export interface SignIn {
   handle(ctx: HttpContext): Promise<boolean>;
   /** The authorized principal of this browser, if any (read fresh from the database). */
   authorizedPrincipal(ctx: HttpContext, clientId: string | null): Promise<AuthorizedPrincipal | null>;
+  /**
+   * What this browser's auth session comes to for a client, read fresh: admitted, refused (a valid session whose
+   * principal `decide` denies), or none (no session, or its principal is gone: the ordinary sign-in).
+   */
+  interactionAccess(ctx: HttpContext, clientId: string | null): Promise<InteractionAccess>;
+  /**
+   * A refused sign-in at an app (AUTH-P2-R10): records this interaction's denial context, bound to this session, its
+   * principal and the client, and sends the browser to the interaction's outcome page. The provider calls it only
+   * after verifying the interaction (its cookie and uid); `clientId` is the interaction's own.
+   */
+  denyInteraction(ctx: HttpContext, uid: string, clientId: string): Promise<void>;
+  /** GET /interaction/:uid/denied, after the provider verified the interaction. */
+  showDenied(ctx: HttpContext, uid: string, clientId: string): Promise<void>;
+  /**
+   * POST /interaction/:uid/denied ("Back to the app"), after the provider verified the interaction. The app's display
+   * name when the provider may end it with `access_denied`: the session's CSRF and the bound context check out, and
+   * the context was taken (single use). Otherwise null, and it has answered the request itself.
+   */
+  backFromDenied(ctx: HttpContext, uid: string, clientId: string): Promise<{ app: string } | null>;
+  /** POST /interaction/:uid/request: ask for access from the outcome page, then back to it. */
+  requestFromDenied(ctx: HttpContext, uid: string, clientId: string): Promise<void>;
+  /** The outcome page or its Back when the interaction can't be read (expired, or another browser's). */
+  deniedExpired(ctx: HttpContext): void;
   /** Records that an OIDC sign-in was completed from an existing auth session. */
   auditInteractionLogin(ctx: HttpContext, principalId: string, clientId: string): Promise<void>;
   loginUrl(uid: string, fresh: boolean): string;
@@ -154,6 +184,15 @@ export interface SignIn {
 
 const UID = /^[\w-]{1,64}$/;
 const clientKey = (uid: string) => `interaction-client:${uid}`;
+/** One denial context per interaction (two tabs are two interactions), as long as an interaction lives. */
+const denialKey = (uid: string) => `interaction-denial:${uid}`;
+const DENIAL_TTL_SECONDS = 600;
+/** What a denial context holds: the principal, the client, and an HMAC of the session token (no proof material). */
+interface DenialContext {
+  p: string;
+  c: string;
+  s: string;
+}
 const REQUEST_ACTION = /^\/admin\/requests\/([0-9a-f-]{36})\/(approve|reject)$/;
 const REVOKE_ACTION = /^\/admin\/connections\/([0-9a-f-]{36})\/(revoke|reconnect)$/;
 /** The admin page's notice after an action (?done=), in the admin's language. */
@@ -291,11 +330,20 @@ export function createSignIn(d: SignInDeps): SignIn {
     principal: Principal,
     extra: { justRequested?: boolean; error?: string } = {},
   ) {
-    const pending = await d.store.pendingRequest(principal.id);
+    const suspended = principal.connection === "revoked";
+    const pending = suspended ? null : await d.store.pendingRequest(principal.id);
     render(
       ctx,
-      200,
-      notConnectedPage({ csrf, pending, apps, label: principal.label, methods: principal.methods, ...extra }),
+      suspended && extra.error ? 403 : 200,
+      notConnectedPage({
+        csrf,
+        pending,
+        apps,
+        label: principal.label,
+        methods: principal.methods,
+        suspended,
+        ...extra,
+      }),
     );
   }
 
@@ -379,7 +427,10 @@ export function createSignIn(d: SignInDeps): SignIn {
     const current = fresh ? null : await currentSession(ctx);
     if (current) {
       const principal = await d.store.principal(current.session.principalId);
-      if (principal?.connection === "active") return seeOther(ctx, targetHref(target));
+      // An app's sign-in goes back to its interaction, where the provider decides for that client: admitted, or
+      // the outcome page (AUTH-P2-R10). Never the generic access page, which would strand the app's sign-in.
+      if (principal?.connection === "active" || (principal && target.kind === "interaction"))
+        return seeOther(ctx, targetHref(target));
       if (principal) return accessPage(ctx, current.session.csrf, principal);
     }
     // Reuse this browser's flow if it has one (a reload doesn't store a new one); otherwise start one,
@@ -577,7 +628,8 @@ export function createSignIn(d: SignInDeps): SignIn {
         },
       });
       d.log.info("login.not_authorized", { reason: result.cause });
-      return { authorized: false, next: "/login" };
+      // An app's sign-in goes back to its interaction, which shows why and offers the way back (AUTH-P2-R10).
+      return { authorized: false, next: flow.target.kind === "interaction" ? targetHref(flow.target) : "/login" };
     }
     await audit({
       event: "login.granted",
@@ -664,7 +716,10 @@ export function createSignIn(d: SignInDeps): SignIn {
     const principalId = verified.principalId;
     await audit({ event: "otp.verified", method: via, principalId, subjectHandle: subject, ipHandle: ip });
     const outcome = await signedIn(ctx, token, flow, principalId, via, verified.created);
-    if (!outcome.authorized) return seeOther(ctx, outcome.next);
+    // Back to an app's interaction, admitted or not, by a page that navigates (continueToPage): the interaction may
+    // still complete for its own client (a lapsed remembered client) and leave for the app's domain, which a redirect
+    // of this form submission may not do under `form-action 'self'`.
+    if (!outcome.authorized && !outcome.next.startsWith("/interaction/")) return seeOther(ctx, outcome.next);
     render(ctx, 200, continueToPage(outcome.next), CONTINUE_PAGE_CSP);
   }
 
@@ -984,8 +1039,38 @@ export function createSignIn(d: SignInDeps): SignIn {
     const connected = me.principal.connection === "active";
     const details = { ...requestDetails(form), locale: currentLocale() };
     if (connected && details.apps.length === 0) return seeOther(ctx, "/account?done=unchanged");
-    const outcome = await d.store.requestConnection(me.principal.id, details);
+    const outcome = await fileRequest(ctx, me, details);
+    if (outcome === "suspended") {
+      return accessPage(
+        ctx,
+        me.session.csrf,
+        { ...me.principal, connection: "revoked" },
+        { error: msg().denied.suspendedRequest },
+      );
+    }
     if (outcome === "already_connected") return seeOther(ctx, "/account");
+    if (connected) return seeOther(ctx, `/account?done=${outcome === "already_pending" ? "unchanged" : "requested"}`);
+    await accessPage(ctx, me.session.csrf, me.principal, { justRequested: outcome === "created" });
+  }
+
+  /**
+   * Files a request for access (audit, and a notice to the admins when new). A suspended person asks for nothing:
+   * checked here on the principal just read and again in the store's transaction; neither writes nor notifies.
+   */
+  async function fileRequest(
+    ctx: HttpContext,
+    me: { principal: Principal },
+    details: RequestDetails,
+  ): Promise<RequestOutcome> {
+    if (me.principal.connection === "revoked") {
+      d.log.info("request.refused", { reason: "suspended" });
+      return "suspended";
+    }
+    const outcome = await d.store.requestConnection(me.principal.id, details);
+    if (outcome === "suspended") {
+      d.log.info("request.refused", { reason: "suspended" });
+      return outcome;
+    }
     if (outcome === "created" || outcome === "updated") {
       await audit({
         event: outcome === "created" ? "request.created" : "request.updated",
@@ -1004,8 +1089,150 @@ export function createSignIn(d: SignInDeps): SignIn {
         }\nReview it at ${d.issuer}/admin\n`,
       );
     }
-    if (connected) return seeOther(ctx, `/account?done=${outcome === "already_pending" ? "unchanged" : "requested"}`);
-    await accessPage(ctx, me.session.csrf, me.principal, { justRequested: outcome === "created" });
+    return outcome;
+  }
+
+  // ---- a refused sign-in at an app (AUTH-P2-R10) -------------------------------------------------
+
+  const sessionBinding = (token: string) =>
+    createHmac("sha256", d.otpSecret).update(`denial-session:${token}`).digest("base64url");
+
+  async function readDenial(uid: string): Promise<{ raw: string; value: DenialContext } | null> {
+    const raw = await d.ephemeral.peek(denialKey(uid));
+    if (!raw) return null;
+    try {
+      const value = JSON.parse(raw) as DenialContext;
+      return typeof value.p === "string" && typeof value.c === "string" && typeof value.s === "string"
+        ? { raw, value }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Is this context the one this session, its principal and this client stored for this interaction? */
+  const boundTo = (c: DenialContext, current: { token: string; session: AuthSession }, clientId: string) =>
+    c.p === current.session.principalId && c.c === clientId && sameToken(c.s, sessionBinding(current.token));
+
+  /** The requesting app's configured name, or a generic label: never the raw client id. */
+  const displayName = (clientId: string) => apps.find((a) => a.id === clientId)?.name ?? msg().denied.genericApp;
+
+  async function interactionAccess(ctx: HttpContext, clientId: string | null): Promise<InteractionAccess> {
+    const current = await currentSession(ctx);
+    if (!current) return { kind: "none" };
+    // The same decision as at sign-in and in findAccount; a public client admits here too (a person signed in
+    // from another app arrives with a session and no sign-in step of their own).
+    const result = await admit(current.session.principalId, clientId);
+    // A session whose principal is gone is no session: the ordinary sign-in, nothing about the account.
+    if (!result.principal) return { kind: "none" };
+    const principalId = result.principal.id;
+    const authTime = current.session.authTime;
+    return result.decision.allow
+      ? { kind: "authorized", principalId, authTime }
+      : { kind: "denied", principalId, authTime };
+  }
+
+  async function denyInteraction(ctx: HttpContext, uid: string, clientId: string) {
+    const current = await currentSession(ctx);
+    if (!current || !UID.test(uid)) return seeOther(ctx, `/interaction/${encodeURIComponent(uid)}`);
+    const value: DenialContext = { p: current.session.principalId, c: clientId, s: sessionBinding(current.token) };
+    await d.ephemeral.put(denialKey(uid), JSON.stringify(value), DENIAL_TTL_SECONDS);
+    seeOther(ctx, `/interaction/${uid}/denied`);
+  }
+
+  async function showDenied(ctx: HttpContext, uid: string, clientId: string) {
+    const interaction = `/interaction/${uid}`;
+    const current = await currentSession(ctx);
+    const denial = await readDenial(uid);
+    // No session, or no context of this session for this interaction and client: the interaction decides afresh.
+    if (!current || !denial || !boundTo(denial.value, current, clientId)) return seeOther(ctx, interaction);
+    // Re-read: an admin may have granted (then the interaction completes) or suspended since.
+    const result = await admit(current.session.principalId, clientId);
+    if (!result.principal || result.decision.allow || result.outcome.kind !== "denied")
+      return seeOther(ctx, interaction);
+    const reason = result.outcome.reason;
+    if (reason === "unknown_account") return seeOther(ctx, interaction);
+    const variant = reason === "suspended" ? "suspended" : reason === "needs_verification" ? reason : "restricted";
+    render(
+      ctx,
+      200,
+      deniedPage({
+        variant,
+        csrf: current.session.csrf,
+        uid,
+        app: displayName(clientId),
+        clientId,
+        apps,
+        pending: variant === "restricted" ? await d.store.pendingRequest(result.principal.id) : null,
+        label: result.principal.label,
+        methods: result.principal.methods,
+      }),
+    );
+  }
+
+  /** A Back or request that can't be honoured: nothing finished, nothing written; start again from the interaction. */
+  function deniedRefused(ctx: HttpContext, uid: string, status = 400) {
+    render(
+      ctx,
+      status,
+      messagePage({
+        title: msg().flow.expiredTitle,
+        message: msg().flow.expiredText,
+        link: { href: `/interaction/${uid}`, label: msg().flow.startAgain },
+      }),
+    );
+  }
+
+  async function backFromDenied(ctx: HttpContext, uid: string, clientId: string): Promise<{ app: string } | null> {
+    const form = await readForm(ctx);
+    // The session AND its principal, read now (R11 F1): a session whose principal was deleted since the page was
+    // issued is no session. Existence only: Back is not re-decided, so a suspended principal or one whose access
+    // changed still cancels its own interaction.
+    const current = await requireSession(ctx);
+    // CSRF first: a forged POST must not use up a valid context.
+    if (!form || !current || !sameToken(form.get("csrf"), current.session.csrf)) {
+      deniedRefused(ctx, uid, 403);
+      return null;
+    }
+    const denial = await readDenial(uid);
+    if (!denial || !boundTo(denial.value, current, clientId)) {
+      deniedRefused(ctx, uid);
+      return null;
+    }
+    // Single use: only the request that takes this exact context goes on. Not re-decided: Back may cancel its own
+    // interaction whatever an admin changed since.
+    if ((await d.ephemeral.take(denialKey(uid))) !== denial.raw) {
+      deniedRefused(ctx, uid);
+      return null;
+    }
+    d.log.info("interaction.denied_back", { uid, clientId });
+    return { app: displayName(clientId) };
+  }
+
+  async function requestFromDenied(ctx: HttpContext, uid: string, clientId: string) {
+    const form = await readForm(ctx);
+    const me = await requireSession(ctx);
+    if (!me) return seeOther(ctx, `/interaction/${uid}`);
+    if (!form || !sameToken(form.get("csrf"), me.session.csrf)) return deniedRefused(ctx, uid, 403);
+    const denial = await readDenial(uid);
+    if (!denial || !boundTo(denial.value, me, clientId)) return deniedRefused(ctx, uid);
+    await fileRequest(ctx, me, { ...requestDetails(form), locale: currentLocale() });
+    // The outcome page shows the request (pending) or the suspension, from the server's state.
+    seeOther(ctx, `/interaction/${uid}/denied`);
+  }
+
+  function deniedExpired(ctx: HttpContext) {
+    // Nothing to finish and no callback to make up: identity's own sign-in. No app link: the only configured
+    // address per client is its post-logout URI, which is not a landing page (AUTH-P2-R10).
+    render(
+      ctx,
+      400,
+      messagePage({
+        title: msg().denied.expiredTitle,
+        message: msg().denied.expiredText,
+        link: { href: "/login", label: msg().flow.startAgain },
+      }),
+    );
   }
 
   async function postLogout(ctx: HttpContext) {
@@ -1264,13 +1491,8 @@ export function createSignIn(d: SignInDeps): SignIn {
   }
 
   async function authorizedPrincipal(ctx: HttpContext, clientId: string | null): Promise<AuthorizedPrincipal | null> {
-    const current = await currentSession(ctx);
-    if (!current) return null;
-    // The same decision as at sign-in and in findAccount; a public client admits here too (a person signed in
-    // from another app arrives with a session and no sign-in step of their own).
-    const result = await admit(current.session.principalId, clientId);
-    if (!result.decision.allow || !result.principal) return null;
-    return { principalId: result.principal.id, authTime: current.session.authTime };
+    const access = await interactionAccess(ctx, clientId);
+    return access.kind === "authorized" ? { principalId: access.principalId, authTime: access.authTime } : null;
   }
 
   async function auditInteractionLogin(ctx: HttpContext, principalId: string, clientId: string) {
@@ -1280,6 +1502,12 @@ export function createSignIn(d: SignInDeps): SignIn {
   return {
     handle,
     authorizedPrincipal,
+    interactionAccess,
+    denyInteraction,
+    showDenied,
+    backFromDenied,
+    requestFromDenied,
+    deniedExpired,
     auditInteractionLogin,
     endAuthSession,
     loginUrl: (uid, fresh) => `/login?uid=${encodeURIComponent(uid)}${fresh ? "&fresh=1" : ""}`,

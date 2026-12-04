@@ -34,6 +34,7 @@ import {
   THEME_JS,
   continuePage,
   errorPage,
+  leavingPage,
   loggedOutPage,
   logoutPage,
 } from "./pages.ts";
@@ -398,25 +399,30 @@ export function createProvider(deps: ProviderDeps): Provider {
         // Finish the login if this browser has an SMS auth session whose principal is connected
         // (and, when the app asked for a new sign-in, a recent one); otherwise send it to the SMS
         // sign-in, which comes back to this URL when done.
+        // A session the client's decision refuses, once fresh enough, gets the outcome page (AUTH-P2-R10): why, and
+        // a Back that ends this interaction with access_denied. Fresh proof and an existing session both land there.
         const sms = login.signIn;
         const reasons: string[] = details.prompt.reasons ?? [];
         const maxAge = Number(details.params.max_age);
-        const authorized = await sms.authorizedPrincipal(
-          ctx as unknown as HttpContext,
-          String(details.params.client_id ?? "") || null,
-        );
-        const age = authorized ? Math.floor(Date.now() / 1000) - authorized.authTime : Infinity;
+        const clientId = String(details.params.client_id ?? "");
+        const access = await sms.interactionAccess(ctx as unknown as HttpContext, clientId || null);
+        const age = access.kind === "none" ? Infinity : Math.floor(Date.now() / 1000) - access.authTime;
         const fresh =
           (!reasons.includes("login_prompt") || age <= FRESH_LOGIN_SLACK_SECONDS) &&
           (!reasons.includes("max_age") || (Number.isFinite(maxAge) && age <= maxAge));
-        if (!authorized || !fresh) {
-          log.info("interaction.sms_login", { uid, reason: authorized ? "fresh_login" : "no_session" });
-          await sms.rememberClient(uid, String(details.params.client_id ?? ""));
+        if (access.kind === "none" || !fresh) {
+          log.info("interaction.sms_login", { uid, reason: access.kind === "none" ? "no_session" : "fresh_login" });
+          await sms.rememberClient(uid, clientId);
           ctx.set("Cache-Control", "no-store");
-          ctx.redirect(sms.loginUrl(uid, Boolean(authorized)));
+          ctx.redirect(sms.loginUrl(uid, access.kind !== "none"));
           return;
         }
-        const clientId = String(details.params.client_id ?? "");
+        if (access.kind === "denied") {
+          log.info("interaction.denied", { uid, clientId });
+          await sms.denyInteraction(ctx as unknown as HttpContext, uid, clientId);
+          return;
+        }
+        const authorized = access;
         await sms.auditInteractionLogin(ctx as unknown as HttpContext, authorized.principalId, clientId);
         log.info("interaction.login", { uid, clientId });
         await provider.interactionFinished(
@@ -434,6 +440,58 @@ export function createProvider(deps: ProviderDeps): Provider {
       log.info("interaction.handoff", { uid, clientId: String(details.params.client_id ?? "") });
       ctx.set("Cache-Control", "no-store");
       ctx.redirect(target.href);
+      return;
+    }
+
+    // /interaction/:uid/denied (GET: the outcome page; POST: Back) and POST /interaction/:uid/request, local mode
+    // only (AUTH-P2-R10). Under /interaction/<uid>, so the browser sends the provider's interaction cookie: the
+    // interaction is read from it and must be this uid's. The client is the interaction's own, never a form value.
+    const denied = /^\/interaction\/([\w-]+)\/(denied|request)$/.exec(path);
+    if (denied && login.method === "local") {
+      const [, uid, action] = denied as unknown as [string, string, "denied" | "request"];
+      const isGet = ctx.method === "GET";
+      if (!(isGet && action === "denied") && ctx.method !== "POST") {
+        ctx.status = 405;
+        return;
+      }
+      const sms = login.signIn;
+      const hctx = ctx as unknown as HttpContext;
+      let details;
+      try {
+        details = await provider.interactionDetails(ctx.req, ctx.res);
+      } catch {
+        details = null;
+      }
+      if (!details || details.uid !== uid || details.prompt.name !== "login") {
+        sms.deniedExpired(hctx);
+        return;
+      }
+      const clientId = String(details.params.client_id ?? "");
+      if (action === "request") {
+        await sms.requestFromDenied(hctx, uid, clientId);
+        return;
+      }
+      if (isGet) {
+        await sms.showDenied(hctx, uid, clientId);
+        return;
+      }
+      const leaving = await sms.backFromDenied(hctx, uid, clientId);
+      if (!leaving) return;
+      log.info("interaction.access_denied", { uid, clientId });
+      // oidc-provider builds the callback when the browser resumes: the registered redirect_uri, the client's state
+      // and iss, and a bare access_denied (no error_description; nothing about the account reaches the app).
+      const returnTo = await provider.interactionResult(
+        ctx.req,
+        ctx.res,
+        { error: "access_denied" },
+        { mergeWithLastSubmission: false },
+      );
+      // A page that navigates there, not a redirect: see leavingPage. The resume URL is always on the issuer.
+      const resume = new URL(returnTo, deps.issuer);
+      if (resume.origin !== new URL(deps.issuer).origin) throw new Error("interaction resume URL is not on the issuer");
+      sendHtml(ctx, 200, leavingPage(resume.href, leaving.app));
+      ctx.set("Referrer-Policy", "no-referrer");
+      ctx.set("Content-Security-Policy", CONTINUE_PAGE_CSP);
       return;
     }
 
