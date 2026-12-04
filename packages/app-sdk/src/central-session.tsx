@@ -2,15 +2,24 @@
 
 import { useEffect } from "react";
 
-/** A status probe is never authorization. Only the server's validated OIDC session can grant app access. */
+/**
+ * A status probe is never authorization. Only the server's validated OIDC session can grant app access.
+ *
+ * `autoSignIn` (default true): whether this page may start the tab's one automatic sign-in. An app passes false on its
+ * explicit sign-in outcome pages: there the probe records the central session as already tried in this tab instead,
+ * so a refusal the person started with the app's own button is not followed by an automatic second attempt, on that
+ * page or the next. Everything else (signed-out reload, outage handling) is unchanged.
+ */
 export function CentralSession({
   issuer,
   clientId,
   signIn,
+  autoSignIn = true,
 }: {
   issuer: string;
   clientId: string;
   signIn: (form: FormData) => Promise<void>;
+  autoSignIn?: boolean;
 }) {
   useEffect(() => {
     let stopped = false;
@@ -54,6 +63,7 @@ export function CentralSession({
         if (typeof central.sessionKey !== "string" || sessionStorage.getItem(key) === central.sessionKey) return;
         // Once per central browser session per tab, including denied admission/cancelled OIDC.
         sessionStorage.setItem(key, central.sessionKey);
+        if (!autoSignIn) return;
         const form = new FormData();
         form.set("next", location.pathname + location.search);
         await signIn(form);
@@ -76,6 +86,6 @@ export function CentralSession({
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [issuer, clientId, signIn]);
+  }, [issuer, clientId, signIn, autoSignIn]);
   return null;
 }

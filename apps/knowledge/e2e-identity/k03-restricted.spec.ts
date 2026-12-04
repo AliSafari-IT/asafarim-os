@@ -6,11 +6,10 @@
  * Back ends Knowledge's sign-in with access_denied and returns the browser to Knowledge. No Knowledge cookie and no
  * Knowledge session in its store, at any point.
  *
- * FINDING 1 (P2d, reported in AUTH-P2-R13-request): that return lands on Auth.js's built-in sign-in page
- * (/api/auth/signin?error=OAuthCallbackError), not Knowledge's branded /auth/denied. A provider error with a VALID
- * state is Auth.js's OAuthCallbackError, whose kind is "signIn", so it goes to `pages.signIn`, which Knowledge does not
- * set (P2c set only `pages.error`; the UI-only spec forged the state, which takes the `error` path). The test that
- * asks for the branded page is marked as an expected failure until a reviewed fix lands.
+ * That return lands on Knowledge's own branded page. A provider refusal with a VALID state is Auth.js's
+ * OAuthCallbackError, whose kind is "signIn", so it goes to `pages.signIn`: Knowledge's /auth/sign-in, which shows the
+ * same generic "Sign-in not completed" page as /auth/denied when `error` is present (P2d finding 1, fixed in the P2
+ * closeout, AUTH-P2-R15 item 2).
  *
  * Returning session and cross-tab (R12 handoff): a person already signed in at identity is refused WITHOUT a code;
  * Knowledge's central-session probe (app-sdk CentralSession) starts that sign-in by itself, once per tab per identity
@@ -19,9 +18,9 @@
  *
  * FINDING 2: Auth.js keeps one state/PKCE/nonce cookie set per browser, so of two sign-ins started in two tabs only the
  * later can finish; the earlier tab's Back lands on /auth/denied?error=Configuration (fail closed, misleading code).
- * FINDING 3: the probe's once-per-tab guard is set only by the probe, so after a refused sign-in started by the
- * button, the next Knowledge page in that tab (including /auth/denied) makes one more automatic attempt: one extra
- * refusal round trip, then it stops. Both are asserted as observed, so a change to either shows up here.
+ * The probe never starts a sign-in on Knowledge's outcome pages (/auth/*): it records the tab's one attempt there, so
+ * after a refusal, whether the button or the probe started it, neither that page nor the next Knowledge page in the
+ * tab makes another automatic round trip to identity (P2d finding 3, fixed in the P2 closeout, AUTH-P2-R15 item 3).
  */
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import {
@@ -53,6 +52,36 @@ async function back(page: Page): Promise<URL> {
   return new URL(page.url());
 }
 
+/** Counts the tab's top-level navigations to identity from now on: an automatic sign-in attempt is one. */
+function identityVisits(page: Page): () => number {
+  let visits = 0;
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame() && frame.url().startsWith(ISSUER())) visits++;
+  });
+  return () => visits;
+}
+
+/** Knowledge's branded outcome page for a refusal with a valid state (pages.signIn with `?error=`). */
+async function onBrandedOutcome(page: Page, landed: URL) {
+  expect(landed.pathname).toBe("/auth/sign-in");
+  expect(landed.searchParams.has("error")).toBe(true);
+  await expect(page.getByTestId("sign-in-denied")).toBeVisible();
+  // Generic: the category in the query is not shown.
+  expect(await page.getByTestId("sign-in-denied").innerText()).not.toContain(landed.searchParams.get("error")!);
+}
+
+/** The tab stays on Knowledge: on this page and on Knowledge's home page, no automatic attempt goes to identity. */
+async function noAutomaticAttempt(page: Page, visits: () => number) {
+  const before = visits();
+  await page.waitForTimeout(3_000);
+  expect(new URL(page.url()).origin).toBe(KNOWLEDGE);
+  await page.goto("/");
+  await page.waitForTimeout(3_000);
+  expect(new URL(page.url()).origin).toBe(KNOWLEDGE);
+  await expect(page.getByTestId("sign-in")).toBeVisible();
+  expect(visits() - before, "automatic sign-in attempts after the refusal").toBe(0);
+}
+
 async function noKnowledgeSession(context: BrowserContext, sessions: number) {
   expect(await sessionCookie(context)).toBeUndefined();
   expect((await knowledgeSessionKeys()).length).toBe(sessions);
@@ -81,17 +110,19 @@ test("K3 @restricted a proven person with no admission is refused before any Kno
   await noKnowledgeSession(context, sessions);
 });
 
-test("K3 @restricted Back lands on Knowledge's own branded page (/auth/denied)", async ({ page }) => {
+test("K3 @restricted Back lands on Knowledge's own branded page; a button-started refusal makes no automatic second attempt", async ({
+  page,
+  context,
+}) => {
+  const sessions = (await knowledgeSessionKeys()).length;
   await startAtKnowledge(page);
   await enterEmailAndCode(page, person("k3-branded"));
   await expect(page.getByTestId("denied-back")).toBeVisible();
+  const visits = identityVisits(page);
   const landed = await back(page);
-  // What happens today (FINDING 1), asserted as an ordinary expectation, so a setup failure is never masked:
-  expect(`${landed.pathname}${landed.search}`).toBe("/api/auth/signin?error=OAuthCallbackError");
-  // Only the branded-page expectation below is the known failure; it is not counted as branded-denial acceptance.
-  test.fail(true, "P2d finding 1: a valid-state refusal goes to pages.signIn, unset in Knowledge; see the header");
-  expect(`${landed.pathname}${landed.search}`).toBe("/auth/denied");
-  await expect(page.getByTestId("sign-in-denied")).toBeVisible();
+  await onBrandedOutcome(page, landed);
+  await noAutomaticAttempt(page, visits);
+  await noKnowledgeSession(context, sessions);
 });
 
 test("@restricted a returning identity session: refused without a code, once per tab, and Back returns to Knowledge", async ({
@@ -108,12 +139,11 @@ test("@restricted a returning identity session: refused without a code, once per
   await expect(page.locator("#code")).toHaveCount(0);
   await noKnowledgeSession(context, sessions);
 
-  expect((await back(page)).origin).toBe(KNOWLEDGE);
-  // Back on Knowledge in the same tab: no second automatic attempt, no loop.
-  await page.goto("/");
-  await page.waitForTimeout(3_000);
-  expect(new URL(page.url()).origin).toBe(KNOWLEDGE);
-  await expect(page.getByTestId("sign-in")).toBeVisible();
+  const visits = identityVisits(page);
+  const landed = await back(page);
+  await onBrandedOutcome(page, landed);
+  // Back on Knowledge in the same tab: no second automatic attempt, on the outcome page or the next: no loop.
+  await noAutomaticAttempt(page, visits);
   await noKnowledgeSession(context, sessions);
 });
 
@@ -146,17 +176,10 @@ test("@restricted cross-tab: each tab is refused and returns to Knowledge, never
   // the older sign-in cannot finish: Knowledge's generic page (fail closed; P2d finding 2 in the R13 request).
   await one.getByTestId("denied-back").locator('button[type="submit"]').click();
   await one.waitForURL((u) => u.origin === KNOWLEDGE && u.pathname === "/auth/denied", { timeout: 30_000 });
+  await expect(one.getByTestId("sign-in-denied")).toBeVisible();
   await noKnowledgeSession(context, sessions);
-  // That page is a Knowledge page, and tab one's sign-in was started by the button, not the probe, so the probe has
-  // not yet had its one attempt in this tab: it makes it, identity refuses again without a code (P2d finding 3).
-  await one.waitForURL((u) => u.href.startsWith(ISSUER()), { timeout: 30_000 });
-  await expect(one.getByTestId("denied-back")).toBeVisible();
-  await expect(one.locator("#code")).toHaveCount(0);
-  expect((await back(one)).origin).toBe(KNOWLEDGE);
-  // Now the tab's one attempt is spent: it stays on Knowledge.
-  await one.goto("/");
-  await one.waitForTimeout(3_000);
-  expect(new URL(one.url()).origin).toBe(KNOWLEDGE);
+  // An outcome page: the probe makes no attempt there, nor on the next Knowledge page in that tab.
+  await noAutomaticAttempt(one, identityVisits(one));
   await noKnowledgeSession(context, sessions);
 
   // Tab one's first interaction is finished: the same page's Back in tab three resumes nothing and stays on identity.

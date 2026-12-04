@@ -1,6 +1,6 @@
 /** P2c (AUTH-P2-R01 § 4): the return path after sign-in, and the sign-up display switch. */
 import { describe, expect, it, vi } from "vitest";
-import { RETURN_PATH_MAX, redirectWithin, safeReturnPath } from "../lib/return-path";
+import { RETURN_PATH_MAX, redirectWithin, safeReturnPath, signInReturnPath } from "../lib/return-path";
 import { signInOrigins } from "../lib/site";
 import { signInLabel, signupLinkEnabled } from "../lib/signup";
 
@@ -127,6 +127,31 @@ describe("redirectWithin with several trusted origins (R07: Auth.js's redirect_u
   it("takes the path of a URL on any trusted origin, and answers on the request's", () => {
     expect(redirect({ url: `${gateway}/studio`, baseUrl: direct })).toBe(`${direct}/studio`);
     expect(redirect({ url: "http://localhost:4141/studio", baseUrl: direct })).toBe(`${direct}/`);
+  });
+});
+
+describe("signInReturnPath (/auth/sign-in's callbackUrl)", () => {
+  const origins = ["https://learn.asafarim.site", "http://localhost:4340"];
+  it("keeps a safe path, bare or on exactly a trusted origin", () => {
+    expect(signInReturnPath("/studio/courses?x=1", origins)).toBe("/studio/courses?x=1");
+    expect(signInReturnPath("https://learn.asafarim.site/studio", origins)).toBe("/studio");
+    expect(signInReturnPath("http://localhost:4340/articles/a#b", origins)).toBe("/articles/a#b");
+  });
+  it("anything else is the home page", () => {
+    for (const bad of [
+      undefined,
+      ["/studio"],
+      "",
+      "https://evil.example/studio",
+      "https://learn.asafarim.site.evil.example/studio",
+      "https://learn.asafarim.site//evil.example",
+      "https://LEARN.asafarim.site/studio",
+      "http://localhost:43400/studio",
+      "//evil.example",
+      "/%2F%2Fevil.example",
+      "javascript:alert(1)",
+    ])
+      expect(signInReturnPath(bad, origins), String(bad)).toBe("/");
   });
 });
 

@@ -47,6 +47,39 @@ test.describe("sign-in outcomes", () => {
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
   });
 
+  test("/auth/sign-in (pages.signIn) with an error: the same generic page, never its query", async ({ page }) => {
+    const res = await page.goto(
+      "/auth/sign-in?error=OAuthCallbackError&error_description=Your%20account%20is%20suspended&reason=suspended&sub=abc123",
+    );
+    expect(res?.status()).toBe(200);
+    await expect(page.getByRole("heading", { name: "Sign-in not completed" })).toBeVisible();
+    const text = (await page.getByTestId("sign-in-denied").innerText()).toLowerCase();
+    for (const s of ["suspended", "oauthcallbackerror", "abc123", "callback"]) expect(text).not.toContain(s);
+    await expect(page.getByTestId("sign-in-start")).toHaveCount(0);
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+  });
+
+  test("/auth/sign-in without an error: one button, whose return path is a path on this site only", async ({
+    page,
+  }) => {
+    // Auth.js's own sign-in route forwards to Knowledge's page with the callback URL.
+    await page.goto(`/api/auth/signin?callbackUrl=${encodeURIComponent("/studio/courses")}`);
+    await expect(page).toHaveURL(/\/auth\/sign-in\?/);
+    await expect(page.getByTestId("sign-in-start")).toBeVisible();
+    await expect(page.getByTestId("sign-in-denied")).toHaveCount(0);
+    const next = page.getByTestId("sign-in-start").locator('input[name="next"]');
+    await expect(next).toHaveValue("/studio/courses");
+    for (const [callbackUrl, expected] of <const>[
+      [`${ORIGIN}/studio`, "/studio"],
+      ["https://evil.example/studio", "/"],
+      ["//evil.example", "/"],
+      ["/%2F%2Fevil.example", "/"],
+    ]) {
+      await page.goto(`/auth/sign-in?callbackUrl=${encodeURIComponent(callbackUrl)}`);
+      await expect(next, callbackUrl).toHaveValue(expected);
+    }
+  });
+
   test("the sign-up words are off by default", async ({ page }) => {
     await page.goto("/studio");
     await expect(page.getByTestId("signin")).toBeVisible();
