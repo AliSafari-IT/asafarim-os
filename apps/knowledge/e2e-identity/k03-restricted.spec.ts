@@ -82,10 +82,14 @@ test("K3 @restricted a proven person with no admission is refused before any Kno
 });
 
 test("K3 @restricted Back lands on Knowledge's own branded page (/auth/denied)", async ({ page }) => {
-  test.fail(true, "P2d finding: lands on /api/auth/signin?error=OAuthCallbackError (pages.signIn unset); see header");
   await startAtKnowledge(page);
   await enterEmailAndCode(page, person("k3-branded"));
+  await expect(page.getByTestId("denied-back")).toBeVisible();
   const landed = await back(page);
+  // What happens today (FINDING 1), asserted as an ordinary expectation, so a setup failure is never masked:
+  expect(`${landed.pathname}${landed.search}`).toBe("/api/auth/signin?error=OAuthCallbackError");
+  // Only the branded-page expectation below is the known failure; it is not counted as branded-denial acceptance.
+  test.fail(true, "P2d finding 1: a valid-state refusal goes to pages.signIn, unset in Knowledge; see the header");
   expect(`${landed.pathname}${landed.search}`).toBe("/auth/denied");
   await expect(page.getByTestId("sign-in-denied")).toBeVisible();
 });
