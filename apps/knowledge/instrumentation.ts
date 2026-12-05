@@ -17,6 +17,15 @@ export async function register() {
   const { scheduleMediaCleanup } = await import("./lib/media/schedule");
   scheduleMediaCleanup();
   if (process.env.DATABASE_URL) {
+    // Knowledge's own accounts (#481): the package's tables, in this database, before the first sign-in.
+    const { authMode } = await import("./lib/auth-mode");
+    if (authMode() === "app-auth") {
+      const [{ migrate }, { db }] = await Promise.all([import("@asafarim/app-auth/migrations"), import("./lib/db")]);
+      const applied = await migrate(await db());
+      if (applied.length) console.log(`app-auth migrations applied: ${applied.join(", ")}`);
+      const { knowledgeAppAuth } = await import("./lib/app-auth");
+      knowledgeAppAuth(); // validates the app-auth settings now: a wrong config refuses to start
+    }
     // The outbox relay (knowledge.comment.created.v1): off without ASAFARIM_NATS_URL, events then wait in the outbox.
     const { startEventRelay } = await import("./lib/event-relay");
     await startEventRelay();

@@ -10,6 +10,7 @@ import { signInAction, signOutAction } from "@/app/actions";
 import { auth } from "@/lib/auth";
 import { describeAccess } from "@/lib/gate";
 import { getPlatform } from "@/lib/platform";
+import { authMode } from "@/lib/auth-mode";
 import { PERMISSIONS } from "@/lib/policy";
 import { KnowledgeMark } from "./KnowledgeMark";
 import { NavMenu } from "./NavMenu";
@@ -20,11 +21,15 @@ export const APP_NAME = "ASafariM Knowledge";
 export async function TopBar({ next = "/" }: { next?: string }) {
   const session = await auth();
   const subject = session?.user?.id;
+  // The platform launcher (other ASafariM apps) only with identity sign-in; app-auth (#481) accounts are Knowledge's own.
+  const ownAccounts = authMode() === "app-auth";
   const [apps, access] = subject
     ? await Promise.all([
-        getPlatform()
-          .access.launcher(subject)
-          .catch(() => []),
+        ownAccounts
+          ? Promise.resolve([])
+          : getPlatform()
+              .access.launcher(subject)
+              .catch(() => []),
         describeAccess(subject),
       ])
     : [[], null];
@@ -60,7 +65,18 @@ export async function TopBar({ next = "/" }: { next?: string }) {
           <ThemeToggle />
           {subject ? (
             <>
-              <AppSwitcher apps={apps} current="knowledge" fallback={{ name: APP_NAME, glyph: "KN" }} variant="icon" />
+              {ownAccounts ? (
+                <Link href="/account" className="nav-link" data-testid="account-link">
+                  Account
+                </Link>
+              ) : (
+                <AppSwitcher
+                  apps={apps}
+                  current="knowledge"
+                  fallback={{ name: APP_NAME, glyph: "KN" }}
+                  variant="icon"
+                />
+              )}
               <UserMenu
                 name={session?.user?.name}
                 email={session?.user?.email}

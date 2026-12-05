@@ -1,5 +1,6 @@
-# The QA copy of ASafariM Knowledge (learn.qa.asafarim.site) and the services it signs in and registers with
-# (id.qa.asafarim.site, a core-api of its own), plus a mail sink (mail.qa.asafarim.site). Compose project
+# The QA copy of ASafariM Knowledge (qa.asafarim.dev, its own sign-in with @asafarim/app-auth, #481) and the services
+# it registers with (a core-api of its own; QA identity still runs but is no longer published or used by Knowledge),
+# plus a mail sink (mail.qa.asafarim.site). Compose project
 # `asafarim-os-qa`, next to production's `asafarim-os` on the same VPS: it shares NOTHING with production but the
 # edge's network and the images. Its own Postgres, its own Redis, its own identity with its own accounts, its own
 # secrets (generated on the VPS by deploy/qa-deploy.sh, never in git). No email leaves it: identity's codes land in
@@ -62,7 +63,7 @@ services:
       CORE_API_APP_DB_PORT: "5432"
       OS_APP_KNOWLEDGE_UPSTREAM: qa-os-knowledge:3000
       # The launcher opens apps on QA's host, never the production domain in the installed manifest.
-      CORE_API_APP_URL_TEMPLATE: https://learn.qa.asafarim.site
+      CORE_API_APP_URL_TEMPLATE: https://qa.asafarim.dev
     volumes:
       - qa_core_api_backups:/var/lib/core-api/backups
     # The admin API for deploy/qa-deploy.sh and deploy/core-api/admin.sh on the VPS: loopback only, and 4021, not
@@ -171,7 +172,7 @@ services:
       IDENTITY_REDIS_URL: redis://qa-os-redis:6379/3
       IDENTITY_LOGIN_METHOD: local
       IDENTITY_SIGN_IN_METHODS: email
-      IDENTITY_HOME_URL: https://learn.qa.asafarim.site/
+      IDENTITY_HOME_URL: https://qa.asafarim.dev/
       IDENTITY_SMTP_HOST: qa-mailpit
       IDENTITY_SMTP_PORT: "1025"
       IDENTITY_SMTP_SECURITY: starttls
@@ -207,10 +208,20 @@ services:
       AUTH_SESSION_REDIS_URL: redis://qa-os-session-redis:6379/0
       HOSTNAME: 0.0.0.0
       ASAFARIM_APP_ID: knowledge
-      OIDC_ISSUER: https://id.qa.asafarim.site
       # Share, canonical and sign-in links point at QA itself, never production (QA hosts are noindex).
-      KNOWLEDGE_PUBLIC_ORIGIN: https://learn.qa.asafarim.site
+      KNOWLEDGE_PUBLIC_ORIGIN: https://qa.asafarim.dev
       CORE_API_URL: http://qa-os-core-api:4020
+      # Knowledge's own sign-in (#481, @asafarim/app-auth): accounts, codes, passkeys and sessions in Knowledge's own
+      # database, entirely on qa.asafarim.dev; no identity service. KNOWLEDGE_APP_AUTH_SECRET is in .env.qa.knowledge.
+      KNOWLEDGE_AUTH_MODE: app-auth
+      # Codes go to the QA mail sink by its edge_net name, STARTTLS on the certificate deploy/qa-deploy.sh makes.
+      KNOWLEDGE_SMTP_HOST: qa-os-mailpit
+      KNOWLEDGE_SMTP_PORT: "1025"
+      KNOWLEDGE_SMTP_SECURITY: starttls
+      KNOWLEDGE_SMTP_FROM: ASafariM Knowledge QA <no-reply@qa.asafarim.dev>
+      KNOWLEDGE_SMTP_CA_FILE: /etc/knowledge/smtp-ca.pem
+    volumes:
+      - ../.qa-certs/smtp.pem:/etc/knowledge/smtp-ca.pem:ro
     depends_on:
       - qa-os-session-redis
       - qa-os-core-api

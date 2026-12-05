@@ -70,6 +70,8 @@ export function newEnv() {
       `OIDC_CLIENT_SECRET=${clientSecret}`,
       // Likes and comments on lessons on, so Testora can exercise them on QA.
       `ENGAGEMENT_SALT=${secret(24)}`,
+      // Knowledge's own sign-in on qa.asafarim.dev (@asafarim/app-auth, #481): hashes codes and rate-limit keys.
+      `KNOWLEDGE_APP_AUTH_SECRET=${secret(33)}`,
       "",
     ].join("\n"),
     // Basic auth for mail.qa.asafarim.site (the UI and the API Testora reads sign-in codes from): user "testora".

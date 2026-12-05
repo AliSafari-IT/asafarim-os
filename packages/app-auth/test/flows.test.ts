@@ -8,6 +8,7 @@ import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { MailMessage, Queryable } from "../src/config.ts";
+import { createGrants } from "../src/grants.ts";
 import { migrate } from "../src/migrations.ts";
 import { type AppAuth, createAppAuth } from "../src/server.ts";
 
@@ -58,7 +59,7 @@ describe.skipIf(!ADMIN)("app-auth flows (PostgreSQL)", () => {
     pool = new pg.Pool({ connectionString: url.toString(), max: 4 });
     // DROP DATABASE … WITH (FORCE) in afterAll terminates idle clients (57P01); that is expected, not a test error.
     pool.on("error", () => undefined);
-    expect(await migrate(pool)).toEqual([1]);
+    expect(await migrate(pool)).toEqual([1, 2]);
     expect(await migrate(pool)).toEqual([]); // idempotent
   });
 
@@ -74,7 +75,7 @@ describe.skipIf(!ADMIN)("app-auth flows (PostgreSQL)", () => {
     mail.length = 0;
     now += 24 * 3600 * 1000; // a fresh day: no rate-limit windows carry over
     await pool.query(
-      "TRUNCATE app_auth_users, app_auth_codes, app_auth_sessions, app_auth_challenges, app_auth_limits CASCADE",
+      "TRUNCATE app_auth_grants, app_auth_users, app_auth_codes, app_auth_sessions, app_auth_challenges, app_auth_limits CASCADE",
     );
   });
 
@@ -410,5 +411,39 @@ describe.skipIf(!ADMIN)("app-auth flows (PostgreSQL)", () => {
       } as RequestInit),
     );
     expect(chunked.status).toBe(415);
+  });
+
+  it("grants app-owned roles by the e-mail of an existing account", async () => {
+    const auth = make();
+    const { r } = await registerAndSignIn(auth, "Editor@Example.com");
+    const userId = (r.body.user as { id: string }).id;
+    const grants = createGrants({ db, roles: ["knowledge.author", "knowledge.editor"] });
+    expect(await grants.grant({ email: "nobody@example.com", role: "knowledge.editor", by: "cli" })).toEqual({
+      ok: false,
+      error: "no_account",
+    });
+    expect(await grants.grant({ email: "editor@example.com", role: "admin", by: "cli" })).toEqual({
+      ok: false,
+      error: "unknown_role",
+    });
+    expect(await grants.grant({ email: " EDITOR@example.com ", role: "knowledge.editor", by: "cli" })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(await grants.grant({ email: "editor@example.com", role: "knowledge.editor", by: "cli" })).toEqual({
+      ok: true,
+      changed: false,
+    });
+    expect(await grants.rolesOf(userId)).toEqual(["knowledge.editor"]);
+    // A role the app no longer configures is not reported.
+    expect(await createGrants({ db, roles: ["knowledge.author"] }).rolesOf(userId)).toEqual([]);
+    expect((await grants.list()).map((g) => [g.email, g.role, g.grantedBy])).toEqual([
+      ["editor@example.com", "knowledge.editor", "cli"],
+    ]);
+    expect(await grants.revoke({ email: "editor@example.com", role: "knowledge.editor", by: "cli" })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(await grants.rolesOf(userId)).toEqual([]);
   });
 });

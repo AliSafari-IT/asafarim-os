@@ -11,7 +11,8 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm install --frozen-lockfile --filter @asafarim/knowledge... \
  && pnpm --filter "@asafarim/knowledge^..." run build \
- && BUILD_STANDALONE=true pnpm --filter @asafarim/knowledge run build
+ && BUILD_STANDALONE=true pnpm --filter @asafarim/knowledge run build \
+ && pnpm --filter @asafarim/knowledge run build:cli
 
 FROM node:24-alpine
 # HOSTNAME: Next's standalone server binds to it, and Docker would otherwise set it to the container id.
@@ -21,6 +22,8 @@ COPY --from=build --chown=root:root /repo/apps/knowledge/.next/standalone ./
 COPY --from=build --chown=root:root /repo/apps/knowledge/.next/static ./apps/knowledge/.next/static
 # The standalone server serves public/ (the web app manifest's icons) but doesn't include it in its output.
 COPY --from=build --chown=root:root /repo/apps/knowledge/public ./apps/knowledge/public
+# The operator CLI (#481): one self-contained bundle (grants, export-articles, seed-articles); see cli/knowledge-cli.ts.
+COPY --from=build --chown=root:root /repo/apps/knowledge/cli/dist/knowledge-cli.mjs ./apps/knowledge/cli/knowledge-cli.mjs
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=20s \

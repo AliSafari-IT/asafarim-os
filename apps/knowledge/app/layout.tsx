@@ -1,5 +1,6 @@
 import { signInAction } from "./actions";
 import { KnowledgeCentralSession } from "./central-session";
+import { authMode } from "@/lib/auth-mode";
 import { parseTheme, THEME_COOKIE } from "@asafarim/theme";
 import { Toaster } from "@asafarim/notify/react";
 import { LegalFooter } from "@asafarim/theme/react";
@@ -36,11 +37,14 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <Umami />
       </head>
       <body>
-        <KnowledgeCentralSession
-          issuer={process.env.OIDC_ISSUER ?? "http://localhost:4010"}
-          clientId={process.env.ASAFARIM_APP_ID ?? "knowledge"}
-          signIn={signInAction}
-        />
+        {/* The ASafariM central-session probe exists only with identity sign-in; app-auth (#481) has no other origin. */}
+        {authMode() === "oidc" ? (
+          <KnowledgeCentralSession
+            issuer={process.env.OIDC_ISSUER ?? "http://localhost:4010"}
+            clientId={process.env.ASAFARIM_APP_ID ?? "knowledge"}
+            signIn={signInAction}
+          />
+        ) : null}
         {children}
         <p className="version muted" data-testid="app-version">
           ASafariM Knowledge {manifest.version}

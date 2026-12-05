@@ -3361,3 +3361,66 @@ main.studio .badge.withdrawn-quiet {
     display: block;
   }
 }
+
+/* Knowledge's own sign-in (#481, @asafarim/app-auth components; they carry app-auth-* classes and no styles). */
+.app-auth-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.app-auth-label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+.app-auth-input {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+}
+.app-auth-code {
+  letter-spacing: 0.3em;
+  font-variant-numeric: tabular-nums;
+}
+.app-auth-link {
+  background: none;
+  border: none;
+  color: var(--accent);
+  padding: 0;
+  justify-self: start;
+}
+.app-auth-message {
+  margin: 8px 0;
+}
+.app-auth-error {
+  color: #c62828;
+}
+.app-auth-switch {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.app-auth-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: grid;
+  gap: 8px;
+}
+.app-auth-item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.app-auth-item-name {
+  flex: 1;
+}
+.app-auth-signouts {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}

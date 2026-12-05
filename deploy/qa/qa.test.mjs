@@ -106,19 +106,25 @@ test("compose.qa: its own project, volumes and networks; only edge_net is shared
   for (const v of Object.keys(c.volumes)) assert.match(v, /^qa_/);
   assert.equal(c.services["qa-os-identity"].environment.IDENTITY_ISSUER, "https://id.qa.asafarim.site");
   assert.equal(c.services["qa-os-identity"].environment.IDENTITY_LOGIN_METHOD, "local");
-  assert.equal(c.services["qa-os-knowledge"].environment.OIDC_ISSUER, "https://id.qa.asafarim.site");
-  assert.equal(c.services["qa-os-knowledge"].environment.KNOWLEDGE_PUBLIC_ORIGIN, "https://learn.qa.asafarim.site");
+  // Knowledge's own sign-in on qa.asafarim.dev (#481): no identity issuer, codes to the QA mail sink over STARTTLS.
+  const kn = c.services["qa-os-knowledge"].environment;
+  assert.equal(kn.KNOWLEDGE_AUTH_MODE, "app-auth");
+  assert.equal(kn.KNOWLEDGE_PUBLIC_ORIGIN, "https://qa.asafarim.dev");
+  assert.equal(kn.OIDC_ISSUER, undefined);
+  assert.equal(kn.KNOWLEDGE_SMTP_HOST, "qa-os-mailpit");
+  assert.equal(kn.KNOWLEDGE_SMTP_SECURITY, "starttls");
+  assert.equal(kn.KNOWLEDGE_SMTP_CA_FILE, "/etc/knowledge/smtp-ca.pem");
   assert.equal(c.services["qa-os-knowledge"].image, `ghcr.io/alisafari-it/asafarim-os:knowledge-${SHA}`);
 });
 
-test("the QA site file serves only mail.qa.asafarim.site, every host noindex, each to a qa- upstream", () => {
+test("the QA site file serves qa.asafarim.dev and mail.qa.asafarim.site, every host noindex, each to a qa- upstream", () => {
   const site = readFileSync(path.join(root, "sites/asafarim-os-qa.caddy"), "utf8")
     .split("\n")
     .filter((l) => !l.trim().startsWith("#"))
     .join("\n");
   const hosts = [...site.matchAll(/^(\S+) \{$/gm)].map((m) => m[1]);
-  // learn.qa and id.qa are retired (#472); qa.asafarim.dev joins with the app-auth integration.
-  assert.deepEqual(hosts, ["mail.qa.asafarim.site"]);
+  // learn.qa and id.qa are retired (#472); Knowledge QA is qa.asafarim.dev with its own sign-in (#481).
+  assert.deepEqual(hosts, ["qa.asafarim.dev", "mail.qa.asafarim.site"]);
   for (const block of site.split(/\n(?=\S+ \{$)/m).filter((b) => /\{/.test(b))) {
     assert.match(block, /X-Robots-Tag "noindex, nofollow"/);
     assert.match(block, /reverse_proxy qa-os-[a-z]+:\d+/);

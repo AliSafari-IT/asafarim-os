@@ -51,8 +51,10 @@ describe("Knowledge back-channel logout route", () => {
 
   it("every exported method is lib/auth's back-channel handler", async () => {
     const route = await import("../app/api/auth/backchannel-logout/route");
-    const { backchannelLogout } = await import("../lib/auth");
+    const { backchannelLogout, oidc } = await import("../lib/auth");
     expect(typeof backchannelLogout).toBe("function");
+    // The OIDC runtime is built on first use (#481: an app-auth deploy never builds it).
+    const runtime = oidc();
     for (const m of ["POST", "GET", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS"] as const)
       expect(route[m], m).toBe(backchannelLogout);
     // ONE central instance: NextAuth got its config, the route got its handler; Knowledge's client and origin.
@@ -71,7 +73,8 @@ describe("Knowledge back-channel logout route", () => {
     expect(redirect({ url: "https://learn.asafarim.site/studio", baseUrl: "https://evil.example" })).toBe(
       "https://learn.asafarim.site/studio",
     );
-    expect(backchannelLogout).toBe(built[0]!.result.backchannelLogout);
+    // The route's handler delegates to that one instance's back-channel handler.
+    expect(runtime.central.backchannelLogout).toBe(built[0]!.result.backchannelLogout);
   });
 
   it("405 with Allow: POST for other methods; 400 without one token; 413 over 16 KiB; all no-store, no reason", async () => {
