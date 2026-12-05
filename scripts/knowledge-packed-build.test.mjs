@@ -49,7 +49,9 @@ test("a workspace dependency that is not a workspace package is an error, not si
 });
 
 test("the real closure of Knowledge at this commit (AUTH-P2-R01 § 2)", () => {
+  // #481: @asafarim/app-auth (Knowledge's own sign-in) and its @asafarim/smtp.
   assert.deepEqual(internalClosure(workspacePackages()), [
+    "@asafarim/app-auth",
     "@asafarim/app-manifest",
     "@asafarim/app-sdk",
     "@asafarim/auth-runtime",
@@ -58,6 +60,7 @@ test("the real closure of Knowledge at this commit (AUTH-P2-R01 § 2)", () => {
     "@asafarim/events",
     "@asafarim/notify",
     "@asafarim/registry-protocol",
+    "@asafarim/smtp",
     "@asafarim/tags",
     "@asafarim/telemetry",
     "@asafarim/theme",
