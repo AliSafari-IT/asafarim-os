@@ -3,11 +3,13 @@
 import { ACCESS_COOKIE_NAME } from "@asafarim/app-sdk";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { endSessionHref, signIn, signOut } from "@/lib/auth";
+import { endSession, startSignIn } from "@/lib/auth";
 import { safeReturnPath } from "@/lib/return-path";
 
 export async function signInAction(formData?: FormData) {
-  await signIn("asafarim", { redirectTo: safeReturnPath(formData?.get("next")) });
+  // OIDC: Auth.js redirects to identity itself. app-auth (#481): Knowledge's own /login, on this origin.
+  const target = await startSignIn(safeReturnPath(formData?.get("next")));
+  if (target) redirect(target);
 }
 
 export async function signOutAction() {
@@ -20,7 +22,7 @@ export async function signOutAction() {
     httpOnly: true,
     sameSite: "lax",
   });
-  await signOut({ redirect: false });
-  // Then out of identity too: otherwise "Sign in" goes straight back into the same account without asking.
-  redirect(await endSessionHref());
+  // OIDC: then out of identity too, otherwise "Sign in" goes straight back into the same account without asking.
+  // app-auth: the session is revoked in Knowledge's own database; back to the home page.
+  redirect(await endSession());
 }

@@ -2,8 +2,22 @@
 # (asafarim-os-qa), never inside production's asafarim-os file. Every QA host says noindex: QA is for Testora and the
 # team, not for search engines.
 #
-# learn.qa.asafarim.site and id.qa.asafarim.site are retired (owner, 2026-12-05; DNS removed, #472). Knowledge QA moves
-# to qa.asafarim.dev with @asafarim/app-auth, which needs no QA identity; that host is added with that integration.
+# learn.qa.asafarim.site and id.qa.asafarim.site are retired (owner, 2026-12-05; DNS removed, #472). Knowledge QA is on
+# qa.asafarim.dev with its own sign-in (@asafarim/app-auth, #481), which needs no QA identity.
+
+qa.asafarim.dev {
+  header {
+    defer
+    Strict-Transport-Security "max-age=31536000"
+    X-Content-Type-Options nosniff
+    Referrer-Policy strict-origin-when-cross-origin
+    X-Frame-Options DENY
+    X-Robots-Tag "noindex, nofollow"
+    -Server
+    -X-Powered-By
+  }
+  reverse_proxy qa-os-knowledge:3000
+}
 
 # The mail sink's UI and API: basic auth inside Mailpit itself (MP_UI_AUTH, .env.qa.mailpit), so Testora can read a
 # synthetic account's sign-in code and nobody else can.

@@ -97,6 +97,21 @@ CREATE TABLE app_auth_audit (
 CREATE INDEX app_auth_audit_at ON app_auth_audit (at DESC);
 `,
   },
+  {
+    version: 2,
+    name: "grants: app-owned roles per user (./grants)",
+    sql: `
+-- The app's own roles for its own users. Nothing here comes from another service.
+CREATE TABLE app_auth_grants (
+  user_id    uuid NOT NULL REFERENCES app_auth_users (id) ON DELETE CASCADE,
+  role       text NOT NULL CHECK (role ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  granted_by text NOT NULL CHECK (length(granted_by) BETWEEN 1 AND 120),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, role)
+);
+CREATE INDEX app_auth_grants_role ON app_auth_grants (role);
+`,
+  },
 ];
 
 /** Applies the missing migrations. Returns the versions it applied (empty when up to date). */

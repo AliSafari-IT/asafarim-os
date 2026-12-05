@@ -404,6 +404,9 @@ importers:
       '@anthropic-ai/sdk':
         specifier: 1.4.0
         version: 1.4.0(zod@4.6.7)
+      '@asafarim/app-auth':
+        specifier: workspace:*
+        version: link:../../packages/app-auth
       '@asafarim/app-manifest':
         specifier: workspace:*
         version: link:../../packages/app-manifest
@@ -522,6 +525,9 @@ importers:
       '@types/react-dom':
         specifier: ^19.3.0
         version: 19.3.0(@types/react@19.3.3)
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       eslint:
         specifier: ^9.39.5
         version: 9.39.5(supports-color@7.2.0)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Deploy the QA stack (deploy/compose.qa.yml): learn.qa.asafarim.site, id.qa.asafarim.site and mail.qa.asafarim.site.
+# Deploy the QA stack (deploy/compose.qa.yml): qa.asafarim.dev (Knowledge, own sign-in, #481) and mail.qa.asafarim.site.
 # Runs ON the VPS, from the repository folder (normally /var/repos/asafarim-os). See deploy/README.md,
 # "learn.qa.asafarim.site".
 #
@@ -75,6 +75,11 @@ main() {
     [[ -f "$f" ]] || fatal "${f} is missing, but .env.qa.postgres exists. Restore it, or remove the QA stack and its volumes and deploy again."
     chmod 600 "$f"
   done
+  # Knowledge's own sign-in on qa.asafarim.dev (#481) needs its secret; older QA env files don't have one yet.
+  if ! grep -q '^KNOWLEDGE_APP_AUTH_SECRET=' .env.qa.knowledge; then
+    log "Adding KNOWLEDGE_APP_AUTH_SECRET to .env.qa.knowledge (Knowledge's own sign-in, #481)..."
+    echo "KNOWLEDGE_APP_AUTH_SECRET=$(openssl rand -hex 32)" >> .env.qa.knowledge
+  fi
 
   # 2. The mail sink's certificate. Identity trusts exactly this certificate for qa-mailpit (IDENTITY_SMTP_CA_FILE), and
   # Testora QA (asafarim-platform infra/testora-qa) for qa-os-mailpit, its name on edge_net; it names both. An older
@@ -166,7 +171,8 @@ main() {
   publish_live_site "${repo_dir}/sites/asafarim-os-qa.caddy" asafarim-os-qa \
     || fatal "the live Caddy did not take sites/asafarim-os-qa.caddy (see above). The edge has it."
 
-  log "Done. Check: curl -fsS https://learn.qa.asafarim.site/health/live && curl -fsS https://id.qa.asafarim.site/.well-known/openid-configuration"
+  log "Done. Check: curl -fsS https://qa.asafarim.dev/health/live ; register at https://qa.asafarim.dev/register (the code arrives at https://mail.qa.asafarim.site)."
+  log "Roles: docker exec asafarim-os-qa-qa-os-knowledge-1 node apps/knowledge/cli/knowledge-cli.mjs grant --email <address> --role knowledge.editor"
   log "Mailpit's login for Testora: user testora, password = the part of MP_UI_AUTH after 'testora:' in .env.qa.mailpit. Put both in Testora's QA target secrets."
 }
 

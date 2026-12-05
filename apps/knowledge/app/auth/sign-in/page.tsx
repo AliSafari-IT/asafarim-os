@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { authMode } from "@/lib/auth-mode";
 import { signInAction } from "@/app/actions";
 import { signInReturnPath } from "@/lib/return-path";
 import { signInLabel } from "@/lib/signup";
@@ -23,6 +25,9 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   const query = await searchParams;
   if (query.error !== undefined) return <SignInNotCompleted />;
   const callbackUrl = Array.isArray(query.callbackUrl) ? undefined : query.callbackUrl;
+  // app-auth (#481): Knowledge's own sign-in page, same origin.
+  if (authMode() === "app-auth")
+    redirect(`/login?next=${encodeURIComponent(signInReturnPath(callbackUrl, signInOrigins()))}`);
   return (
     <main className="signin" data-testid="sign-in-start">
       <div className="card">

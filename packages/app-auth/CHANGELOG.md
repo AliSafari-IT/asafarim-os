@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- `./grants` (#481): the app's own roles per user, in its own database (migration 2, `app_auth_grants`). Grant and
+  revoke by the e-mail of an existing account, `rolesOf(userId)` limited to the configured roles, `list()`. Used by
+  Knowledge; optional for any app.
+
 ## 0.2.0
 
 Fixes from the #475 review, before any app uses the package in production:

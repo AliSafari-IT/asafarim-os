@@ -8,7 +8,18 @@ import { ACCESS_COOKIE_NAME, isAccessUnavailableError, isForbiddenError } from "
 import { cookies } from "next/headers";
 import { cache } from "react";
 import { auth } from "./auth";
+import { authMode, permissionsFor } from "./auth-mode";
 import { getPlatform } from "./platform";
+
+/**
+ * app-auth mode (#481): Knowledge's own grants, through the manifest's role table. Knowledge is its own authority there,
+ * so the app is always "active" and nothing is asked of core-api.
+ */
+async function ownAccess(subject: string) {
+  const { ROLE_TABLE, knowledgeAppAuth } = await import("./app-auth");
+  const roles = await knowledgeAppAuth().grants.rolesOf(subject);
+  return { state: "active", roles, permissions: permissionsFor(roles, ROLE_TABLE) };
+}
 
 async function accessToken(): Promise<string | undefined> {
   return (await cookies()).get(ACCESS_COOKIE_NAME)?.value;
@@ -26,6 +37,26 @@ export async function gate(permission: string): Promise<GateResult> {
   const session = await auth();
   const subject = session?.user?.id;
   if (!subject) return { ok: false, status: 401, body: { error: "unauthenticated", message: "Sign in first." } };
+
+  if (authMode() === "app-auth") {
+    let access: Awaited<ReturnType<typeof ownAccess>>;
+    try {
+      access = await ownAccess(subject);
+    } catch {
+      return {
+        ok: false,
+        status: 503,
+        body: { error: "permissions_unavailable", message: "Permissions can't be checked right now." },
+      };
+    }
+    if (!access.permissions.includes(permission))
+      return {
+        ok: false,
+        status: 403,
+        body: { error: "forbidden", permission, message: `Forbidden: requires the permission "${permission}".` },
+      };
+    return { ok: true, subject, roles: access.roles, permissions: access.permissions };
+  }
 
   try {
     const platform = getPlatform();
@@ -69,6 +100,13 @@ export async function gate(permission: string): Promise<GateResult> {
  * the top bar and the page that asks the same question make one core-api call between them.
  */
 export const describeAccess = cache(async (subject: string) => {
+  if (authMode() === "app-auth") {
+    try {
+      return { available: true as const, ...(await ownAccess(subject)) };
+    } catch {
+      return { available: false as const, state: "unknown", roles: [] as string[], permissions: [] as string[] };
+    }
+  }
   try {
     return {
       available: true as const,

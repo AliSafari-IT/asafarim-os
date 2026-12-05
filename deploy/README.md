@@ -185,6 +185,16 @@ knowledge`. It writes the one-time credential and database URL to `.env.core-api
 
 ## learn.qa.asafarim.site
 
+> **Now qa.asafarim.dev (#481).** learn.qa and id.qa are retired (#472). The QA copy of Knowledge runs on
+> `https://qa.asafarim.dev` with its **own sign-in** (`KNOWLEDGE_AUTH_MODE=app-auth`, `@asafarim/app-auth`): accounts,
+> codes, passkeys and sessions in Knowledge's QA database; codes go to the QA mail sink (`qa-os-mailpit`, STARTTLS,
+> certificate pinned); `KNOWLEDGE_APP_AUTH_SECRET` is added to `.env.qa.knowledge` by `deploy/qa-deploy.sh` when missing.
+> Roles are Knowledge's own: register, then
+> `docker exec asafarim-os-qa-qa-os-knowledge-1 node apps/knowledge/cli/knowledge-cli.mjs grant --email <address> --role knowledge.editor`.
+> Articles (K1): `export-articles --out <dir>` where they are (read-only), copy the bundle (mode 600, outside git),
+> then `seed-articles --bundle <dir> --email <address>` after that account registered. The text below describes the
+> earlier OIDC setup; QA identity still runs but is no longer published or used by Knowledge.
+
 The **QA copy** of Knowledge: the same images as production, with its own database, its own sign-in and its own
 secrets, so Testora can run every fixture there, including the ones that create and change data, without writing a
 single row to production. It follows the QA setup of `qa.tamam.be`: same images, environment-only differences, a
