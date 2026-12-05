@@ -780,7 +780,7 @@ test("flow.asafarim.site is in neither the full nor the site-only file: only a d
   assert.equal(new Set(hosts).size, hosts.length, hosts.join());
 });
 
-// ---- ASafariM Knowledge (learn.asafarim.site, #361): its own "knowledge" profile, on top of "core", turned on once
+// ---- ASafariM Knowledge (asafarim.dev since #462, before that learn.asafarim.site, #361): its own "knowledge" profile, on top of "core", turned on once
 // apps/knowledge/.env.production.age is committed. Its site block is a separate file the deploy appends only then.
 const knowledgeManifest = JSON.parse(readFileSync(path.join(root, "apps", "knowledge", "platform.app.json"), "utf8"));
 const activeKnowledgeSite = readFileSync(path.join(root, "sites", "asafarim-os-knowledge.caddy"), "utf8")
@@ -839,12 +839,24 @@ test("os-knowledge is hardened like os-flow: read_only, no capabilities, non-roo
   assert.ok(!knowledge.ports || knowledge.ports.length === 0, "os-knowledge publishes no port");
 });
 
-test("os-knowledge reads its secrets from ../.env.knowledge only; client knowledge, identity and core-api in the environment", () => {
+test("os-knowledge reads its secrets from ../.env.knowledge only; its own sign-in (app-auth) and core-api in the environment", () => {
   assert.match(composeText, /os-knowledge:[\s\S]*?env_file:\n\s+- \.\.\/\.env\.knowledge\n/);
   assert.equal(knowledge.environment.ASAFARIM_APP_ID, knowledgeManifest.id);
-  assert.equal(knowledge.environment.OIDC_ISSUER, knowledgeConfig.services.identity.environment.IDENTITY_ISSUER);
+  // #485: Knowledge signs people in itself on asafarim.dev; no identity issuer, codes through the production mail account.
+  assert.equal(knowledge.environment.KNOWLEDGE_AUTH_MODE, "app-auth");
+  assert.equal(knowledge.environment.OIDC_ISSUER, undefined);
+  assert.equal(knowledge.environment.KNOWLEDGE_SMTP_HOST, "smtp.gmail.com");
+  assert.equal(knowledge.environment.KNOWLEDGE_SMTP_SECURITY, "tls");
   assert.equal(knowledge.environment.CORE_API_URL, "http://os-core-api:4020");
-  for (const name of ["AUTH_SECRET", "OIDC_CLIENT_SECRET", "DATABASE_URL", "ASAFARIM_REGISTRY_CREDENTIAL"]) {
+  for (const name of [
+    "AUTH_SECRET",
+    "OIDC_CLIENT_SECRET",
+    "DATABASE_URL",
+    "ASAFARIM_REGISTRY_CREDENTIAL",
+    "KNOWLEDGE_APP_AUTH_SECRET",
+    "KNOWLEDGE_SMTP_USER",
+    "KNOWLEDGE_SMTP_PASSWORD",
+  ]) {
     assert.ok(!(name in knowledge.environment), `${name} is a secret: it belongs in .env.knowledge`);
   }
 });
@@ -856,11 +868,12 @@ test("os-knowledge is on edge_net as os-knowledge and on os_core, never os_net; 
   assert.equal(coreApi.environment.OS_APP_KNOWLEDGE_UPSTREAM, `os-knowledge:${knowledgeManifest.runtime.port}`);
 });
 
-test("the Knowledge site file is ONE block: the manifest's host → os-knowledge on the manifest's port, public (indexable)", () => {
+test("the Knowledge site file: the manifest's host → os-knowledge on the manifest's port, public (indexable), then the old host's redirect", () => {
   const sites = [...activeKnowledgeSite.matchAll(/^([a-z0-9.*-]+)(?:, [a-z0-9.*-]+)*\s*\{/gm)].map((m) => m[1]);
-  assert.deepEqual(sites, [knowledgeManifest.domains.primary]);
-  assert.equal(knowledgeManifest.domains.primary, "learn.asafarim.site");
-  const block = siteBlock("learn.asafarim.site", activeKnowledgeSite);
+  // #485: www.asafarim.dev redirects to the primary host too (its DNS follows asafarim.dev).
+  assert.deepEqual(sites, [knowledgeManifest.domains.primary, "www.asafarim.dev", "learn.asafarim.site"]);
+  assert.equal(knowledgeManifest.domains.primary, "asafarim.dev");
+  const block = siteBlock("asafarim.dev", activeKnowledgeSite);
   const upstream = /reverse_proxy ([\w-]+):(\d+)/.exec(block);
   assert.ok(upstream);
   assert.ok(knowledge.networks.edge_net.aliases.includes(upstream[1]));
@@ -869,6 +882,28 @@ test("the Knowledge site file is ONE block: the manifest's host → os-knowledge
   assert.match(block, /X-Frame-Options DENY/);
   assert.doesNotMatch(block, /X-Robots-Tag/, "public articles may be indexed; the studio sends its own noindex");
   assert.doesNotMatch(block, /Content-Security-Policy/);
+});
+
+test("www.asafarim.dev (#485) only redirects every page to the same path on asafarim.dev", () => {
+  const block = siteBlock("www.asafarim.dev", activeKnowledgeSite);
+  assert.match(block, /redir https:\/\/asafarim\.dev\{uri\} 301/);
+  assert.doesNotMatch(block, /reverse_proxy/);
+});
+
+test("learn.asafarim.site (#462) only redirects: pages to the same path on asafarim.dev, sign-in routes never forwarded", () => {
+  const block = siteBlock("learn.asafarim.site", activeKnowledgeSite);
+  assert.doesNotMatch(block, /reverse_proxy/, "the old host serves nothing itself");
+  assert.match(block, /Strict-Transport-Security/);
+  const auth = /handle \/api\/auth\/\* \{\s*redir (\S+) (\d+)\s*\}/.exec(block);
+  assert.ok(auth, "sign-in routes have their own rule");
+  // A callback's code and state belong to a sign-in started on the old host: the new sign-in page, no query, no path.
+  assert.equal(auth[1], "https://asafarim.dev/auth/sign-in");
+  assert.doesNotMatch(auth[1], /\{(uri|query|path)\}/);
+  assert.equal(auth[2], "302");
+  const rest = /handle \{\s*redir (\S+) (\d+)\s*\}/.exec(block);
+  assert.ok(rest);
+  assert.equal(rest[1], `https://${knowledgeManifest.domains.primary}{uri}`);
+  assert.equal(rest[2], "301");
 });
 
 test("learn.asafarim.site is in neither the full nor the site-only file, and the appended files define each host once", () => {

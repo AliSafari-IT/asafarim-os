@@ -125,7 +125,7 @@ export const APP_LINKS = {
   docs: { label: "Docs", href: "https://docs.asafarim.site/" },
   flow: { label: "Flow", href: "https://flow.asafarim.site/" },
   igs: { label: "IGS-Pharma", href: "https://igs.asafarim.site/en/" },
-  knowledge: { label: "ASafariM Knowledge", href: "https://learn.asafarim.site/" },
+  knowledge: { label: "ASafariM Knowledge", href: "https://asafarim.dev/" },
   signIn: { label: "Sign in", href: "https://id.asafarim.site/login" },
 } as const;
 

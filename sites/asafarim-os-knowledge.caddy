@@ -1,4 +1,4 @@
-# ASafariM Knowledge (learn.asafarim.site): a Next.js server at os-knowledge:3000 (apps/knowledge). NOT a site file of
+# ASafariM Knowledge (asafarim.dev; learn.asafarim.site redirects to it): a Next.js server at os-knowledge:3000 (apps/knowledge). NOT a site file of
 # its own: the full deploy (deploy/vps-deploy.sh) appends this block to sites/asafarim-os.caddy (after Flow's, when
 # Flow is deployed too), and publishes the result under the same edge site name (asafarim-os), ONLY when the commit
 # has apps/knowledge/.env.production.age and os-knowledge is running and ready. Without that file the published site
@@ -8,7 +8,7 @@
 # Cache-Control (private, no-store) from the app (apps/knowledge/next.config.ts), so they are not set here. No
 # Content-Security-Policy here for the same reason as docs: Next's pages need their inline scripts. `defer` makes the
 # edge's values replace the upstream's instead of sending each header twice.
-learn.asafarim.site {
+asafarim.dev {
   header {
     defer
     Strict-Transport-Security "max-age=31536000"
@@ -19,4 +19,30 @@ learn.asafarim.site {
     -X-Powered-By
   }
   reverse_proxy os-knowledge:3000
+}
+
+# www (#485): its DNS follows asafarim.dev; one canonical host, so every page moves to the same path on asafarim.dev.
+www.asafarim.dev {
+  header {
+    Strict-Transport-Security "max-age=31536000"
+    -Server
+  }
+  redir https://asafarim.dev{uri} 301
+}
+
+# The old address (#462): every page moves permanently to the same path and query on asafarim.dev. Sign-in routes are
+# the exception: a callback carries a one-time code and state that belong to a sign-in started on this host, so they
+# are never forwarded. The browser goes to the new sign-in page without the query and simply signs in again. Remove
+# this block only after the transition period in the runbook.
+learn.asafarim.site {
+  header {
+    Strict-Transport-Security "max-age=31536000"
+    -Server
+  }
+  handle /api/auth/* {
+    redir https://asafarim.dev/auth/sign-in 302
+  }
+  handle {
+    redir https://asafarim.dev{uri} 301
+  }
 }

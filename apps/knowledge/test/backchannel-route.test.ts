@@ -59,7 +59,7 @@ describe("Knowledge back-channel logout route", () => {
       expect(route[m], m).toBe(backchannelLogout);
     // ONE central instance: NextAuth got its config, the route got its handler; Knowledge's client and origin.
     expect(built).toHaveLength(1);
-    expect(built[0]!.opts).toMatchObject({ clientId: "knowledge", origin: "https://learn.asafarim.site" });
+    expect(built[0]!.opts).toMatchObject({ clientId: "knowledge", origin: "https://asafarim.dev" });
     // NextAuth got that instance's config, extended only by Knowledge's sign-in and error pages and redirect check (P2c).
     const central = built[0]!.result.config as Record<string, unknown> & { callbacks: Record<string, unknown> };
     expect(nextAuthConfigs).toHaveLength(1);
@@ -69,9 +69,9 @@ describe("Knowledge back-channel logout route", () => {
     expect(given.pages).toEqual({ signIn: "/auth/sign-in", error: "/auth/denied" });
     // The redirect check is bound to Knowledge's public origin (the only trusted one here), not to another base.
     const redirect = given.callbacks.redirect as (p: { url: string; baseUrl: string }) => string;
-    expect(redirect({ url: "/studio", baseUrl: "https://evil.example" })).toBe("https://learn.asafarim.site/studio");
-    expect(redirect({ url: "https://learn.asafarim.site/studio", baseUrl: "https://evil.example" })).toBe(
-      "https://learn.asafarim.site/studio",
+    expect(redirect({ url: "/studio", baseUrl: "https://evil.example" })).toBe("https://asafarim.dev/studio");
+    expect(redirect({ url: "https://asafarim.dev/studio", baseUrl: "https://evil.example" })).toBe(
+      "https://asafarim.dev/studio",
     );
     // The route's handler delegates to that one instance's back-channel handler.
     expect(runtime.central.backchannelLogout).toBe(built[0]!.result.backchannelLogout);

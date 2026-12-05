@@ -126,7 +126,7 @@ test.describe("sign-in outcomes", () => {
     const { csrfToken } = (await (await request.get("/api/auth/csrf")).json()) as { csrfToken: string };
     for (const callbackUrl of [
       "https://evil.example/studio",
-      "https://learn.asafarim.site/studio", // production's: not a trusted origin of this deployment
+      "https://asafarim.dev/studio", // production's: not a trusted origin of this deployment
       "http://127.0.0.1:4141/studio", // this very server under another name
       "//evil.example/x",
     ]) {

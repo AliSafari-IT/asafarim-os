@@ -1195,7 +1195,7 @@ test("a Knowledge env with a variable missing stops the deploy before pulling, n
   assert.equal(r.status, 1);
   assert.match(
     r.stderr,
-    /missing or empty in \.env\.knowledge: AUTH_SECRET OIDC_CLIENT_SECRET DATABASE_URL ASAFARIM_REGISTRY_CREDENTIAL$/m,
+    /missing or empty in \.env\.knowledge: AUTH_SECRET OIDC_CLIENT_SECRET DATABASE_URL ASAFARIM_REGISTRY_CREDENTIAL KNOWLEDGE_APP_AUTH_SECRET KNOWLEDGE_SMTP_USER KNOWLEDGE_SMTP_PASSWORD$/m,
   );
   assert.match(r.stderr, /node deploy\/knowledge\/new-env\.mjs/);
   assert.ok(!r.calls.some((c) => / (pull|up) /.test(c) || c.startsWith("edge-deploy-site.sh")), r.calls.join("\n"));
@@ -1226,13 +1226,16 @@ test("<knowledge-image-commit> is an eighth, optional sha, checked like the othe
   assert.ok(code.indexOf("export KNOWLEDGE_IMAGE_TAG") < code.indexOf('"${compose[@]}" config -q'));
 });
 
-test("the Knowledge example requires AUTH_SECRET, OIDC_CLIENT_SECRET and the install's DATABASE_URL and ASAFARIM_REGISTRY_CREDENTIAL", () => {
+test("the Knowledge example requires AUTH_SECRET, OIDC_CLIENT_SECRET, the install's two lines and the app-auth secret and mail account", () => {
   const text = readFileSync(knowledgeExample, "utf8");
   assert.deepEqual(text.match(/^[A-Z][A-Z0-9_]*(?==)/gm), [
     "AUTH_SECRET",
     "OIDC_CLIENT_SECRET",
     "DATABASE_URL",
     "ASAFARIM_REGISTRY_CREDENTIAL",
+    "KNOWLEDGE_APP_AUTH_SECRET",
+    "KNOWLEDGE_SMTP_USER",
+    "KNOWLEDGE_SMTP_PASSWORD",
   ]);
 });
 
@@ -1248,10 +1251,12 @@ test("deploy/knowledge/new-env.mjs fills the Knowledge example, gives identity t
     );
   const generated = newEnv();
   // new-env.mjs writes the secrets; the install's two lines are appended to the same file (deploy/README.md).
-  const withInstall = `${generated.knowledge}DATABASE_URL=stand-in\nASAFARIM_REGISTRY_CREDENTIAL=stand-in\n`;
+  // …and the operator adds the mail account the sign-in codes go out with (#485).
+  const withInstall = `${generated.knowledge}DATABASE_URL=stand-in\nASAFARIM_REGISTRY_CREDENTIAL=stand-in\nKNOWLEDGE_SMTP_USER=stand-in\nKNOWLEDGE_SMTP_PASSWORD=stand-in\n`;
   assert.equal(check(withInstall, readFileSync(knowledgeExample, "utf8")).status, 0);
   assert.equal(parse(generated.identity)[IDENTITY_SECRET_NAME], parse(generated.knowledge).OIDC_CLIENT_SECRET);
   assert.ok(parse(generated.knowledge).AUTH_SECRET.length >= 32);
+  assert.ok(parse(generated.knowledge).KNOWLEDGE_APP_AUTH_SECRET.length >= 32);
 
   const dir = mkdtempSync(path.join(tmpdir(), "knowledge-new-env-"));
   try {

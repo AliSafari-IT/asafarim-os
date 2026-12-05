@@ -35,7 +35,7 @@ const daysAgo = (n: number) => new Date(TODAY.getTime() - n * 86_400_000);
 const CHROME =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 const shareRequest = (body: unknown, headers: Record<string, string> = {}) =>
-  new Request("https://learn.asafarim.site/api/public/analytics/event", {
+  new Request("https://asafarim.dev/api/public/analytics/event", {
     method: "POST",
     body: typeof body === "string" ? body : JSON.stringify(body),
     headers: { "user-agent": CHROME, "sec-fetch-site": "same-origin", "content-type": "application/json", ...headers },
@@ -197,12 +197,12 @@ describe.skipIf(!ADMIN_URL)("analytics on PostgreSQL", () => {
 
     it("is accepted from a browser with no fetch metadata only when its Origin is this host", async () => {
       const bare = (origin: string | null) =>
-        new Request("https://learn.asafarim.site/api/public/analytics/event", {
+        new Request("https://asafarim.dev/api/public/analytics/event", {
           method: "POST",
           body: JSON.stringify(click()),
-          headers: { "user-agent": CHROME, host: "learn.asafarim.site", ...(origin ? { origin } : {}) },
+          headers: { "user-agent": CHROME, host: "asafarim.dev", ...(origin ? { origin } : {}) },
         });
-      expect(await handleShareRequest(pool, bare("https://learn.asafarim.site"), TODAY)).toBe(true);
+      expect(await handleShareRequest(pool, bare("https://asafarim.dev"), TODAY)).toBe(true);
       expect(await handleShareRequest(pool, bare("https://evil.example"), TODAY)).toBe(false);
       expect(await handleShareRequest(pool, bare(null), TODAY)).toBe(false);
       expect(await handleShareRequest(pool, bare("not a url"), TODAY)).toBe(false);
@@ -218,7 +218,7 @@ describe.skipIf(!ADMIN_URL)("analytics on PostgreSQL", () => {
           else controller.enqueue(chunk);
         },
       });
-      const request = new Request("https://learn.asafarim.site/api/public/analytics/event", {
+      const request = new Request("https://asafarim.dev/api/public/analytics/event", {
         method: "POST",
         body,
         duplex: "half",
