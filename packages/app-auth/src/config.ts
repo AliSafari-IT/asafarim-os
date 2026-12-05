@@ -76,6 +76,13 @@ export interface AppAuthConfig {
   /** Cookie name prefix. Default `app-auth`. */
   cookiePrefix?: string;
   limits?: Partial<Limits>;
+  /** Default 90: audit rows older than this are deleted by the hourly purge. */
+  auditRetentionDays?: number;
+  /**
+   * Runs work that must finish after the response (the code e-mail). Default: let the promise run on, which suits a
+   * long-lived Node server (Next.js standalone). On a serverless host pass the platform's `waitUntil`.
+   */
+  defer?: (work: Promise<void>) => void;
   log?: Logger;
   /** Tests only. */
   now?: () => number;
@@ -100,6 +107,8 @@ export interface ResolvedConfig {
   outageGraceMs: number;
   cookies: { session: string; pending: string; challenge: string };
   limits: Limits;
+  auditRetentionMs: number;
+  defer: (work: Promise<void>) => void;
   log: Logger;
   now: () => number;
 }
@@ -177,6 +186,8 @@ export function resolveConfig(c: AppAuthConfig): ResolvedConfig {
     outageGraceMs: positive(c.session?.storeOutageGraceMinutes, 15, "session.storeOutageGraceMinutes") * 60_000,
     cookies: { session: name("sid"), pending: name("pending"), challenge: name("challenge") },
     limits,
+    auditRetentionMs: positive(c.auditRetentionDays, 90, "auditRetentionDays") * day,
+    defer: c.defer ?? ((work) => void work.catch(() => {})),
     log: c.log ?? silent,
     now: c.now ?? Date.now,
   };

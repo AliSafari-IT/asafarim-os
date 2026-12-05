@@ -204,7 +204,9 @@ so a production session never reaches a QA host. Every QA host sends `X-Robots-T
 QA secrets are **not in git**, not even encrypted: they guard synthetic data only. The first deploy generates them on
 the VPS (`deploy/qa/new-env.mjs`, run in the knowledge image) into `.env.qa.postgres`, `.env.qa.core-api`,
 `.env.qa.identity`, `.env.qa.knowledge` and `.env.qa.mailpit` (mode 600), and makes the mail sink's certificate in
-`.qa-certs/`. Later deploys reuse them.
+`.qa-certs/`. Later deploys reuse them. The certificate names `qa-mailpit` (QA identity) and `qa-os-mailpit` (its name
+on `edge_net`, used by Testora QA on qa.testora.cloud, asafarim-platform `infra/testora-qa`); a deploy replaces an
+older one that lacks the second name.
 
 **For the owner, in order:**
 

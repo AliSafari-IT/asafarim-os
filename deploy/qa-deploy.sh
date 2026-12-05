@@ -76,14 +76,21 @@ main() {
     chmod 600 "$f"
   done
 
-  # 2. The mail sink's certificate. Identity trusts exactly this certificate for qa-mailpit (IDENTITY_SMTP_CA_FILE).
+  # 2. The mail sink's certificate. Identity trusts exactly this certificate for qa-mailpit (IDENTITY_SMTP_CA_FILE), and
+  # Testora QA (asafarim-platform infra/testora-qa) for qa-os-mailpit, its name on edge_net; it names both. An older
+  # certificate without qa-os-mailpit is replaced (Mailpit is recreated below and reads the new one).
   # The key is world-readable on purpose: Mailpit runs with no capabilities, so root inside cannot bypass file modes.
-  # It secures the STARTTLS between QA identity and the QA mail sink, which only ever carries synthetic accounts' codes.
+  # It secures the STARTTLS between QA services and the QA mail sink, which only ever carries synthetic accounts' codes.
+  if [[ -f .qa-certs/smtp.pem ]] && ! openssl x509 -in .qa-certs/smtp.pem -noout -ext subjectAltName 2>/dev/null | grep -q "DNS:qa-os-mailpit"; then
+    log "The mail sink's certificate doesn't name qa-os-mailpit; making a new one..."
+    rm -f .qa-certs/smtp.pem .qa-certs/smtp.key
+    renew_mailpit=true
+  fi
   if [[ ! -f .qa-certs/smtp.pem ]]; then
-    log "First QA deploy: making qa-mailpit's certificate..."
+    log "Making the mail sink's certificate (qa-mailpit, qa-os-mailpit)..."
     mkdir -p .qa-certs
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
-      -subj "/CN=qa-mailpit" -addext "subjectAltName=DNS:qa-mailpit" \
+      -subj "/CN=qa-mailpit" -addext "subjectAltName=DNS:qa-mailpit,DNS:qa-os-mailpit" \
       -keyout .qa-certs/smtp.key -out .qa-certs/smtp.pem 2>/dev/null || fatal "openssl could not make the certificate."
     chmod 755 .qa-certs
     chmod 644 .qa-certs/smtp.pem .qa-certs/smtp.key
@@ -94,6 +101,9 @@ main() {
   "${compose[@]}" pull -q || fatal "the pull failed. Run 'docker login ghcr.io' on this host first if the packages are private."
   log "Starting qa-os-postgres, qa-os-core-api, the Redis pair and qa-os-mailpit..."
   "${compose[@]}" up -d qa-os-postgres qa-os-core-api qa-os-redis qa-os-session-redis qa-os-mailpit
+  if [[ "${renew_mailpit:-false}" == true ]]; then
+    "${compose[@]}" restart qa-os-mailpit
+  fi
   wait_for() {
     local service="$1" url="$2" tries="$3"
     for _ in $(seq 1 "$tries"); do
@@ -127,6 +137,8 @@ main() {
   # 5. Identity and Knowledge.
   log "Starting qa-os-identity and qa-os-knowledge..."
   "${compose[@]}" up -d qa-os-identity qa-os-knowledge
+  # A renewed mail-sink certificate: identity reads its CA file at start.
+  if [[ "${renew_mailpit:-false}" == true ]]; then "${compose[@]}" restart qa-os-identity; fi
   log "Waiting for qa-os-identity's /readyz..."
   wait_for qa-os-identity http://127.0.0.1:3000/readyz 45 \
     || fatal "qa-os-identity did not become ready within 90s. Nothing was published. Look at: ${compose[*]} logs --tail 50 qa-os-identity"

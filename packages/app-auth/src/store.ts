@@ -76,11 +76,12 @@ export function createStore(c: ResolvedConfig) {
     },
 
     // --- codes
-    async voidCodes(email: string, purpose: string): Promise<void> {
-      await db.query(
-        "UPDATE app_auth_codes SET consumed_at = $3 WHERE email = $1 AND purpose = $2 AND consumed_at IS NULL",
-        [email, purpose, iso(c.now())],
-      );
+    /** Voids every live code for this address (after one was redeemed). */
+    async voidCodes(email: string): Promise<void> {
+      await db.query("UPDATE app_auth_codes SET consumed_at = $2 WHERE email = $1 AND consumed_at IS NULL", [
+        email,
+        iso(c.now()),
+      ]);
     },
 
     async insertCode(id: string, email: string, purpose: string, codeHash: string | null, ttlMs: number) {
@@ -244,7 +245,8 @@ export function createStore(c: ResolvedConfig) {
     },
 
     async usePasskey(id: string, counter: number): Promise<void> {
-      await db.query("UPDATE app_auth_passkeys SET counter = $2, last_used_at = $3 WHERE id = $1", [
+      // GREATEST: two sign-ins racing can never move the counter backwards.
+      await db.query("UPDATE app_auth_passkeys SET counter = GREATEST(counter, $2), last_used_at = $3 WHERE id = $1", [
         id,
         counter,
         iso(c.now()),
@@ -316,6 +318,37 @@ export function createStore(c: ResolvedConfig) {
         : { ok: false, retryAfter: Math.ceil((start + w - now) / 1000) };
     },
 
+    /** The current window's count, without counting a hit. */
+    async peek(kind: string, value: string, windowSec: number): Promise<{ hits: number; retryAfter: number }> {
+      const now = c.now();
+      const w = windowSec * 1000;
+      const start = Math.floor(now / w) * w;
+      const { rows } = await db.query<{ hits: number }>(
+        "SELECT hits FROM app_auth_limits WHERE key = $1 AND window_start = $2",
+        [hmac(c.secret, "limit", kind, value), iso(start)],
+      );
+      return { hits: Number(rows[0]?.hits ?? 0), retryAfter: Math.ceil((start + w - now) / 1000) };
+    },
+
+    // --- retention
+    /**
+     * Deletes what has no further use: codes and challenges a day past expiry (codes for addresses without an account
+     * included), sessions a day past expiry or revocation, limit windows older than two days, audit rows past
+     * `auditRetentionMs`. Users and passkeys are never purged.
+     */
+    async purge(auditRetentionMs: number): Promise<PurgeCounts> {
+      const now = c.now();
+      const day = iso(now - 24 * 3600 * 1000);
+      const del = async (sql: string, params: unknown[]) => (await db.query(sql, params)).rowCount ?? 0;
+      return {
+        codes: await del("DELETE FROM app_auth_codes WHERE expires_at < $1", [day]),
+        challenges: await del("DELETE FROM app_auth_challenges WHERE expires_at < $1", [day]),
+        sessions: await del("DELETE FROM app_auth_sessions WHERE expires_at < $1 OR revoked_at < $1", [day]),
+        limits: await del("DELETE FROM app_auth_limits WHERE window_start < $1", [iso(now - 2 * 24 * 3600 * 1000)]),
+        audit: await del("DELETE FROM app_auth_audit WHERE at < $1", [iso(now - auditRetentionMs)]),
+      };
+    },
+
     // --- audit
     async audit(event: string, outcome: string, userId?: string | null): Promise<void> {
       try {
@@ -333,6 +366,14 @@ export function createStore(c: ResolvedConfig) {
 }
 
 export type Store = ReturnType<typeof createStore>;
+
+export interface PurgeCounts {
+  codes: number;
+  challenges: number;
+  sessions: number;
+  limits: number;
+  audit: number;
+}
 
 function toPasskey(r: Record<string, unknown>): PasskeyRow {
   return {
