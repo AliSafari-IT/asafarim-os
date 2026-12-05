@@ -1,7 +1,7 @@
 {
   "id": "knowledge",
   "name": "ASafariM Knowledge",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "platform": ">=0.1 <1",
   "owner": "ASafariM Digital",
   "domains": {
@@ -119,14 +119,19 @@
     },
     {
       "key": "knowledge.learner",
-      "grants": ["knowledge.comment.write"],
+      "grants": [
+        "knowledge.comment.write"
+      ],
       "description": "Comments on lessons (anyone may read them and like a lesson)"
     }
   ],
   "routes": [
     {
       "path": "/studio/**",
-      "methods": ["GET", "HEAD"],
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
       "permission": "knowledge.content.create"
     }
   ],
@@ -138,7 +143,12 @@
       }
     ]
   },
-  "secrets": ["KNOWLEDGE_AI_API_KEY", "KNOWLEDGE_MEDIA_ACCESS_KEY", "KNOWLEDGE_MEDIA_SECRET_KEY", "ENGAGEMENT_SALT"],
+  "secrets": [
+    "KNOWLEDGE_AI_API_KEY",
+    "KNOWLEDGE_MEDIA_ACCESS_KEY",
+    "KNOWLEDGE_MEDIA_SECRET_KEY",
+    "ENGAGEMENT_SALT"
+  ],
   "ui": {
     "glyph": "KN",
     "color": "#0e7490",

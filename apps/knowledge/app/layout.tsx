@@ -4,6 +4,7 @@ import { authMode } from "@/lib/auth-mode";
 import { parseTheme, THEME_COOKIE } from "@asafarim/theme";
 import { Toaster } from "@asafarim/notify/react";
 import { LegalFooter } from "@asafarim/theme/react";
+import { EnvironmentBanner, environmentBanner } from "@asafarim/env-banner";
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import manifest from "../platform.app";
@@ -29,6 +30,12 @@ export const metadata: Metadata = {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   // The light/dark choice made with the toggle on any *.asafarim.site page; none = follow the system.
   const theme = parseTheme((await cookies()).get(THEME_COOKIE)?.value);
+  // The QA copy (qa.asafarim.dev, ASAFARIM_ENVIRONMENT=qa) says so in a strip along the bottom; production shows none.
+  const banner = environmentBanner(process.env, {
+    appName: "ASafariM Knowledge",
+    publicOrigin: publicOrigin(),
+    productionUrl: `https://${manifest.domains?.primary ?? "asafarim.dev"}`,
+  });
   // English first (proposal §3): the public pages and the studio are English in Phase 0.
   return (
     <html lang="en" data-theme={theme}>
@@ -52,6 +59,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <LegalFooter app="ASafariM Knowledge" />
         {/* The OS notification centre: every saved / failed message pops up here (components/Notices.tsx). */}
         <Toaster />
+        {banner ? <EnvironmentBanner {...banner} /> : null}
       </body>
     </html>
   );

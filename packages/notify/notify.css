@@ -178,7 +178,8 @@
     top: auto;
     right: 12px;
     left: 12px;
-    bottom: 12px;
+    /* Above a QA strip (@asafarim/env-banner) when there is one; 0 everywhere else. */
+    bottom: calc(12px + var(--asafarim-env-banner-height, 0px));
     width: auto;
   }
   .asafarim-notify__stack {

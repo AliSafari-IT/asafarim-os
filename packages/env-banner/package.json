@@ -1,0 +1,36 @@
+{
+  "name": "@asafarim/env-banner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A slim fixed strip along the bottom of every page of a non-production copy (QA) of an ASafariM app, so it can't be mistaken for the live site, with a link to production. Shown only when the deployment says so (ASAFARIM_ENVIRONMENT=qa); production renders nothing. Server-rendered React, no client script, no CSS import.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@asafarim/config": "workspace:*",
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^9.39.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "react": ">=19"
+  }
+}
