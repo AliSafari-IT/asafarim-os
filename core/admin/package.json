@@ -26,14 +26,14 @@
   "devDependencies": {
     "@asafarim/config": "workspace:*",
     "@asafarim/registry-protocol": "workspace:*",
-    "@playwright/test": "^1.65.1",
-    "@types/node": "^24.19.2",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
-    "@types/react": "^19.3.1",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.5",
     "pg": "^8.23.1",
     "typescript": "^5.9.3",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }
