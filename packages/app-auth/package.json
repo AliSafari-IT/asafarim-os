@@ -1,0 +1,75 @@
+{
+  "name": "@asafarim/app-auth",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-contained, same-origin authentication for an ASafariM app: registration and sign-in with e-mail codes, passkeys for the app's own domain, sessions, rate limits and audit, with Fetch-API handlers, a Next.js adapter and React components. Every installation is independent: accounts live in the app's own database; no identity service, no redirects.",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AliSafari-IT/asafarim-os.git",
+    "directory": "packages/app-auth"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "sideEffects": false,
+  "exports": {
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./migrations": {
+      "types": "./dist/migrations.d.ts",
+      "default": "./dist/migrations.js"
+    },
+    "./next": {
+      "types": "./dist/next.d.ts",
+      "default": "./dist/next.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "default": "./dist/react.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@asafarim/smtp": "workspace:*",
+    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/server": "^14.1.0"
+  },
+  "peerDependencies": {
+    "next": ">=16",
+    "react": ">=19"
+  },
+  "peerDependenciesMeta": {
+    "next": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@asafarim/config": "workspace:*",
+    "@types/node": "^24.19.2",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.1",
+    "eslint": "^9.39.5",
+    "next": "16.4.6",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.1"
+  }
+}

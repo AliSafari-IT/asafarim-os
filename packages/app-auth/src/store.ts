@@ -1,0 +1,351 @@
+/**
+ * The data layer: users, codes, sessions, passkeys, challenges, limits, audit. Every write that must not happen twice is
+ * one conditional statement (`UPDATE … WHERE … RETURNING`), so concurrent requests can't double-spend a code or a
+ * challenge.
+ */
+import type { Queryable, ResolvedConfig } from "./config.ts";
+import { hmac } from "./crypto.ts";
+
+export interface User {
+  id: string;
+  email: string;
+  disabled: boolean;
+}
+
+export interface SessionRow {
+  userId: string;
+  email: string;
+  method: "code" | "passkey";
+  authenticatedAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  revoked: boolean;
+  disabled: boolean;
+}
+
+export interface PasskeyRow {
+  id: string;
+  userId: string;
+  credentialId: string;
+  publicKey: Uint8Array;
+  counter: number;
+  transports: string[];
+  deviceType: string;
+  backedUp: boolean;
+  name: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+const ts = (v: unknown) => (v instanceof Date ? v.getTime() : new Date(String(v)).getTime());
+const iso = (ms: number) => new Date(ms).toISOString();
+
+export function createStore(c: ResolvedConfig) {
+  const db: Queryable = c.db;
+
+  return {
+    // --- users
+    async userByEmail(email: string): Promise<User | null> {
+      const { rows } = await db.query<{ id: string; email: string; disabled_at: unknown }>(
+        "SELECT id, email, disabled_at FROM app_auth_users WHERE email = $1",
+        [email],
+      );
+      const r = rows[0];
+      return r ? { id: r.id, email: r.email, disabled: r.disabled_at !== null } : null;
+    },
+
+    async userById(id: string): Promise<User | null> {
+      const { rows } = await db.query<{ id: string; email: string; disabled_at: unknown }>(
+        "SELECT id, email, disabled_at FROM app_auth_users WHERE id = $1",
+        [id],
+      );
+      const r = rows[0];
+      return r ? { id: r.id, email: r.email, disabled: r.disabled_at !== null } : null;
+    },
+
+    /** The user for this address, created when missing (race-safe). */
+    async ensureUser(email: string): Promise<{ user: User; created: boolean }> {
+      const ins = await db.query<{ id: string }>(
+        "INSERT INTO app_auth_users (email, created_at) VALUES ($1, $2) ON CONFLICT (email) DO NOTHING RETURNING id",
+        [email, iso(c.now())],
+      );
+      if (ins.rows[0]) return { user: { id: ins.rows[0].id, email, disabled: false }, created: true };
+      const existing = await this.userByEmail(email);
+      if (!existing) throw new Error("user vanished during sign-in");
+      return { user: existing, created: false };
+    },
+
+    // --- codes
+    async voidCodes(email: string, purpose: string): Promise<void> {
+      await db.query(
+        "UPDATE app_auth_codes SET consumed_at = $3 WHERE email = $1 AND purpose = $2 AND consumed_at IS NULL",
+        [email, purpose, iso(c.now())],
+      );
+    },
+
+    async insertCode(id: string, email: string, purpose: string, codeHash: string | null, ttlMs: number) {
+      const now = c.now();
+      await db.query(
+        "INSERT INTO app_auth_codes (id, email, purpose, code_hash, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
+        [id, email, purpose, codeHash, iso(now + ttlMs), iso(now)],
+      );
+    },
+
+    async consumeCode(id: string): Promise<void> {
+      await db.query("UPDATE app_auth_codes SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL", [
+        id,
+        iso(c.now()),
+      ]);
+    },
+
+    /**
+     * Counts one attempt on a live code and returns it, or says why there is none. The attempt is counted before the
+     * comparison, so parallel guesses can't exceed the limit.
+     */
+    async attemptCode(
+      id: string,
+      maxAttempts: number,
+    ): Promise<
+      | { ok: true; email: string; purpose: "signin" | "register"; codeHash: string | null; attempts: number }
+      | { ok: false; reason: "expired" | "used" | "too_many" | "unknown" }
+    > {
+      const now = iso(c.now());
+      const { rows } = await db.query<{
+        email: string;
+        purpose: "signin" | "register";
+        code_hash: string | null;
+        attempts: number;
+      }>(
+        `UPDATE app_auth_codes SET attempts = attempts + 1
+          WHERE id = $1 AND consumed_at IS NULL AND expires_at > $2 AND attempts < $3
+          RETURNING email, purpose, code_hash, attempts`,
+        [id, now, maxAttempts],
+      );
+      const r = rows[0];
+      if (r)
+        return { ok: true, email: r.email, purpose: r.purpose, codeHash: r.code_hash, attempts: Number(r.attempts) };
+      const why = await db.query<{ consumed_at: unknown; expires_at: unknown; attempts: number }>(
+        "SELECT consumed_at, expires_at, attempts FROM app_auth_codes WHERE id = $1",
+        [id],
+      );
+      const w = why.rows[0];
+      if (!w) return { ok: false, reason: "unknown" };
+      if (Number(w.attempts) >= maxAttempts) return { ok: false, reason: "too_many" };
+      if (w.consumed_at !== null) return { ok: false, reason: "used" };
+      return { ok: false, reason: "expired" };
+    },
+
+    /** Marks a matched code used, exactly once. False when another request got there first. */
+    async redeemCode(id: string): Promise<boolean> {
+      const r = await db.query(
+        "UPDATE app_auth_codes SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL RETURNING id",
+        [id, iso(c.now())],
+      );
+      return (r.rowCount ?? 0) === 1;
+    },
+
+    // --- sessions
+    async createSession(id: string, userId: string, method: "code" | "passkey"): Promise<number> {
+      const now = c.now();
+      const expires = now + c.absoluteMs;
+      await db.query(
+        `INSERT INTO app_auth_sessions (id, user_id, method, created_at, authenticated_at, last_seen_at, expires_at)
+         VALUES ($1, $2, $3, $4, $4, $4, $5)`,
+        [id, userId, method, iso(now), iso(expires)],
+      );
+      return expires;
+    },
+
+    async session(id: string): Promise<SessionRow | null> {
+      const { rows } = await db.query<{
+        user_id: string;
+        email: string;
+        method: "code" | "passkey";
+        authenticated_at: unknown;
+        last_seen_at: unknown;
+        expires_at: unknown;
+        revoked_at: unknown;
+        disabled_at: unknown;
+      }>(
+        `SELECT s.user_id, u.email, s.method, s.authenticated_at, s.last_seen_at, s.expires_at, s.revoked_at, u.disabled_at
+           FROM app_auth_sessions s JOIN app_auth_users u ON u.id = s.user_id WHERE s.id = $1`,
+        [id],
+      );
+      const r = rows[0];
+      if (!r) return null;
+      return {
+        userId: r.user_id,
+        email: r.email,
+        method: r.method,
+        authenticatedAt: ts(r.authenticated_at),
+        lastSeenAt: ts(r.last_seen_at),
+        expiresAt: ts(r.expires_at),
+        revoked: r.revoked_at !== null,
+        disabled: r.disabled_at !== null,
+      };
+    },
+
+    async touchSession(id: string): Promise<void> {
+      await db.query("UPDATE app_auth_sessions SET last_seen_at = $2 WHERE id = $1 AND revoked_at IS NULL", [
+        id,
+        iso(c.now()),
+      ]);
+    },
+
+    async revokeSession(id: string): Promise<void> {
+      await db.query("UPDATE app_auth_sessions SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL", [
+        id,
+        iso(c.now()),
+      ]);
+    },
+
+    async revokeUserSessions(userId: string): Promise<number> {
+      const r = await db.query(
+        "UPDATE app_auth_sessions SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL",
+        [userId, iso(c.now())],
+      );
+      return r.rowCount ?? 0;
+    },
+
+    // --- passkeys
+    async passkeys(userId: string): Promise<PasskeyRow[]> {
+      const { rows } = await db.query<Record<string, unknown>>(
+        "SELECT * FROM app_auth_passkeys WHERE user_id = $1 ORDER BY created_at",
+        [userId],
+      );
+      return rows.map(toPasskey);
+    },
+
+    async passkeyByCredential(credentialId: string): Promise<PasskeyRow | null> {
+      const { rows } = await db.query<Record<string, unknown>>(
+        "SELECT * FROM app_auth_passkeys WHERE credential_id = $1",
+        [credentialId],
+      );
+      return rows[0] ? toPasskey(rows[0]) : null;
+    },
+
+    async addPasskey(p: Omit<PasskeyRow, "id" | "createdAt" | "lastUsedAt">): Promise<string> {
+      const { rows } = await db.query<{ id: string }>(
+        `INSERT INTO app_auth_passkeys (user_id, credential_id, public_key, counter, transports, device_type, backed_up, name, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+        [
+          p.userId,
+          p.credentialId,
+          Buffer.from(p.publicKey),
+          p.counter,
+          p.transports,
+          p.deviceType,
+          p.backedUp,
+          p.name,
+          iso(c.now()),
+        ],
+      );
+      return rows[0]!.id;
+    },
+
+    async usePasskey(id: string, counter: number): Promise<void> {
+      await db.query("UPDATE app_auth_passkeys SET counter = $2, last_used_at = $3 WHERE id = $1", [
+        id,
+        counter,
+        iso(c.now()),
+      ]);
+    },
+
+    async renamePasskey(userId: string, id: string, name: string): Promise<boolean> {
+      const r = await db.query("UPDATE app_auth_passkeys SET name = $3 WHERE id = $2 AND user_id = $1", [
+        userId,
+        id,
+        name,
+      ]);
+      return (r.rowCount ?? 0) === 1;
+    },
+
+    async deletePasskey(userId: string, id: string): Promise<boolean> {
+      const r = await db.query("DELETE FROM app_auth_passkeys WHERE id = $2 AND user_id = $1", [userId, id]);
+      return (r.rowCount ?? 0) === 1;
+    },
+
+    // --- challenges
+    async insertChallenge(
+      id: string,
+      kind: "passkey_register" | "passkey_login",
+      challenge: string,
+      userId: string | null,
+    ) {
+      await db.query(
+        "INSERT INTO app_auth_challenges (id, kind, challenge, user_id, expires_at) VALUES ($1, $2, $3, $4, $5)",
+        [id, kind, challenge, userId, iso(c.now() + 5 * 60_000)],
+      );
+    },
+
+    /** Takes a live challenge of this kind exactly once. */
+    async takeChallenge(id: string, kind: string): Promise<{ challenge: string; userId: string | null } | null> {
+      const now = iso(c.now());
+      const { rows } = await db.query<{ challenge: string; user_id: string | null }>(
+        `UPDATE app_auth_challenges SET consumed_at = $3
+          WHERE id = $1 AND kind = $2 AND consumed_at IS NULL AND expires_at > $3
+          RETURNING challenge, user_id`,
+        [id, kind, now],
+      );
+      return rows[0] ? { challenge: rows[0].challenge, userId: rows[0].user_id } : null;
+    },
+
+    // --- limits
+    /** Counts one hit in the current fixed window. */
+    async hit(
+      kind: string,
+      value: string,
+      max: number,
+      windowSec: number,
+    ): Promise<{ ok: true } | { ok: false; retryAfter: number }> {
+      const now = c.now();
+      const w = windowSec * 1000;
+      const start = Math.floor(now / w) * w;
+      const key = hmac(c.secret, "limit", kind, value);
+      const { rows } = await db.query<{ hits: number }>(
+        `INSERT INTO app_auth_limits (key, window_start, hits) VALUES ($1, $2, 1)
+         ON CONFLICT (key, window_start) DO UPDATE SET hits = app_auth_limits.hits + 1 RETURNING hits`,
+        [key, iso(start)],
+      );
+      if (Math.random() < 0.01)
+        void db
+          .query("DELETE FROM app_auth_limits WHERE window_start < $1", [iso(now - 2 * 24 * 3600 * 1000)])
+          .catch(() => {});
+      return Number(rows[0]?.hits ?? 0) <= max
+        ? { ok: true }
+        : { ok: false, retryAfter: Math.ceil((start + w - now) / 1000) };
+    },
+
+    // --- audit
+    async audit(event: string, outcome: string, userId?: string | null): Promise<void> {
+      try {
+        await db.query("INSERT INTO app_auth_audit (event, user_id, outcome, at) VALUES ($1, $2, $3, $4)", [
+          event,
+          userId ?? null,
+          outcome,
+          iso(c.now()),
+        ]);
+      } catch (err) {
+        c.log.error("app_auth.audit_failed", { event, error: (err as Error).name });
+      }
+    },
+  };
+}
+
+export type Store = ReturnType<typeof createStore>;
+
+function toPasskey(r: Record<string, unknown>): PasskeyRow {
+  return {
+    id: String(r.id),
+    userId: String(r.user_id),
+    credentialId: String(r.credential_id),
+    publicKey: new Uint8Array(r.public_key as Buffer),
+    counter: Number(r.counter),
+    transports: (r.transports as string[] | null) ?? [],
+    deviceType: String(r.device_type),
+    backedUp: Boolean(r.backed_up),
+    name: String(r.name),
+    createdAt: ts(r.created_at),
+    lastUsedAt: r.last_used_at === null ? null : ts(r.last_used_at),
+  };
+}
