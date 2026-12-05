@@ -11,6 +11,7 @@ import { auth } from "@/lib/auth";
 import { describeAccess } from "@/lib/gate";
 import { getPlatform } from "@/lib/platform";
 import { authMode } from "@/lib/auth-mode";
+import { publicOrigin } from "@/lib/site";
 import { PERMISSIONS } from "@/lib/policy";
 import { KnowledgeMark } from "./KnowledgeMark";
 import { NavMenu } from "./NavMenu";
@@ -80,6 +81,8 @@ export async function TopBar({ next = "/" }: { next?: string }) {
               <UserMenu
                 name={session?.user?.name}
                 email={session?.user?.email}
+                // app-auth (#483): the account is Knowledge's own, on this origin; no link to identity or the OS home.
+                {...(ownAccounts ? { accountHref: `${publicOrigin()}/account`, home: null } : {})}
                 signOut={
                   <form action={signOutAction}>
                     <button type="submit" data-testid="sign-out">
