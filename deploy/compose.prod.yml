@@ -469,14 +469,20 @@ services:
       AUTH_SESSION_REDIS_URL: redis://os-session-redis:6379/0
       HOSTNAME: 0.0.0.0
       ASAFARIM_APP_ID: knowledge
-      # Sign-in goes through this stack's identity, at its public URL (client `knowledge` in deploy/identity/clients.json).
-      OIDC_ISSUER: https://id.asafarim.site
       # Permission checks and self-registration: this stack's core-api, on os_core. Knowledge's database is on
       # os-postgres (core-api's install creates it), never the platform's Postgres.
       CORE_API_URL: http://os-core-api:4020
       # The event bus (asafarim-os#259), on os_core like Flow's: empty unless the deploy runs os-nats. Without it the
       # outbox relay stays off (one log line) and knowledge.comment.created.v1 waits in the outbox; nothing else changes.
       ASAFARIM_NATS_URL: ${OS_NATS_URL:-}
+      # Knowledge's own sign-in on asafarim.dev (#485, @asafarim/app-auth): accounts, e-mail codes, passkeys and sessions
+      # in Knowledge's own database, entirely on its origin; no identity service. Secrets (KNOWLEDGE_APP_AUTH_SECRET,
+      # KNOWLEDGE_SMTP_USER/PASSWORD) are in apps/knowledge/.env.production.age.
+      KNOWLEDGE_AUTH_MODE: app-auth
+      KNOWLEDGE_SMTP_HOST: smtp.gmail.com
+      KNOWLEDGE_SMTP_PORT: "465"
+      KNOWLEDGE_SMTP_SECURITY: tls
+      KNOWLEDGE_SMTP_FROM: ASafariM Knowledge <noreply@asafarim.com>
     depends_on:
       - os-session-redis
       - os-core-api

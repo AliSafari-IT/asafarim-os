@@ -21,6 +21,15 @@ asafarim.dev {
   reverse_proxy os-knowledge:3000
 }
 
+# www (#485): its DNS follows asafarim.dev; one canonical host, so every page moves to the same path on asafarim.dev.
+www.asafarim.dev {
+  header {
+    Strict-Transport-Security "max-age=31536000"
+    -Server
+  }
+  redir https://asafarim.dev{uri} 301
+}
+
 # The old address (#462): every page moves permanently to the same path and query on asafarim.dev. Sign-in routes are
 # the exception: a callback carries a one-time code and state that belong to a sign-in started on this host, so they
 # are never forwarded. The browser goes to the new sign-in page without the query and simply signs in again. Remove

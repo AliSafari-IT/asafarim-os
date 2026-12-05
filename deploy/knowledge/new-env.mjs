@@ -27,7 +27,13 @@ const secret = (bytes = 32) => randomBytes(bytes).toString("base64url");
 export function newEnv() {
   const clientSecret = secret();
   return {
-    knowledge: [`AUTH_SECRET=${secret(33)}`, `OIDC_CLIENT_SECRET=${clientSecret}`, ""].join("\n"),
+    knowledge: [
+      `AUTH_SECRET=${secret(33)}`,
+      `OIDC_CLIENT_SECRET=${clientSecret}`,
+      // Knowledge's own sign-in (#485); the mail account (KNOWLEDGE_SMTP_USER/PASSWORD) is added by the operator.
+      `KNOWLEDGE_APP_AUTH_SECRET=${secret(33)}`,
+      "",
+    ].join("\n"),
     identity: `${IDENTITY_SECRET_NAME}=${clientSecret}\n`,
   };
 }
