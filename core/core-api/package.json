@@ -1,6 +1,6 @@
 {
   "name": "@asafarim/core-api",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "ASafariM OS core-api: the app registry, install records, signed self-registration, lifecycle and the permission catalog (P3.1, ADR 0001 §3–4)",
   "type": "module",
