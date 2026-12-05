@@ -44,16 +44,20 @@ describe.skipIf(!ADMIN)("app-auth flows (PostgreSQL)", () => {
 
   beforeAll(async () => {
     admin = new pg.Client({ connectionString: ADMIN });
+    admin.on("error", () => undefined);
     await admin.connect();
     await admin.query(`CREATE DATABASE ${dbName}`);
     const url = new URL(ADMIN!);
     url.pathname = `/${dbName}`;
     pool = new pg.Pool({ connectionString: url.toString(), max: 4 });
+    // DROP DATABASE … WITH (FORCE) in afterAll terminates idle clients (57P01); that is expected, not a test error.
+    pool.on("error", () => undefined);
     expect(await migrate(pool)).toEqual([1]);
     expect(await migrate(pool)).toEqual([]); // idempotent
   });
 
   afterAll(async () => {
+    await new Promise((r) => setTimeout(r, 50)); // let fire-and-forget audit writes finish
     await pool?.end();
     await admin?.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
     await admin?.end();
