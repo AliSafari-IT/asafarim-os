@@ -57,6 +57,7 @@ test("the real closure of Knowledge at this commit (AUTH-P2-R01 § 2)", () => {
     "@asafarim/auth-runtime",
     "@asafarim/config",
     "@asafarim/engagement",
+    "@asafarim/env-banner",
     "@asafarim/events",
     "@asafarim/notify",
     "@asafarim/registry-protocol",

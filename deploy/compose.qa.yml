@@ -210,6 +210,9 @@ services:
       ASAFARIM_APP_ID: knowledge
       # Share, canonical and sign-in links point at QA itself, never production (QA hosts are noindex).
       KNOWLEDGE_PUBLIC_ORIGIN: https://qa.asafarim.dev
+      # The amber "QA copy" strip along the bottom of every page, linking to asafarim.dev (@asafarim/env-banner).
+      # Production never sets it.
+      ASAFARIM_ENVIRONMENT: qa
       CORE_API_URL: http://qa-os-core-api:4020
       # Knowledge's own sign-in (#481, @asafarim/app-auth): accounts, codes, passkeys and sessions in Knowledge's own
       # database, entirely on qa.asafarim.dev; no identity service. KNOWLEDGE_APP_AUTH_SECRET is in .env.qa.knowledge.
