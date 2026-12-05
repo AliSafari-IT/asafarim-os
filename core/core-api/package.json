@@ -1,6 +1,6 @@
 {
   "name": "@asafarim/core-api",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "ASafariM OS core-api: the app registry, install records, signed self-registration, lifecycle and the permission catalog (P3.1, ADR 0001 §3–4)",
   "type": "module",
@@ -19,15 +19,15 @@
     "@asafarim/events": "workspace:*",
     "@asafarim/registry-protocol": "workspace:*",
     "@asafarim/telemetry": "workspace:*",
-    "@nats-io/nats-core": "^3.4.0",
+    "@nats-io/nats-core": "^3.5.0",
     "@nats-io/nkeys": "^2.0.3",
-    "@nats-io/transport-node": "^3.4.0",
+    "@nats-io/transport-node": "^3.5.0",
     "jose": "^6.2.15",
     "pg": "^8.23.1"
   },
   "devDependencies": {
     "@asafarim/config": "workspace:*",
-    "@nats-io/jetstream": "^3.4.0",
+    "@nats-io/jetstream": "^3.5.0",
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
     "eslint": "^9.39.5",
