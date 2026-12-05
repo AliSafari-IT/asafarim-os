@@ -132,10 +132,11 @@ body { padding-bottom: var(--asafarim-env-banner-height); }
   background: var(--eb-badge); color: var(--eb-badge-ink);
   font-weight: 700; font-size: 0.6875rem; letter-spacing: 0.08em; text-transform: uppercase;
 }
-.asafarim-env-banner__text { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.asafarim-env-banner__text { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .asafarim-env-banner__short { display: none; }
 .asafarim-env-banner__link {
-  flex: none; color: var(--eb-link); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap;
+  flex: 0 1 auto; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis;
+  color: var(--eb-link); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap;
 }
 .asafarim-env-banner__link:hover { text-decoration-thickness: 2px; }
 .asafarim-env-banner__link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 2px; }

@@ -1895,7 +1895,8 @@ a.lesson-link:hover .lesson-title {
 }
 .publish-bar {
   position: sticky;
-  bottom: 12px;
+  /* Above the QA strip (@asafarim/env-banner) when there is one; 0 everywhere else. */
+  bottom: calc(12px + var(--asafarim-env-banner-height, 0px));
   z-index: 5;
   display: flex;
   flex-wrap: wrap;
