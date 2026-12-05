@@ -21,6 +21,11 @@ describe.skipIf(!ADMIN)("app-auth flows (PostgreSQL)", () => {
   let now = Date.parse("2026-12-05T12:00:00Z");
   let failing = false;
   const mail: MailMessage[] = [];
+  /** Work the handlers deferred past the response (code e-mails); every test call waits for it. */
+  const deferred: Promise<void>[] = [];
+  const settle = async () => {
+    while (deferred.length) await deferred.shift();
+  };
 
   /** The pool, but every query fails while `failing` is set (a database outage). */
   const db: Queryable = {
@@ -38,6 +43,7 @@ describe.skipIf(!ADMIN)("app-auth flows (PostgreSQL)", () => {
       secret: "test-secret-".repeat(4),
       mailer: { send: async (m) => void mail.push(m) },
       trustProxy: true,
+      defer: (work) => void deferred.push(work),
       now: () => now,
       ...patch,
     });
@@ -86,6 +92,7 @@ describe.skipIf(!ADMIN)("app-auth flows (PostgreSQL)", () => {
           body: body === undefined ? undefined : JSON.stringify(body),
         }),
       );
+      await settle();
       for (const sc of res.headers.getSetCookie()) {
         const [pair, ...attrs] = sc.split(";");
         const [k, v] = pair!.split("=") as [string, string];
@@ -296,5 +303,112 @@ describe.skipIf(!ADMIN)("app-auth flows (PostgreSQL)", () => {
     const b = browser(auth);
     expect((await b.get("/passkeys")).status).toBe(401);
     expect((await b.post("/logout")).status).toBe(401);
+  });
+  it("counts only real sends against the global budget, and then refuses every address alike (#475 B1)", async () => {
+    const auth = make({ limits: { sendGlobalPerDay: 2 } });
+    // Many requests for addresses without an account send nothing and use none of the budget.
+    for (let i = 0; i < 6; i++) {
+      const r = await browser(auth, `203.0.113.${20 + i}`).post("/email/start", { email: `nobody${i}@example.com` });
+      expect(r.status).toBe(202);
+    }
+    expect(mail).toHaveLength(0);
+    await registerAndSignIn(auth, "one@example.com");
+    await registerAndSignIn(auth, "two@example.com");
+    expect(mail).toHaveLength(2);
+    const known = await browser(auth, "203.0.113.40").post("/email/start", { email: "one@example.com" });
+    const unknown = await browser(auth, "203.0.113.41").post("/email/start", { email: "nobody9@example.com" });
+    expect(known.status).toBe(429);
+    expect(unknown.status).toBe(429);
+    expect(known.body.error).toBe(unknown.body.error);
+  });
+
+  it("answers known and unknown addresses alike when mail fails (#475 B2)", async () => {
+    let down = false;
+    const auth = make({
+      mailer: {
+        send: async (m) => {
+          if (down) throw Object.assign(new Error("smtp down"), { name: "SmtpError" });
+          mail.push(m);
+        },
+      },
+    });
+    await registerAndSignIn(auth, "known@example.com");
+    down = true;
+    now += 61_000;
+    const known = await browser(auth, "203.0.113.50").post("/email/start", { email: "known@example.com" });
+    expect(known.status).toBe(202); // the failure happens after the response
+    // From then on, for a minute, every address is told to try again later, known or not.
+    const unknown = await browser(auth, "203.0.113.51").post("/email/start", { email: "nobody@example.com" });
+    const known2 = await browser(auth, "203.0.113.52").post("/email/start", {
+      email: "other@example.com",
+      intent: "register",
+    });
+    expect(unknown).toMatchObject({ status: 503, body: { error: "mail_unavailable" } });
+    expect(known2).toMatchObject({ status: 503, body: { error: "mail_unavailable" } });
+    down = false;
+    now += 61_000;
+    expect((await browser(auth, "203.0.113.53").post("/email/start", { email: "nobody@example.com" })).status).toBe(
+      202,
+    );
+  });
+
+  it("doesn't let a stranger void the code its owner is typing", async () => {
+    const auth = make();
+    await registerAndSignIn(auth, "owner@example.com");
+    now += 61_000;
+    const owner = browser(auth, "203.0.113.60");
+    await owner.post("/email/start", { email: "owner@example.com" });
+    const code = lastCode();
+    now += 61_000;
+    await browser(auth, "203.0.113.61").post("/email/start", { email: "owner@example.com" });
+    expect((await owner.post("/email/verify", { code })).status).toBe(200);
+    // Redeeming one code voids the others for the address.
+    const live = await pool.query("SELECT count(*)::int AS n FROM app_auth_codes WHERE consumed_at IS NULL");
+    expect(live.rows[0].n).toBe(0);
+  });
+
+  it("purges expired codes, challenges, sessions and old audit rows, never users", async () => {
+    const auth = make();
+    const { b } = await registerAndSignIn(auth);
+    await b.post("/logout");
+    await browser(auth, "203.0.113.70").post("/email/start", { email: "nobody@example.com" });
+    await browser(auth, "203.0.113.71").post("/passkey/login/options");
+    await new Promise((r) => setTimeout(r, 50)); // fire-and-forget audit writes
+    now += 100 * 24 * 3600 * 1000;
+    const counts = await auth.purge();
+    expect(counts.codes).toBeGreaterThanOrEqual(2);
+    expect(counts.challenges).toBe(1);
+    expect(counts.sessions).toBe(1);
+    expect(counts.audit).toBeGreaterThan(0);
+    const users = await pool.query("SELECT count(*)::int AS n FROM app_auth_users");
+    expect(users.rows[0].n).toBe(1);
+  });
+
+  it("refuses a body over 16 KiB without reading it all", async () => {
+    const auth = make();
+    const big = JSON.stringify({ email: "a@example.com", pad: "x".repeat(20_000) });
+    const declared = await auth.handle(
+      new Request(`${ORIGIN}/api/auth/email/start`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json", "content-length": String(big.length) },
+        body: big,
+      }),
+    );
+    expect(declared.status).toBe(415);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < 5; i++) controller.enqueue(new TextEncoder().encode("x".repeat(8192)));
+        controller.close();
+      },
+    });
+    const chunked = await auth.handle(
+      new Request(`${ORIGIN}/api/auth/email/start`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json" },
+        body: stream,
+        duplex: "half",
+      } as RequestInit),
+    );
+    expect(chunked.status).toBe(415);
   });
 });

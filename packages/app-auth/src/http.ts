@@ -59,12 +59,31 @@ export function safeReturnPath(raw: unknown): string {
   }
 }
 
-/** The JSON body of a POST, at most 16 KiB, or null. */
+const MAX_BODY = 16 * 1024;
+
+/** The JSON body of a POST, at most 16 KiB, or null. A larger body is refused without reading it all. */
 export async function readJson(request: Request): Promise<Record<string, unknown> | null> {
   const type = request.headers.get("content-type") ?? "";
   if (!type.toLowerCase().startsWith("application/json")) return null;
-  const text = await request.text();
-  if (text.length > 16 * 1024) return null;
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (!Number.isFinite(declared) || declared > MAX_BODY) return null;
+  let text = "";
+  if (request.body) {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder();
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_BODY) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+  }
   try {
     const v: unknown = JSON.parse(text || "{}");
     return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;

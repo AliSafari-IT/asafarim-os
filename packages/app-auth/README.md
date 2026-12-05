@@ -15,7 +15,7 @@ private), so vendor both tarballs and map the dependency:
 
 ```jsonc
 // the app's package.json
-"@asafarim/app-auth": "file:../../vendor/asafarim-app-auth-0.1.0.tgz"
+"@asafarim/app-auth": "file:../../vendor/asafarim-app-auth-0.2.0.tgz"
 // the workspace root (pnpm)
 "pnpm": { "overrides": { "@asafarim/smtp": "file:vendor/asafarim-smtp-0.1.0.tgz" } }
 ```
@@ -89,8 +89,15 @@ Every POST must be same-origin (`Origin` equal to `origin`, or `Sec-Fetch-Site: 
 ## Security
 
 - Codes: 6 digits from a CSPRNG, stored as HMAC-SHA-256, 10 minutes, single use, 5 attempts.
-- Limits per address (1 per minute, 5 an hour, 20 a day), per client IP (from the trusted proxy only) and per day.
-- No account probing: `email/start` answers the same whether or not the address has an account.
+- Limits per address (1 per minute, 5 an hour, 20 a day) and per client IP (from the trusted proxy only). Set
+  `trustProxy: true` behind Caddy: without it there is no per-IP limit.
+- A global daily budget of code e-mails (`sendGlobalPerDay`). Only e-mails actually sent count; once it is spent,
+  every request is refused alike until the next day.
+- No account probing: `email/start` answers the same, in the same time, whether or not the address has an account.
+  The code e-mail goes out after the response (`defer`); after a failed send, every address is told
+  `mail_unavailable` for one minute.
+- A new code doesn't void earlier ones (a stranger can't cancel the code its owner is typing); redeeming one voids the
+  rest for that address.
 - Passkeys: `@simplewebauthn/server`; RP ID and origin from config, never from the request; user verification required.
 - Cookies: `__Host-` names, `HttpOnly`, `Secure`, `SameSite=Lax`, no `Domain`. Database rows hold only token hashes.
 - Sessions: 30-day absolute and 7-day idle bounds, rotated at sign-in, revocable (here or everywhere). While the
@@ -101,3 +108,7 @@ Every POST must be same-origin (`Origin` equal to `origin`, or `Sec-Fetch-Site: 
 
 `migrate()` creates `app_auth_users`, `app_auth_codes`, `app_auth_sessions`, `app_auth_passkeys`,
 `app_auth_challenges`, `app_auth_limits`, `app_auth_audit` and `app_auth_migrations` in the app's database.
+
+Retention: once an hour (in the background of a request) and on `auth.purge()`, expired codes and challenges, ended
+sessions (a day after expiry or revocation), old limit windows and audit rows past `auditRetentionDays` (default 90)
+are deleted. Users and passkeys are kept.

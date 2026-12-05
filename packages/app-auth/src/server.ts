@@ -20,7 +20,8 @@ import { type AppAuthConfig, LOCALES, type Locale, type Mailer, type ResolvedCon
 import { TOKEN, hmac, randomToken, sameHex, sixDigitCode, tokenId } from "./crypto.ts";
 import { codeMessage, normalizeEmail } from "./email.ts";
 import { clearCookie, clientIp, json, readCookie, readJson, safeReturnPath, sameOrigin, setCookie } from "./http.ts";
-import { type SessionRow, createStore } from "./store.ts";
+import { type PurgeCounts, type SessionRow, createStore } from "./store.ts";
+export type { PurgeCounts } from "./store.ts";
 
 export { AppAuthConfigError, DEFAULT_LIMITS, LOCALES } from "./config.ts";
 export type { AppAuthConfig, Limits, Locale, Logger, MailMessage, Mailer, Queryable } from "./config.ts";
@@ -38,6 +39,8 @@ export interface AppAuth {
   userFromRequest(request: Request): Promise<AuthUser | null>;
   /** For frameworks that hand over cookies, not a Request (Next.js server components). */
   userFromToken(token: string | undefined): Promise<AuthUser | null>;
+  /** Deletes expired codes, challenges, sessions and limit windows, and audit rows past retention. Also runs hourly. */
+  purge(): Promise<PurgeCounts>;
   /** Ends every session of this user in this app (an admin action, or after an account change). */
   revokeUser(userId: string): Promise<number>;
   readonly cookieNames: Readonly<{ session: string; pending: string; challenge: string }>;
@@ -111,6 +114,41 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
 
   // --- e-mail codes
 
+  // Mail health, shared by every address: after a failed send, every request is told "try again later" for a minute,
+  // known address or not, so the answer never depends on whether the address has an account.
+  let mailDownUntil = 0;
+
+  /**
+   * Sends one code e-mail in the background, after the response. The global daily budget is counted here, only for an
+   * e-mail actually sent: requests for unknown addresses never use it up (#475 review B1).
+   */
+  async function deliver(
+    id: string,
+    email: string,
+    code: string,
+    kind: "signin" | "register",
+    locale: Locale,
+    userId?: string,
+  ) {
+    try {
+      const retry = await limited("send-global", "all", c.limits.sendGlobalPerDay, 86_400);
+      if (retry !== null) {
+        await store.consumeCode(id);
+        c.log.warn("app_auth.global_send_budget_spent", {});
+        void store.audit("code.send", "refused_send-global", userId);
+        return;
+      }
+      const m = codeMessage(locale, c.appName, code, kind, c.host);
+      await c.mailer.send({ to: email, subject: m.subject, text: m.text });
+      void store.audit("code.send", "sent", userId);
+    } catch (err) {
+      mailDownUntil = c.now() + 60_000;
+      await store.consumeCode(id).catch(() => {});
+      c.log.error("app_auth.mail_failed", { error: (err as Error).name });
+      void store.audit("code.send", "mail_failed", userId);
+    }
+  }
+
   async function emailStart(request: Request, body: Record<string, unknown>): Promise<Response> {
     const email = normalizeEmail(body.email);
     if (!email) return json(400, { error: "invalid_email" });
@@ -118,13 +156,19 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
     const locale = localeOf(body.locale);
     const ip = clientIp(request, c.trustProxy);
     const L = c.limits;
+    if (c.now() < mailDownUntil) return json(503, { error: "mail_unavailable" });
+    // Spent global budget: refused for everyone alike. It is only read here; `deliver` counts real sends.
+    const global = await store.peek("send-global", "all", 86_400);
+    if (global.hits >= L.sendGlobalPerDay) {
+      void store.audit("code.send", "refused_send-global");
+      return tooMany(global.retryAfter);
+    }
     // The same limits for every address, known or not: the answer must not tell them apart.
     for (const [kind, value, max, win] of [
       ["send-ip", ip, L.sendPerIp, TEN_MIN],
       ["send-cooldown", email, 1, L.sendCooldownSeconds],
       ["send-hour", email, L.sendPerHour, 3600],
       ["send-day", email, L.sendPerDay, 86_400],
-      ["send-global", "all", L.sendGlobalPerDay, 86_400],
     ] as const) {
       const retry = await limited(kind, value, max, win);
       if (retry !== null) {
@@ -140,22 +184,12 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
     const token = randomToken();
     const id = tokenId(token);
     const code = sixDigitCode();
-    await store.voidCodes(email, purpose);
-    await store.insertCode(id, email, purpose, send ? hmac(c.secret, "code", id, code) : null, CODE_TTL_MS);
-    if (send) {
-      try {
-        const m = codeMessage(locale, c.appName, code, kind, c.host);
-        await c.mailer.send({ to: email, subject: m.subject, text: m.text });
-        void store.audit("code.send", "sent", user?.id);
-      } catch (err) {
-        await store.consumeCode(id);
-        c.log.error("app_auth.mail_failed", { error: (err as Error).name });
-        void store.audit("code.send", "mail_failed", user?.id);
-        return json(503, { error: "mail_unavailable" });
-      }
-    } else {
-      void store.audit("code.send", "not_sent");
-    }
+    // Earlier codes for this address stay valid: a stranger asking for a code must not void the one its owner is
+    // typing (#475 review). The per-address limits bound how many are live; a redeemed code voids the rest.
+    await store.insertCode(id, email, purpose, hmac(c.secret, "code", id, send ? code : randomToken()), CODE_TTL_MS);
+    // The e-mail goes out after the response, so known and unknown addresses take the same time (#475 review B2).
+    if (send) c.defer(deliver(id, email, code, kind, locale, user?.id));
+    else void store.audit("code.send", "not_sent");
     return json(202, { ok: true, expiresIn: CODE_TTL_MS / 1000 }, [
       setCookie(c.cookies.pending, token, CODE_TTL_MS / 1000, c.secure),
     ]);
@@ -186,6 +220,7 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
       return json(400, { error: "invalid_code", attemptsLeft: Math.max(0, left) });
     }
     if (!(await store.redeemCode(id))) return json(400, { error: "used" });
+    await store.voidCodes(attempt.email);
     const existing = await store.userByEmail(attempt.email);
     if (existing?.disabled) {
       void store.audit("signin", "disabled", existing.id);
@@ -311,7 +346,19 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
 
   // --- the router
 
+  // Expired rows are removed at most once an hour, in the background of a request.
+  let lastPurge = 0;
+  function maybePurge() {
+    const now = c.now();
+    if (now - lastPurge < 3600_000) return;
+    lastPurge = now;
+    void store
+      .purge(c.auditRetentionMs)
+      .catch((err) => c.log.warn("app_auth.purge_failed", { error: (err as Error).name }));
+  }
+
   async function handle(request: Request): Promise<Response> {
+    maybePurge();
     const url = new URL(request.url);
     if (!url.pathname.startsWith(`${c.basePath}/`)) return json(404, { error: "not_found" });
     const route = url.pathname.slice(c.basePath.length);
@@ -405,6 +452,7 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
       return s ? asUser(s) : null;
     },
     revokeUser: (userId) => store.revokeUserSessions(userId),
+    purge: () => store.purge(c.auditRetentionMs),
     cookieNames: c.cookies,
     basePath: c.basePath,
   };
