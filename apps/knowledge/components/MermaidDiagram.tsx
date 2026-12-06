@@ -4,10 +4,11 @@
  * handlers, no scripts), HTML labels off, and Mermaid's own size limit. The source was already checked by
  * lib/doc.ts (no directives, interactions or HTML). Mermaid is a large library, so it loads only when a page has a
  * diagram. Until it is drawn, or if it can't be, the source stays visible; the text description is always there
- * for readers who can't see the picture.
+ * for readers who can't see the picture. It is drawn in Mermaid's dark or default theme to match the page, and drawn
+ * again when the theme changes.
  */
 import type mermaidDefault from "mermaid";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { checkMermaid, LIMITS } from "@/lib/doc";
 
 type MermaidApi = typeof mermaidDefault;
@@ -17,14 +18,27 @@ const dark = () => {
   return picked ? picked === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
 };
 
-async function mermaid() {
+/** Follow the theme as it changes: the toggle sets data-theme on <html>; with none picked, the OS decides. */
+function onThemeChange(notify: () => void) {
+  const observer = new MutationObserver(notify);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  media.addEventListener("change", notify);
+  return () => {
+    observer.disconnect();
+    media.removeEventListener("change", notify);
+  };
+}
+const useDark = () => useSyncExternalStore(onThemeChange, dark, () => false);
+
+async function mermaid(isDark: boolean) {
   ready ??= import("mermaid").then((m) => m.default);
   const mm = await ready;
   mm.initialize({
     suppressErrorRendering: true,
     startOnLoad: false,
     securityLevel: "strict",
-    theme: dark() ? "dark" : "default",
+    theme: isDark ? "dark" : "default",
     maxTextSize: LIMITS.mermaid,
     maxEdges: 200,
     htmlLabels: false,
@@ -38,6 +52,7 @@ export function MermaidDiagram({ source, description }: { source: string; descri
   const id = `mmd-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const [svg, setSvg] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const isDark = useDark();
 
   useEffect(() => {
     let cancelled = false;
@@ -50,7 +65,7 @@ export function MermaidDiagram({ source, description }: { source: string; descri
     }
     (async () => {
       try {
-        const mm = await mermaid();
+        const mm = await mermaid(isDark);
         const out = await mm.render(`${id}-${Date.now()}`, checked.source);
         if (!cancelled) setSvg(out.svg);
       } catch {
@@ -60,7 +75,7 @@ export function MermaidDiagram({ source, description }: { source: string; descri
     return () => {
       cancelled = true;
     };
-  }, [id, source]);
+  }, [id, source, isDark]);
 
   return (
     <figure className="diagram" data-testid="diagram">

@@ -141,7 +141,9 @@ export default async function seed() {
           image: {
             ...NO_IMAGE,
             alt: "A box labelled container with an arrow to a box labelled server",
-            svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80"><rect x="4" y="20" width="80" height="40" rx="6" fill="#6b8afd"/><text x="44" y="45" font-size="12" text-anchor="middle" fill="#fff">container</text><path d="M90 40h50" stroke="#888" stroke-width="3"/><path d="M140 32l12 8-12 8z" fill="#888"/><rect x="156" y="20" width="80" height="40" rx="6" fill="#3fb38a"/><text x="196" y="45" font-size="12" text-anchor="middle" fill="#fff">server</text></svg>',
+            // Drawn for a light page like the AI's diagrams (currentColor, default black text, no fills): the dark
+            // theme shows it inverted (components/QuestionImage.tsx).
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80"><g fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="20" width="80" height="40" rx="6"/><rect x="156" y="20" width="80" height="40" rx="6"/><path d="M84 40h60"/></g><path d="M144 34l12 6-12 6z"/><text x="44" y="45" font-size="12" text-anchor="middle">container</text><text x="196" y="45" font-size="12" text-anchor="middle" fill="#2563eb">server</text></svg>',
           },
         },
       ),
@@ -203,7 +205,8 @@ export default async function seed() {
     );
     ok(await publishRevision(pool, author, { id: demo.id, revisionId: demo.revisionId }));
 
-    // The home page's card thumbnail: an article whose first image is SVG code (no network needed to show it).
+    // The home page's card thumbnail: an article whose first image is SVG code (no network needed to show it), and
+    // a Mermaid diagram.
     const picture = parseDoc({
       type: "doc",
       content: [
@@ -213,6 +216,14 @@ export default async function seed() {
           attrs: {
             svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120"><rect width="200" height="120" fill="#0b6bcb"/><circle cx="150" cy="40" r="22" fill="#ffd166"/><path d="M0 120 70 50l40 40 30-25 60 55z" fill="#06d6a0"/></svg>',
             alt: "A landscape with a sun over green hills",
+          },
+        },
+        // A Mermaid diagram, drawn to match the theme and again when it changes (e2e/diagrams.spec.ts).
+        {
+          type: "mermaid",
+          attrs: {
+            source: "flowchart LR\n  A[Plan] --> B[Build] --> C[Ship]",
+            description: "Plan, then build, then ship",
           },
         },
       ],

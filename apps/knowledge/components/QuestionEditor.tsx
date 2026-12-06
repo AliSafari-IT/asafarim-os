@@ -17,6 +17,7 @@ import {
   type QuestionKind,
   type QuestionOption,
 } from "@/lib/assessment-core";
+import { QuestionFigure } from "@/components/QuestionImage";
 import { uploadFile } from "@/lib/media-nodes";
 import { checkCoverSvg, checkImageUrl, isAssetId, svgDataUrl } from "@/lib/media/validate";
 import { ERRORS } from "@/lib/messages";
@@ -355,11 +356,7 @@ export function QuestionEditor(props: {
             {imageProblem}
           </p>
         ) : null}
-        {preview ? (
-          <figure className="question-image preview">
-            <img src={preview} alt={alt} referrerPolicy="no-referrer" />
-          </figure>
-        ) : null}
+        {preview ? <QuestionFigure src={preview} alt={alt} svgCode={source === "svg"} preview /> : null}
       </fieldset>
 
       {problem ? (

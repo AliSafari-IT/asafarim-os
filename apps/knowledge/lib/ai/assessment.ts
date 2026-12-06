@@ -100,7 +100,8 @@ const DIAGRAM_RULE = [
   "svg: usually an empty string. Only when a small diagram genuinely helps the question (a flow, a structure, a",
   'chart to read), give self-contained SVG code: one <svg> with xmlns="http://www.w3.org/2000/svg" and a viewBox,',
   "at most 2500 characters, basic shapes and <text> only, no script, links, images, external fonts or styles;",
-  "use currentColor or mid-tone colours that read on light and dark backgrounds. At most one question in four has one.",
+  "draw it for a light page: dark lines and text, light or no fills, no background (the dark theme shows it with",
+  "light and dark swapped). At most one question in four has one.",
 ].join(" ");
 
 export function buildAssessmentRequest(input: {
