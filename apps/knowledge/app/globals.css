@@ -2591,6 +2591,25 @@ label.check input {
   border: 1px solid var(--line);
   background: var(--card-2);
 }
+/* SVG code is drawn for a light page (components/QuestionImage.tsx), so the dark theme shows it with light and dark
+   swapped. The filter also inverts the image's own frame, so the frame is given the inverse of the theme's colours
+   here and comes out as the theme's own (both are greys, which the hue turn leaves alone). */
+:root[data-theme="dark"] .question-image.svg-code img {
+  filter: invert(1) hue-rotate(180deg);
+  border-color: #c2c2c2;
+  border-color: rgb(from var(--line) calc(255 - r) calc(255 - g) calc(255 - b));
+  background: #cfcfcf;
+  background: rgb(from var(--card-2) calc(255 - r) calc(255 - g) calc(255 - b));
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .question-image.svg-code img {
+    filter: invert(1) hue-rotate(180deg);
+    border-color: #c2c2c2;
+    border-color: rgb(from var(--line) calc(255 - r) calc(255 - g) calc(255 - b));
+    background: #cfcfcf;
+    background: rgb(from var(--card-2) calc(255 - r) calc(255 - g) calc(255 - b));
+  }
+}
 .bank-head {
   display: flex;
   flex-wrap: wrap;
