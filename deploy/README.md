@@ -221,9 +221,17 @@ asafarim.dev (fresh accounts, owner decision 2026-12-05); passkeys are created f
 > certificate pinned); `KNOWLEDGE_APP_AUTH_SECRET` is added to `.env.qa.knowledge` by `deploy/qa-deploy.sh` when missing.
 > Roles are Knowledge's own: register, then
 > `docker exec asafarim-os-qa-qa-os-knowledge-1 node apps/knowledge/cli/knowledge-cli.mjs grant --email <address> --role knowledge.editor`.
-> Articles (K1): `export-articles --out <dir>` where they are (read-only), copy the bundle (mode 600, outside git),
-> then `seed-articles --bundle <dir> --email <address>` after that account registered. The text below describes the
-> earlier OIDC setup; QA identity still runs but is no longer published or used by Knowledge.
+> **Content on qa.asafarim.dev:** QA has its own, empty database, so it shows no articles or courses until they are
+> copied. After `deploy/qa-deploy.sh` and once your account is registered on QA, run on the VPS, from the repository
+> folder: `deploy/qa/copy-content.sh <your QA address>`. It exports production's articles and courses (study cards,
+> covers, assessment settings and questions) read-only from `os-knowledge` and seeds them into `qa-os-knowledge`, owned
+> by that account; no accounts, sessions, learners' attempts, likes or comments travel. Lessons are pinned to the
+> articles' published text on QA; a published course whose lesson's article isn't published there stays a draft. Safe
+> to run again (what QA has is kept), e.g. after a QA reset or to add newer production content. Both containers need
+> Knowledge 0.10.1 or later. By hand: `export-articles`/`export-courses --out <dir|->` where they are, then
+> `seed-articles`/`seed-courses --bundle <dir|-> --email <address>`, articles first.
+> The text below describes the earlier OIDC setup; QA identity still runs but is no longer published or used by
+> Knowledge.
 
 The **QA copy** of Knowledge: the same images as production, with its own database, its own sign-in and its own
 secrets, so Testora can run every fixture there, including the ones that create and change data, without writing a
