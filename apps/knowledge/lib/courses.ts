@@ -175,7 +175,7 @@ async function readCards(c: Pick<Pool, "query">, revisionId: string): Promise<St
 }
 
 /** A course revision as stored: its modules in order, each with its lessons in order. */
-async function readDraft(c: Pick<Pool, "query">, revisionId: string): Promise<CourseDraft> {
+export async function readDraft(c: Pick<Pool, "query">, revisionId: string): Promise<CourseDraft> {
   const rev = (
     await c.query<{ title: string; summary: string; cover_url: string; cover_svg: string; cover_alt: string }>(
       "SELECT title, summary, cover_url, cover_svg, cover_alt FROM course_revisions WHERE id = $1",
@@ -209,7 +209,7 @@ async function readDraft(c: Pick<Pool, "query">, revisionId: string): Promise<Co
   };
 }
 
-async function insertRevision(c: Client, courseId: string, draft: CourseDraft, author: string): Promise<string> {
+export async function insertRevision(c: Client, courseId: string, draft: CourseDraft, author: string): Promise<string> {
   const { rows } = await c.query<{ n: number }>(
     "SELECT coalesce(max(number), 0)::int AS n FROM course_revisions WHERE course_id = $1",
     [courseId],

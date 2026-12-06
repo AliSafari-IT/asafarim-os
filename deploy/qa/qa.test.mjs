@@ -140,3 +140,84 @@ test("the QA identity client is knowledge on learn.qa only, open to any syntheti
   assert.equal(clients[0].admission, "public");
   assert.ok(clients[0].redirect_uris.every((u) => u.startsWith("https://learn.qa.asafarim.site/")));
 });
+
+/**
+ * Runs deploy/qa/copy-content.sh against a fake `docker` on PATH: production's container answers the exports, QA's
+ * the seeds (stdin recorded). `cli` is the usage line each container's CLI prints.
+ */
+function copyContent(args, { prodRunning = true, cli = "export-courses|seed-courses" } = {}) {
+  const dir = mkdtempSync(path.join(tmpdir(), "qa-copy-"));
+  const fake = path.join(dir, "docker");
+  writeFileSync(
+    fake,
+    `#!/usr/bin/env bash
+log="${dir}/calls"
+if [[ "$1" == ps ]]; then
+  [[ "$*" == *project=asafarim-os-qa* ]] && { echo asafarim-os-qa-qa-os-knowledge-1; exit 0; }
+  ${prodRunning ? "echo asafarim-os-os-knowledge-1" : "true"}; exit 0
+fi
+shift
+[[ "$1" == -i ]] && shift
+name="$1"; shift; shift; shift
+echo "$name $*" >> "$log"
+case "$1" in
+  "") echo "knowledge-cli: usage: knowledge-cli <${cli}> [options]" >&2; exit 2 ;;
+  export-articles) echo '{"format":"knowledge-articles"}' ;;
+  export-courses) echo '{"format":"knowledge-courses"}' ;;
+  seed-*) cat > "${dir}/stdin-$1"; echo '{"inserted":1}' ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const r = spawnSync("bash", [path.join(root, "deploy/qa/copy-content.sh"), ...args], {
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+    encoding: "utf8",
+  });
+  const read = (f) => {
+    try {
+      return readFileSync(path.join(dir, f), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const out = {
+    status: r.status,
+    stderr: r.stderr,
+    calls: read("calls"),
+    articles: read("stdin-seed-articles"),
+    courses: read("stdin-seed-courses"),
+  };
+  rmSync(dir, { recursive: true, force: true });
+  return out;
+}
+
+test("copy-content: exports from production's Knowledge, seeds QA's for the given account, articles first", () => {
+  const r = copyContent(["owner@example.com"]);
+  assert.equal(r.status, 0, r.stderr);
+  const calls = r.calls
+    .trim()
+    .split("\n")
+    .filter((l) => !l.endsWith(" "));
+  assert.deepEqual(calls.slice(-4), [
+    "asafarim-os-os-knowledge-1 export-articles --out -",
+    "asafarim-os-os-knowledge-1 export-courses --out -",
+    "asafarim-os-qa-qa-os-knowledge-1 seed-articles --bundle - --email owner@example.com",
+    "asafarim-os-qa-qa-os-knowledge-1 seed-courses --bundle - --email owner@example.com",
+  ]);
+  assert.match(r.articles, /knowledge-articles/);
+  assert.match(r.courses, /knowledge-courses/);
+  // Production is never seeded.
+  assert.ok(!r.calls.includes("asafarim-os-os-knowledge-1 seed"));
+});
+
+test("copy-content: refuses without an address, without production, or with an image lacking the course commands", () => {
+  assert.notEqual(copyContent([]).status, 0);
+  assert.notEqual(copyContent(["not-an-address"]).status, 0);
+  const noProd = copyContent(["owner@example.com"], { prodRunning: false });
+  assert.notEqual(noProd.status, 0);
+  assert.match(noProd.stderr, /production's os-knowledge is not running/);
+  const old = copyContent(["owner@example.com"], { cli: "grant|export-articles|seed-articles" });
+  assert.notEqual(old.status, 0);
+  assert.match(old.stderr, /without the course commands/);
+  assert.ok(!old.calls.includes("export-"));
+});
