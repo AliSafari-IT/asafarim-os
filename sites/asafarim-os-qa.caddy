@@ -5,18 +5,9 @@
 # learn.qa.asafarim.site and id.qa.asafarim.site are retired (owner, 2026-12-05; DNS removed, #472). Knowledge QA is on
 # qa.asafarim.dev with its own sign-in (@asafarim/app-auth, #481), which needs no QA identity.
 
+# Cloudflare Tunnel serves Knowledge through a private Docker listener. The public origin must stay closed.
 qa.asafarim.dev {
-  header {
-    defer
-    Strict-Transport-Security "max-age=31536000"
-    X-Content-Type-Options nosniff
-    Referrer-Policy strict-origin-when-cross-origin
-    X-Frame-Options DENY
-    X-Robots-Tag "noindex, nofollow"
-    -Server
-    -X-Powered-By
-  }
-  reverse_proxy qa-os-knowledge:3000
+  respond 403
 }
 
 # The mail sink's UI and API: basic auth inside Mailpit itself (MP_UI_AUTH, .env.qa.mailpit), so Testora can read a
