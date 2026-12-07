@@ -33,6 +33,7 @@ export const ERRORS: Record<string, string> = {
   ai_input_too_long: "That's too much text for one AI request. Select a shorter part.",
   ai_unknown_operation: "Unknown AI action.",
   ai_timeout: "The AI took too long to answer. Nothing changed; try again.",
+  ai_billing: "The Claude API balance is too low. Add API credits in Claude Console and try again.",
   ai_unavailable: "The AI can't be reached right now. Nothing changed; your draft is unaffected.",
   ai_refused: "The AI declined this request. Nothing changed.",
   ai_invalid_answer: "The AI's answer couldn't be used. Nothing changed; try again.",

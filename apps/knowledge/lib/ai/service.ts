@@ -74,8 +74,8 @@ export async function runAiOperation(
   let input: number;
   try {
     input = await deps.provider.countInput(request);
-  } catch {
-    return { ok: false, error: "ai_unavailable" };
+  } catch (err) {
+    return { ok: false, error: err instanceof AiError && err.code === "billing" ? "ai_billing" : "ai_unavailable" };
   }
   const ceiling = reservationFor(input, request.maxTokens);
   const base = { actor, op: req.input.op, itemId: req.itemId, baseRevisionId: revision };
