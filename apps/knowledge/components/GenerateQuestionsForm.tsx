@@ -1,7 +1,7 @@
 "use client";
 /**
  * Ask the AI for 3 to 30 questions from the course's lessons. They are added to the bank as drafts to review; the
- * request can take a minute or two for a long course, so the button says what is happening meanwhile.
+ * form shows activity while the request is pending.
  */
 import { useState } from "react";
 import { useFormStatus } from "react-dom";
@@ -14,18 +14,26 @@ function Submit({ count }: { count: number }) {
   return (
     <>
       <button type="submit" disabled={pending} data-testid="generate-questions">
-        {pending ? "Reading the lessons and writing questions…" : `Generate ${count} questions`}
+        {pending ? "Generating draft questions…" : `Generate ${count} questions`}
       </button>
       {pending ? (
-        <p className="muted" role="status">
-          This can take a minute or two for a long course. Keep this tab open.
-        </p>
+        <div className="generation-progress">
+          <div className="generation-progress-track" role="progressbar" aria-label="Generating draft questions" />
+          <p className="muted" role="status">
+            Claude is working on your draft questions. Keep this tab open. Larger requests may take several minutes.
+          </p>
+        </div>
       ) : null}
     </>
   );
 }
 
-export function GenerateQuestionsForm(props: { courseId: string; lessons: LessonChoice[]; aiOn: boolean }) {
+export function GenerateQuestionsForm(props: {
+  courseId: string;
+  lessons: LessonChoice[];
+  aiOn: boolean;
+  feedback?: React.ReactNode;
+}) {
   const [count, setCount] = useState(10);
   const [all, setAll] = useState(true);
   const modules = [...new Set(props.lessons.map((l) => l.moduleTitle))];
@@ -37,6 +45,7 @@ export function GenerateQuestionsForm(props: { courseId: string; lessons: Lesson
           AI assistance isn&apos;t switched on for this site yet (the server needs its Claude API key), so for now
           questions can only be written by hand below.
         </p>
+        {props.feedback}
       </section>
     );
   }
@@ -50,6 +59,7 @@ export function GenerateQuestionsForm(props: { courseId: string; lessons: Lesson
         the lesson it covers, with an explanation. They arrive as drafts: review, edit or delete them, then approve. Run
         it again any time to add more; you can also write or change questions yourself below.
       </p>
+      {props.feedback}
       <input type="hidden" name="course" value={props.courseId} />
       <label>
         How many questions: <strong data-testid="generate-count">{count}</strong>

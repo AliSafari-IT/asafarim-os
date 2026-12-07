@@ -6,7 +6,17 @@ import { DONE, ERRORS } from "@/lib/messages";
  * notification centre (@asafarim/notify), wherever the page has scrolled to (a form further down the page, #settings),
  * and leaves the address bar clean. An error also stays in the page as an alert, next to what it is about.
  */
-export function Notices({ error, done, detail }: { error?: string; done?: string; detail?: string }) {
+export function Notices({
+  error,
+  done,
+  detail,
+  errorParam = "error",
+}: {
+  error?: string;
+  done?: string;
+  detail?: string;
+  errorParam?: string;
+}) {
   const errorText = error ? (ERRORS[error] ?? "Something went wrong.") : null;
   const doneText = done ? DONE[done] : undefined;
   // New on every server render, so a second identical outcome (save the same settings twice) pops up again.
@@ -24,7 +34,7 @@ export function Notices({ error, done, detail }: { error?: string; done?: string
               </>
             ) : null}
           </div>
-          <FlashToast variant="error" message={errorText} occurrence={occurrence} />
+          <FlashToast variant="error" message={errorText} occurrence={occurrence} params={["done", errorParam]} />
         </>
       ) : null}
       {doneText ? <FlashToast variant="success" message={doneText} occurrence={occurrence} /> : null}

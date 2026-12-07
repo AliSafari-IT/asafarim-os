@@ -218,6 +218,27 @@ describe.skipIf(!ADMIN_URL)("course assessments on PostgreSQL", () => {
     expect(bank[1]!.image.svg).toBe("");
     const { rows } = await pool.query("SELECT operation, item_id, status FROM ai_jobs");
     expect(rows).toEqual([{ operation: "assessment", item_id: courseId, status: "succeeded" }]);
+
+    for (const [questions, error] of [
+      [[], "assessment_questions_empty"],
+      [[{ prompt: "Missing answer choices" }], "assessment_questions_invalid"],
+    ] as const) {
+      const unusable: AiProvider = {
+        ...provider,
+        async generate() {
+          return { answer: { questions }, usage: { inputTokens: 200, outputTokens: 100 }, model: provider.model };
+        },
+      };
+      expect(
+        await generateAssessmentQuestions(pool, { provider: unusable, caps }, alice, { courseId, options }),
+      ).toEqual({ ok: false, error });
+    }
+    expect((await getStudioAssessment(pool, alice, courseId))!.questions).toEqual(bank);
+    const failed = await pool.query("SELECT error_code FROM ai_jobs WHERE status = 'failed' ORDER BY error_code");
+    expect(failed.rows).toEqual([
+      { error_code: "assessment_questions_empty" },
+      { error_code: "assessment_questions_invalid" },
+    ]);
   });
 
   it("can't open with fewer than 3 approved questions; a stale form is refused", async () => {

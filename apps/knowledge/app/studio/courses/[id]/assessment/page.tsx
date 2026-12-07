@@ -65,6 +65,11 @@ export default async function StudioAssessmentPage({ params, searchParams }: Pro
   const editQuestion = editing ? questions.find((q) => q.id === editing) : undefined;
   const creating = one(sp.new) === "1";
   const generated = Number(one(sp.generated) ?? "");
+  const requested = Number(one(sp.requested) ?? "");
+  const partial = Number.isInteger(requested) && requested > generated && requested <= ASSESSMENT_LIMITS.maxPerAttempt;
+  const generationMessage = partial
+    ? `Added ${generated} of ${requested} requested questions as drafts.`
+    : `Added ${generated} new ${generated === 1 ? "question" : "questions"} as drafts.`;
   const base = `/studio/courses/${course.id}/assessment`;
   const filterHref = (p: Record<string, string>) => {
     const q = new URLSearchParams({
@@ -126,16 +131,16 @@ export default async function StudioAssessmentPage({ params, searchParams }: Pro
         </p>
         {Number.isInteger(generated) && generated > 0 ? (
           <div className="notice good" role="status" data-testid="generated">
-            {generated} new {generated === 1 ? "question" : "questions"} added as drafts. Review them below, then
-            approve.
+            {generationMessage} Review the drafts below, then approve the ones you want to keep.
+            {partial ? " To add more, try a smaller batch or choose fewer lessons." : ""}
             {one(sp.trimmed)
               ? " Some long lessons were shortened to fit the AI's reading budget, so their later parts may be under-covered."
               : ""}
             <FlashToast
               variant="success"
-              message={`${generated} new ${generated === 1 ? "question" : "questions"} from Claude, added as drafts.`}
+              message={generationMessage}
               description="Review them below, then approve the ones you keep."
-              params={["generated", "trimmed"]}
+              params={["generated", "requested", "trimmed"]}
               occurrence={crypto.randomUUID()}
             />
           </div>
@@ -167,7 +172,12 @@ export default async function StudioAssessmentPage({ params, searchParams }: Pro
           </div>
         </section>
 
-        <GenerateQuestionsForm courseId={course.id} lessons={lessons} aiOn={aiConfigFromEnv() !== null} />
+        <GenerateQuestionsForm
+          courseId={course.id}
+          lessons={lessons}
+          aiOn={aiConfigFromEnv() !== null}
+          feedback={<Notices error={one(sp.generationError)} errorParam="generationError" />}
+        />
 
         {creating || editQuestion ? (
           <QuestionEditor

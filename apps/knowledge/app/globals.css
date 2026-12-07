@@ -3259,6 +3259,37 @@ main.studio .badge.withdrawn-quiet {
   font-size: 1rem;
   padding: 10px 18px;
 }
+.generation-progress {
+  margin-top: 12px;
+}
+.generation-progress-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--accent-soft, var(--card-2));
+}
+.generation-progress-track::after {
+  content: "";
+  display: block;
+  width: 30%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: assessment-generation-sweep 1.6s ease-in-out infinite alternate;
+}
+@keyframes assessment-generation-sweep {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(233%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .generation-progress-track::after {
+    animation: none;
+  }
+}
 .assessments-table td.studio-title {
   min-width: 180px;
 }
