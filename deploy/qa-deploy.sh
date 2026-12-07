@@ -171,7 +171,7 @@ main() {
   publish_live_site "${repo_dir}/sites/asafarim-os-qa.caddy" asafarim-os-qa \
     || fatal "the live Caddy did not take sites/asafarim-os-qa.caddy (see above). The edge has it."
 
-  log "Done. Check: curl -fsS https://qa.asafarim.dev/health/live ; register at https://qa.asafarim.dev/register (the code arrives at https://mail.qa.asafarim.site)."
+  log "Done. Open https://qa.asafarim.dev/health/live in a browser signed in to Cloudflare Access. The direct public origin responds with 403."
   log "Roles: docker exec asafarim-os-qa-qa-os-knowledge-1 node apps/knowledge/cli/knowledge-cli.mjs grant --email <address> --role knowledge.editor"
   log "Mailpit's login for Testora: user testora, password = the part of MP_UI_AUTH after 'testora:' in .env.qa.mailpit. Put both in Testora's QA target secrets."
 }

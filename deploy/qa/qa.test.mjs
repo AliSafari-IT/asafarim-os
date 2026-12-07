@@ -117,7 +117,7 @@ test("compose.qa: its own project, volumes and networks; only edge_net is shared
   assert.equal(c.services["qa-os-knowledge"].image, `ghcr.io/alisafari-it/asafarim-os:knowledge-${SHA}`);
 });
 
-test("the QA site file serves qa.asafarim.dev and mail.qa.asafarim.site, every host noindex, each to a qa- upstream", () => {
+test("the QA site rejects direct Knowledge requests and proxies only the authenticated mail sink", () => {
   const site = readFileSync(path.join(root, "sites/asafarim-os-qa.caddy"), "utf8")
     .split("\n")
     .filter((l) => !l.trim().startsWith("#"))
@@ -125,10 +125,11 @@ test("the QA site file serves qa.asafarim.dev and mail.qa.asafarim.site, every h
   const hosts = [...site.matchAll(/^(\S+) \{$/gm)].map((m) => m[1]);
   // learn.qa and id.qa are retired (#472); Knowledge QA is qa.asafarim.dev with its own sign-in (#481).
   assert.deepEqual(hosts, ["qa.asafarim.dev", "mail.qa.asafarim.site"]);
-  for (const block of site.split(/\n(?=\S+ \{$)/m).filter((b) => /\{/.test(b))) {
-    assert.match(block, /X-Robots-Tag "noindex, nofollow"/);
-    assert.match(block, /reverse_proxy qa-os-[a-z]+:\d+/);
-  }
+  const [knowledge, mail] = site.split(/\n(?=\S+ \{$)/m).filter((block) => /\{/.test(block));
+  assert.match(knowledge, /respond 403/);
+  assert.doesNotMatch(knowledge, /reverse_proxy/);
+  assert.match(mail, /X-Robots-Tag "noindex, nofollow"/);
+  assert.match(mail, /reverse_proxy qa-os-mailpit:8025/);
 });
 
 test("the QA identity client is knowledge on learn.qa only, open to any synthetic account (public admission)", () => {
