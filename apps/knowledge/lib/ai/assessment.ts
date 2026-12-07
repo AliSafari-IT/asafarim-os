@@ -181,10 +181,14 @@ export function buildAssessmentRequest(input: {
   };
 }
 
+function questionCandidates(answer: unknown): unknown[] {
+  const a = (answer && typeof answer === "object" ? answer : {}) as Record<string, unknown>;
+  return Array.isArray(a.questions) ? a.questions : [];
+}
+
 /** The model's (untrusted) questions, checked one by one: bad ones are dropped, a bad diagram only loses the diagram. */
 export function toQuestions(answer: unknown, lessonIds: ReadonlySet<string>, max: number): QuestionInput[] {
-  const a = (answer && typeof answer === "object" ? answer : {}) as Record<string, unknown>;
-  const raw = Array.isArray(a.questions) ? a.questions : [];
+  const raw = questionCandidates(answer);
   const out: QuestionInput[] = [];
   for (const item of raw) {
     if (out.length >= max) break;
@@ -371,8 +375,11 @@ export async function generateAssessmentQuestions(
       outputTokens: answer.usage.outputTokens,
     };
     if (!questions.length) {
-      await log(pool, { ...base, ...usage, status: "failed", error: "ai_empty_answer" });
-      return { ok: false, error: "ai_empty_answer" };
+      const error = questionCandidates(answer.answer).length
+        ? "assessment_questions_invalid"
+        : "assessment_questions_empty";
+      await log(pool, { ...base, ...usage, status: "failed", error });
+      return { ok: false, error };
     }
     const saved = await (async () => {
       const c = await pool.connect();

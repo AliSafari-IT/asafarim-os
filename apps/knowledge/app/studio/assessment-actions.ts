@@ -175,7 +175,7 @@ const globalForAi = globalThis as unknown as { knowledgeAssessmentAi?: { key: st
 export async function generateQuestionsAction(formData: FormData) {
   const { courseId, actor } = await begin(formData);
   const config = aiConfigFromEnv();
-  if (!config) back(courseId, { error: "ai_off" }, "generate");
+  if (!config) back(courseId, { generationError: "ai_off" }, "generate");
   const parsed = parseGenerateOptions({
     count: int(formData, "count"),
     kinds: field(formData, "kinds"),
@@ -184,7 +184,7 @@ export async function generateQuestionsAction(formData: FormData) {
     diagrams: field(formData, "diagrams") === "on",
     instruction: field(formData, "instruction"),
   });
-  if (!parsed.ok) back(courseId, { error: parsed.error }, "generate");
+  if (!parsed.ok) back(courseId, { generationError: parsed.error }, "generate");
   // The assessment model can differ from the writing assistant's (a faster one for long batches).
   const model = process.env.KNOWLEDGE_AI_ASSESSMENT_MODEL?.trim() || config.model;
   const key = `${model}|${config.effort}`;
@@ -197,6 +197,11 @@ export async function generateQuestionsAction(formData: FormData) {
     actor,
     { courseId, options: parsed.options },
   );
-  if (!r.ok) back(courseId, { error: r.error === "forbidden" ? "assessment_ai_forbidden" : r.error }, "generate");
-  back(courseId, { generated: String(r.added), ...(r.trimmed ? { trimmed: "1" } : {}) }, "questions");
+  if (!r.ok)
+    back(courseId, { generationError: r.error === "forbidden" ? "assessment_ai_forbidden" : r.error }, "generate");
+  back(
+    courseId,
+    { generated: String(r.added), requested: String(parsed.options.count), ...(r.trimmed ? { trimmed: "1" } : {}) },
+    "questions",
+  );
 }

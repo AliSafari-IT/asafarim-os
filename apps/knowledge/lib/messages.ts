@@ -87,6 +87,10 @@ export const ERRORS: Record<string, string> = {
   assessment_svg_external: "That SVG links to another file. A question's picture must be self-contained.",
   assessment_svg_too_large: "That SVG code is too long (at most 100 000 characters).",
   assessment_generate_count: "Ask for 3 to 30 questions.",
+  assessment_questions_empty:
+    "Claude returned no questions. No drafts were added. Try a smaller batch from one or two lessons, or write a question yourself below.",
+  assessment_questions_invalid:
+    "Claude returned questions, but none passed Studio’s checks for a question and its answer choices. No drafts were added. Try a smaller batch with a single question type, or write a question yourself below.",
   assessment_no_lessons: "The course has no lessons with text to write questions from. Add lessons first.",
   assessment_unauthenticated: "Sign in to take the assessment.",
   assessment_unavailable: "Assessments are unavailable right now. Try again in a moment.",
