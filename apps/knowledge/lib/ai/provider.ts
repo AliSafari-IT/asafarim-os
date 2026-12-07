@@ -39,7 +39,7 @@ export interface GenerateAnswer {
   model: string;
 }
 
-export type AiErrorCode = "timeout" | "unavailable" | "refused" | "invalid_answer";
+export type AiErrorCode = "timeout" | "unavailable" | "billing" | "refused" | "invalid_answer";
 
 export class AiError extends Error {
   constructor(
@@ -103,6 +103,13 @@ function usageOf(u: Anthropic.Beta.BetaUsage | undefined): Usage {
   return total;
 }
 
+function anthropicRequestError(err: InstanceType<typeof Anthropic.APIError>, phase: "count" | "generation"): AiError {
+  const detail = `${phase === "count" ? "count_http" : "http"}_${err.status ?? "?"}`;
+  // Anthropic returns HTTP 400 for low credit and other invalid requests. Keep the provider message private.
+  const lowCredit = err.status === 400 && /credit balance is too low/i.test(err.message);
+  return new AiError(lowCredit ? "billing" : "unavailable", undefined, detail);
+}
+
 export function createAnthropicProvider(
   config: Pick<AiConfig, "apiKey" | "model" | "effort">,
   /** Tests pass a stand-in fetch; production uses the platform's. */
@@ -130,8 +137,7 @@ export function createAnthropicProvider(
       try {
         counted = await client.beta.messages.countTokens(params(req));
       } catch (err) {
-        if (err instanceof Anthropic.APIError)
-          throw new AiError("unavailable", undefined, `count_http_${err.status ?? "?"}`);
+        if (err instanceof Anthropic.APIError) throw anthropicRequestError(err, "count");
         throw new AiError("unavailable", undefined, "count_failed");
       }
       const n = counted.input_tokens;
@@ -148,7 +154,7 @@ export function createAnthropicProvider(
           : await client.beta.messages.create({ ...params(req), max_tokens: req.maxTokens });
       } catch (err) {
         if (err instanceof Anthropic.APIConnectionTimeoutError) throw new AiError("timeout", undefined, "timeout");
-        if (err instanceof Anthropic.APIError) throw new AiError("unavailable", undefined, `http_${err.status ?? "?"}`);
+        if (err instanceof Anthropic.APIError) throw anthropicRequestError(err, "generation");
         throw new AiError("unavailable", undefined, "request_failed");
       }
       if (!response.usage) throw new AiError("invalid_answer", undefined, "missing_usage");

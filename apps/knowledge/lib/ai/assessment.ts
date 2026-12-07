@@ -351,8 +351,8 @@ export async function generateAssessmentQuestions(
   let inputTokens: number;
   try {
     inputTokens = await deps.provider.countInput(request);
-  } catch {
-    return { ok: false, error: "ai_unavailable" };
+  } catch (err) {
+    return { ok: false, error: err instanceof AiError && err.code === "billing" ? "ai_billing" : "ai_unavailable" };
   }
   const base = { actor, courseId: input.courseId, revisionId };
   const reservation = await reserve(pool, actor.subject, reservationFor(inputTokens, request.maxTokens), deps.caps);

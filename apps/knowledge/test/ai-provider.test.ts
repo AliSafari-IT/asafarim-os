@@ -72,6 +72,23 @@ describe("the Anthropic provider", () => {
     }
   });
 
+  it("classifies low API credit without returning the provider's raw error", async () => {
+    const provider = createAnthropicProvider(cfg, {
+      fetch: fakeFetch(400, {
+        type: "error",
+        error: {
+          type: "invalid_request_error",
+          message: "Your credit balance is too low to access the Anthropic API. Private provider detail.",
+        },
+      }),
+    });
+    for (const request of [provider.countInput, provider.generate]) {
+      const call = request(req);
+      await expect(call).rejects.toMatchObject({ code: "billing" });
+      await expect(call).rejects.not.toThrow("Private provider detail");
+    }
+  });
+
   it("sends an outline without array limits and sums all billed iterations", async () => {
     const seen: { init?: RequestInit }[] = [];
     const iteration = { input_tokens: 7, cache_creation_input_tokens: 3, cache_read_input_tokens: 1, output_tokens: 5 };
