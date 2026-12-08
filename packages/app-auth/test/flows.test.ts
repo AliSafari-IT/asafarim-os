@@ -121,6 +121,10 @@ describe.skipIf(!ADMIN)("app-auth flows (PostgreSQL)", () => {
     expect(r.body).toMatchObject({ created: true, returnTo: "/runs", user: { email: "new@example.com" } });
     expect(mail).toHaveLength(1);
     expect(mail[0]!.subject).toContain("Testora");
+    // the structured fields, for an app that renders its own e-mail (0.4.0)
+    expect(mail[0]).toMatchObject({ to: "new@example.com", kind: "register", locale: "en", expiresInMinutes: 10 });
+    expect(mail[0]!.code).toMatch(/^\d{6}$/);
+    expect(mail[0]!.text).toContain(mail[0]!.code);
     const sid = r.res.headers.getSetCookie().find((c) => c.startsWith("__Host-app-auth.sid="))!;
     expect(sid).toMatch(/HttpOnly/);
     expect(sid).toMatch(/Secure/);

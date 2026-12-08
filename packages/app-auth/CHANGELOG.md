@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- `Mailer.send` also receives the code e-mail's content as fields: `code`, `kind` (`signin` or `register`),
+  `locale` and `expiresInMinutes`, next to the ready-made `subject` and `text`. An app can render its own e-mail (its
+  template and branding) or hand the message to its own mail queue instead of sending the package's plain text.
+  Additive: `smtpMailer` and existing mailers are unchanged. First used by IGS-Pharma's storefront.
+
 ## 0.3.0
 
 - `./grants` (#481): the app's own roles per user, in its own database (migration 2, `app_auth_grants`). Grant and

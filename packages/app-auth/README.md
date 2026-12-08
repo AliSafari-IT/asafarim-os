@@ -15,7 +15,7 @@ private), so vendor both tarballs and map the dependency:
 
 ```jsonc
 // the app's package.json
-"@asafarim/app-auth": "file:../../vendor/asafarim-app-auth-0.2.0.tgz"
+"@asafarim/app-auth": "file:../../vendor/asafarim-app-auth-0.4.0.tgz"
 // the workspace root (pnpm)
 "pnpm": { "overrides": { "@asafarim/smtp": "file:vendor/asafarim-smtp-0.1.0.tgz" } }
 ```
@@ -70,6 +70,13 @@ import { SignIn, Register, Passkeys, SignOut } from "@asafarim/app-auth/react";
 ```
 
 The components are unstyled; style the `app-auth-…` classes in the app.
+
+### Your own code e-mail
+
+`mailer` is any `{ send(message) }`. Besides the ready plain-text `subject` and `text`, the message carries `code`,
+`kind` (`signin` or `register`), `locale` and `expiresInMinutes`, so an app can render the e-mail with its own template
+or put it on its own mail queue (an outbox) rather than talk SMTP from the request. A `send` that resolves counts as
+sent (the daily budget); one that throws gives every address `mail_unavailable` for a minute.
 
 ## Endpoints (under `basePath`, default `/api/auth`)
 
