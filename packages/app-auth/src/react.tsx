@@ -4,9 +4,11 @@
  * `app-auth-…` class so the app styles it in its own look. Talks only to the app's own `/api/auth/*` handlers.
  *
  *   <SignIn />                    e-mail code or passkey; a link to /register
+ *   <SignIn passkeyOnly />        passkey; an e-mail code only to set up a first passkey (signIn "passkey" mode)
  *   <Register />                  e-mail code; then offers a passkey
  *   <Passkeys />                  list, add, rename, remove (on an account page)
  *   <SignOut everywhere={false} />
+ *   await confirmPasskey()        step-up: re-check a passkey before a sensitive action
  */
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
@@ -39,6 +41,10 @@ const T = {
     signOutEverywhere: "Sign out everywhere",
     addPasskeyNow: "Add a passkey now, so next time you can sign in without a code.",
     later: "Later",
+    setUpPasskey: "No passkey on this device yet? Set one up with an e-mail code.",
+    enrolTitle: "Add your passkey",
+    enrolHelp: "Your code is confirmed. Add a passkey now: you'll sign in with it from now on.",
+    enrolDone: "Your passkey is added. Sign in with it now.",
     errors: {
       invalid_email: "That doesn't look like an email address.",
       invalid_code: "That code isn't right.",
@@ -54,6 +60,10 @@ const T = {
       no_webauthn: "This browser doesn't support passkeys.",
       fresh_required: "For this, sign in again first.",
       unavailable: "Sign-in is unavailable right now. Try again in a few minutes.",
+      last_passkey: "This is your last passkey. Add another one before removing it.",
+      already_enrolled: "This account already has a passkey. Sign in with it.",
+      enrolment_only: "Add your passkey first.",
+      no_passkey: "This account has no passkey yet.",
       other: "Something went wrong. Try again.",
     },
   },
@@ -82,6 +92,10 @@ const T = {
     signOutEverywhere: "Overal afmelden",
     addPasskeyNow: "Voeg nu een passkey toe, dan meld je je volgende keer aan zonder code.",
     later: "Later",
+    setUpPasskey: "Nog geen passkey op dit toestel? Stel er een in met een code per e-mail.",
+    enrolTitle: "Voeg je passkey toe",
+    enrolHelp: "Je code klopt. Voeg nu een passkey toe: daarmee meld je je voortaan aan.",
+    enrolDone: "Je passkey is toegevoegd. Meld je er nu mee aan.",
     errors: {
       invalid_email: "Dat lijkt geen e-mailadres.",
       invalid_code: "Die code klopt niet.",
@@ -97,6 +111,10 @@ const T = {
       no_webauthn: "Deze browser ondersteunt geen passkeys.",
       fresh_required: "Meld je hiervoor eerst opnieuw aan.",
       unavailable: "Aanmelden lukt nu niet. Probeer het over een paar minuten opnieuw.",
+      last_passkey: "Dit is je laatste passkey. Voeg eerst een andere toe.",
+      already_enrolled: "Dit account heeft al een passkey. Meld je ermee aan.",
+      enrolment_only: "Voeg eerst je passkey toe.",
+      no_passkey: "Dit account heeft nog geen passkey.",
       other: "Er ging iets mis. Probeer opnieuw.",
     },
   },
@@ -125,6 +143,10 @@ const T = {
     signOutEverywhere: "Se déconnecter partout",
     addPasskeyNow: "Ajoutez une clé d'accès maintenant : la prochaine fois, plus besoin de code.",
     later: "Plus tard",
+    setUpPasskey: "Pas encore de clé d'accès sur cet appareil ? Créez-en une avec un code par e-mail.",
+    enrolTitle: "Ajoutez votre clé d'accès",
+    enrolHelp: "Votre code est confirmé. Ajoutez une clé d'accès : vous vous connecterez désormais avec elle.",
+    enrolDone: "Votre clé d'accès est ajoutée. Connectez-vous avec elle maintenant.",
     errors: {
       invalid_email: "Cela ne ressemble pas à une adresse e-mail.",
       invalid_code: "Ce code n'est pas correct.",
@@ -140,6 +162,10 @@ const T = {
       no_webauthn: "Ce navigateur ne prend pas en charge les clés d'accès.",
       fresh_required: "Pour cela, reconnectez-vous d'abord.",
       unavailable: "La connexion est indisponible. Réessayez dans quelques minutes.",
+      last_passkey: "C'est votre dernière clé d'accès. Ajoutez-en une autre avant de la supprimer.",
+      already_enrolled: "Ce compte a déjà une clé d'accès. Connectez-vous avec elle.",
+      enrolment_only: "Ajoutez d'abord votre clé d'accès.",
+      no_passkey: "Ce compte n'a pas encore de clé d'accès.",
       other: "Une erreur s'est produite. Réessayez.",
     },
   },
@@ -168,6 +194,10 @@ const T = {
     signOutEverywhere: "Überall abmelden",
     addPasskeyNow: "Fügen Sie jetzt einen Passkey hinzu, dann melden Sie sich nächstes Mal ohne Code an.",
     later: "Später",
+    setUpPasskey: "Noch kein Passkey auf diesem Gerät? Richten Sie einen mit einem Code per E-Mail ein.",
+    enrolTitle: "Passkey hinzufügen",
+    enrolHelp: "Ihr Code ist bestätigt. Fügen Sie jetzt einen Passkey hinzu: Damit melden Sie sich künftig an.",
+    enrolDone: "Ihr Passkey ist hinzugefügt. Melden Sie sich jetzt damit an.",
     errors: {
       invalid_email: "Das sieht nicht wie eine E-Mail-Adresse aus.",
       invalid_code: "Dieser Code stimmt nicht.",
@@ -183,6 +213,10 @@ const T = {
       no_webauthn: "Dieser Browser unterstützt keine Passkeys.",
       fresh_required: "Melden Sie sich dafür zuerst erneut an.",
       unavailable: "Die Anmeldung ist gerade nicht möglich. Versuchen Sie es in ein paar Minuten erneut.",
+      last_passkey: "Das ist Ihr letzter Passkey. Fügen Sie zuerst einen weiteren hinzu.",
+      already_enrolled: "Dieses Konto hat bereits einen Passkey. Melden Sie sich damit an.",
+      enrolment_only: "Fügen Sie zuerst Ihren Passkey hinzu.",
+      no_passkey: "Dieses Konto hat noch keinen Passkey.",
       other: "Etwas ist schiefgelaufen. Versuchen Sie es erneut.",
     },
   },
@@ -202,6 +236,11 @@ export interface AuthUiProps {
   /** Where the other form lives. Defaults `/register` and `/login`. */
   registerHref?: string;
   signInHref?: string;
+  /**
+   * `signIn: "passkey"` mode on the server: the passkey is the way in, an e-mail code only sets up a first passkey (then
+   * the person adds one and signs in with it). No link to registration.
+   */
+  passkeyOnly?: boolean;
 }
 
 class ApiError extends Error {
@@ -234,6 +273,47 @@ function errorKey(code: string | undefined): ErrorKey {
   return code && code in T.en.errors ? (code as ErrorKey) : "other";
 }
 
+type AuthOptions = Parameters<typeof startAuthentication>[0]["optionsJSON"];
+type RegOptions = Parameters<typeof startRegistration>[0]["optionsJSON"];
+
+/** One passkey ceremony against the app's handlers: options, the browser's prompt, verify. */
+async function passkeyCeremony<T>(basePath: string, kind: "login" | "confirm", extra: object = {}): Promise<T> {
+  if (!browserSupportsWebAuthn()) throw new ApiError("no_webauthn", 0);
+  const { options } = await post<{ options: AuthOptions }>(basePath, `/passkey/${kind}/options`);
+  let response;
+  try {
+    response = await startAuthentication({ optionsJSON: options });
+  } catch {
+    throw new ApiError("passkey_cancelled", 0);
+  }
+  return post<T>(basePath, `/passkey/${kind}/verify`, { response, ...extra });
+}
+
+async function addPasskey(basePath: string): Promise<{ signInRequired?: boolean }> {
+  if (!browserSupportsWebAuthn()) throw new ApiError("no_webauthn", 0);
+  const { options } = await post<{ options: RegOptions }>(basePath, "/passkey/register/options");
+  let response;
+  try {
+    response = await startRegistration({ optionsJSON: options });
+  } catch {
+    throw new ApiError("passkey_cancelled", 0);
+  }
+  return post<{ signInRequired?: boolean }>(basePath, "/passkey/register/verify", { response });
+}
+
+/**
+ * Step-up: re-checks one of the signed-in user's passkeys on the current session, so a sensitive action that needs a
+ * recent passkey check can go ahead. Resolves true when confirmed; false when cancelled or refused.
+ */
+export async function confirmPasskey(basePath = "/api/auth"): Promise<boolean> {
+  try {
+    await passkeyCeremony(basePath, "confirm");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const go = (_user: unknown, returnTo: string) => {
   window.location.assign(returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/");
 };
@@ -246,7 +326,15 @@ function Message({ kind, children }: { kind: "error" | "info"; children: ReactNo
   );
 }
 
-function EmailCodeFlow({ intent, props }: { intent: "signin" | "register"; props: AuthUiProps }) {
+function EmailCodeFlow({
+  intent,
+  props,
+  onEnrolment,
+}: {
+  intent: "signin" | "register";
+  props: AuthUiProps;
+  onEnrolment?: () => void;
+}) {
   const t: Strings = T[props.locale ?? "en"];
   const basePath = props.basePath ?? "/api/auth";
   const returnTo = props.returnTo ?? "/";
@@ -279,11 +367,13 @@ function EmailCodeFlow({ intent, props }: { intent: "signin" | "register"; props
     setBusy(true);
     setError(null);
     try {
-      const r = await post<{ user: { id: string; email: string }; returnTo: string }>(basePath, "/email/verify", {
-        code,
-        returnTo,
-      });
-      done(r.user, r.returnTo);
+      const r = await post<{ user: { id: string; email: string }; returnTo: string; enrolment?: boolean }>(
+        basePath,
+        "/email/verify",
+        { code, returnTo },
+      );
+      if (r.enrolment) onEnrolment?.();
+      else done(r.user, r.returnTo);
     } catch (err) {
       setError(err instanceof ApiError ? err.key : "other");
     } finally {
@@ -295,24 +385,9 @@ function EmailCodeFlow({ intent, props }: { intent: "signin" | "register"; props
     setBusy(true);
     setError(null);
     try {
-      const { options } = await post<{ options: Parameters<typeof startAuthentication>[0]["optionsJSON"] }>(
-        basePath,
-        "/passkey/login/options",
-      );
-      let response;
-      try {
-        response = await startAuthentication({ optionsJSON: options });
-      } catch {
-        throw new ApiError("passkey_cancelled", 0);
-      }
-      const r = await post<{ user: { id: string; email: string }; returnTo: string }>(
-        basePath,
-        "/passkey/login/verify",
-        {
-          response,
-          returnTo,
-        },
-      );
+      const r = await passkeyCeremony<{ user: { id: string; email: string }; returnTo: string }>(basePath, "login", {
+        returnTo,
+      });
       done(r.user, r.returnTo);
     } catch (err) {
       setError(err instanceof ApiError ? err.key : "other");
@@ -341,17 +416,19 @@ function EmailCodeFlow({ intent, props }: { intent: "signin" | "register"; props
           <button className="app-auth-button app-auth-primary" type="submit" disabled={busy}>
             {t.sendCode}
           </button>
-          {intent === "signin" && passkeys && (
+          {intent === "signin" && passkeys && !props.passkeyOnly && (
             <button className="app-auth-button app-auth-passkey" type="button" disabled={busy} onClick={passkey}>
               {t.usePasskey}
             </button>
           )}
-          <p className="app-auth-switch">
-            {intent === "signin" ? t.noAccount : t.haveAccount}{" "}
-            <a href={intent === "signin" ? (props.registerHref ?? "/register") : (props.signInHref ?? "/login")}>
-              {intent === "signin" ? t.register : t.signIn}
-            </a>
-          </p>
+          {!props.passkeyOnly && (
+            <p className="app-auth-switch">
+              {intent === "signin" ? t.noAccount : t.haveAccount}{" "}
+              <a href={intent === "signin" ? (props.registerHref ?? "/register") : (props.signInHref ?? "/login")}>
+                {intent === "signin" ? t.register : t.signIn}
+              </a>
+            </p>
+          )}
         </form>
       ) : (
         <form className="app-auth-form" onSubmit={verify}>
@@ -393,7 +470,108 @@ function EmailCodeFlow({ intent, props }: { intent: "signin" | "register"; props
 }
 
 export function SignIn(props: AuthUiProps) {
+  if (props.passkeyOnly) return <PasskeyOnlySignIn {...props} />;
   return <EmailCodeFlow intent="signin" props={props} />;
+}
+
+/**
+ * `signIn: "passkey"` mode: the passkey is the way in. Someone without a passkey here asks for an e-mail code, which
+ * opens an enrolment session; they add a passkey and then sign in with it.
+ */
+function PasskeyOnlySignIn(props: AuthUiProps) {
+  const t: Strings = T[props.locale ?? "en"];
+  const basePath = props.basePath ?? "/api/auth";
+  const returnTo = props.returnTo ?? "/";
+  const done = props.onSignedIn ?? go;
+  const [step, setStep] = useState<"passkey" | "code" | "enrol" | "enrolled">("passkey");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ErrorKey | null>(null);
+
+  // Back on the page with an open enrolment session (a reload): go straight to adding the passkey.
+  useEffect(() => {
+    void fetch(`${basePath}/session`, { credentials: "same-origin" })
+      .then((r) => (r.ok ? (r.json() as Promise<{ enrolment?: unknown }>) : null))
+      .then((d) => {
+        if (d?.enrolment) setStep("enrol");
+      })
+      .catch(() => {});
+  }, [basePath]);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.key : "other");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signIn = () =>
+    run(async () => {
+      const r = await passkeyCeremony<{ user: { id: string; email: string }; returnTo: string }>(basePath, "login", {
+        returnTo,
+      });
+      done(r.user, r.returnTo);
+    });
+
+  const enrol = () =>
+    run(async () => {
+      await addPasskey(basePath);
+      setStep("enrolled");
+    });
+
+  if (step === "code")
+    return (
+      <EmailCodeFlow intent="signin" props={{ ...props, passkeyOnly: true }} onEnrolment={() => setStep("enrol")} />
+    );
+
+  return (
+    <div className="app-auth app-auth-signin app-auth-passkey-only">
+      {error && <Message kind="error">{t.errors[error]}</Message>}
+      {step === "enrol" ? (
+        <div className="app-auth-form">
+          <h2 className="app-auth-title">{t.enrolTitle}</h2>
+          <Message kind="info">{t.enrolHelp}</Message>
+          <button
+            className="app-auth-button app-auth-primary"
+            type="button"
+            disabled={busy}
+            onClick={() => void enrol()}
+          >
+            {t.addPasskey}
+          </button>
+        </div>
+      ) : (
+        <div className="app-auth-form">
+          {step === "enrolled" && <Message kind="info">{t.enrolDone}</Message>}
+          <button
+            className="app-auth-button app-auth-primary app-auth-passkey"
+            type="button"
+            disabled={busy}
+            onClick={() => void signIn()}
+          >
+            {t.usePasskey}
+          </button>
+          {step === "passkey" && (
+            <button
+              className="app-auth-button app-auth-link"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setError(null);
+                setStep("code");
+              }}
+            >
+              {t.setUpPasskey}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function Register(props: AuthUiProps) {
@@ -442,18 +620,7 @@ export function Passkeys(props: { basePath?: string; locale?: UiLocale }) {
 
   const add = () =>
     run(async () => {
-      if (!browserSupportsWebAuthn()) throw new ApiError("no_webauthn", 0);
-      const { options } = await post<{ options: Parameters<typeof startRegistration>[0]["optionsJSON"] }>(
-        basePath,
-        "/passkey/register/options",
-      );
-      let response;
-      try {
-        response = await startRegistration({ optionsJSON: options });
-      } catch {
-        throw new ApiError("passkey_cancelled", 0);
-      }
-      await post(basePath, "/passkey/register/verify", { response });
+      await addPasskey(basePath);
     });
 
   return (

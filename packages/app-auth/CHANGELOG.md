@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.0
+
+Passkey-only sign-in for staff tools (#495; first user: IGS-Pharma's back-office). Everything is opt-in: with no new
+options an installation behaves as in 0.4.0.
+
+- `signIn: "passkey"`: sign-in needs a passkey. An e-mail code goes only to an account without a passkey and opens a
+  15-minute **enrolment session** that can add one passkey and nothing else (`userFromRequest` returns null for it;
+  new `enrolmentFromRequest` / `enrolmentFromToken`, `currentEnrolment` in `./next`). In this mode `fresh` means a
+  passkey check within `freshMinutes`, and a user always keeps one passkey (`last_passkey`).
+- Step-up: `POST /passkey/confirm/options` and `/passkey/confirm/verify` re-check one of the signed-in user's own
+  passkeys on the current session. `AuthUser` gains `method` and `passkeyCheckedAt`.
+- `session.absoluteMinutes` / `session.idleMinutes`, for short sessions (instead of the day values).
+- `./admin`: `createAdmin(db)` with `createUser` (optionally keeping an id), `importPasskey` (from another library, same
+  RP ID), `resetUser` and `setDisabled`, for invite-only apps and migrations.
+- `onSecurityEvent` for `passkey.added` / `passkey.removed`, awaited so the app's own audit can't miss a factor change.
+- `./react`: `<SignIn passkeyOnly />` and `confirmPasskey()`.
+- Migration 3: session method `enrolment`, `app_auth_sessions.passkey_checked_at` (back-filled for passkey sessions),
+  challenge kind `passkey_confirm`.
+- Tests sign in, confirm and register with a software passkey through the real WebAuthn verification.
+
 ## 0.4.0
 
 - `Mailer.send` also receives the code e-mail's content as fields: `code`, `kind` (`signin` or `register`),

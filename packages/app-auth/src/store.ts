@@ -12,11 +12,15 @@ export interface User {
   disabled: boolean;
 }
 
+export type SessionMethod = "code" | "passkey" | "enrolment";
+
 export interface SessionRow {
   userId: string;
   email: string;
-  method: "code" | "passkey";
+  method: SessionMethod;
   authenticatedAt: number;
+  /** When this session last proved a passkey (its sign-in or a confirm); null: never. */
+  passkeyCheckedAt: number | null;
   lastSeenAt: number;
   expiresAt: number;
   revoked: boolean;
@@ -39,6 +43,31 @@ export interface PasskeyRow {
 
 const ts = (v: unknown) => (v instanceof Date ? v.getTime() : new Date(String(v)).getTime());
 const iso = (ms: number) => new Date(ms).toISOString();
+
+type PoolLike = Queryable & { connect: () => Promise<Queryable & { release(): void }> };
+
+/** True when `db` can lend a connection for a transaction (a `pg.Pool`). A `{ query }` wrapper can't. */
+export const canTransact = (db: Queryable): db is PoolLike => typeof (db as Partial<PoolLike>).connect === "function";
+
+/**
+ * Runs `work` in one transaction on a connection of its own. Each statement inside sees the rows committed before it,
+ * so a row lock taken first serializes whatever follows. Never `BEGIN` on a bare `query()` of a pool: the statements
+ * could land on different connections and leave one inside an open transaction.
+ */
+export async function inTransaction<T>(db: PoolLike, work: (tx: Queryable) => Promise<T>): Promise<T> {
+  const tx = await db.connect();
+  try {
+    await tx.query("BEGIN");
+    const result = await work(tx);
+    await tx.query("COMMIT");
+    return result;
+  } catch (err) {
+    await tx.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    tx.release();
+  }
+}
 
 export function createStore(c: ResolvedConfig) {
   const db: Queryable = c.db;
@@ -146,29 +175,39 @@ export function createStore(c: ResolvedConfig) {
     },
 
     // --- sessions
-    async createSession(id: string, userId: string, method: "code" | "passkey"): Promise<number> {
+    /** A new session. `maxMs` shortens it below the absolute bound (an enrolment session). A passkey sign-in counts as a passkey check. */
+    async createSession(id: string, userId: string, method: SessionMethod, maxMs?: number): Promise<number> {
       const now = c.now();
-      const expires = now + c.absoluteMs;
+      const expires = now + Math.min(c.absoluteMs, maxMs ?? Infinity);
       await db.query(
-        `INSERT INTO app_auth_sessions (id, user_id, method, created_at, authenticated_at, last_seen_at, expires_at)
-         VALUES ($1, $2, $3, $4, $4, $4, $5)`,
-        [id, userId, method, iso(now), iso(expires)],
+        `INSERT INTO app_auth_sessions (id, user_id, method, created_at, authenticated_at, last_seen_at, expires_at, passkey_checked_at)
+         VALUES ($1, $2, $3, $4, $4, $4, $5, $6)`,
+        [id, userId, method, iso(now), iso(expires), method === "passkey" ? iso(now) : null],
       );
       return expires;
+    },
+
+    /** Records a passkey check on a live session (a confirm). */
+    async markPasskeyChecked(id: string): Promise<void> {
+      await db.query("UPDATE app_auth_sessions SET passkey_checked_at = $2 WHERE id = $1 AND revoked_at IS NULL", [
+        id,
+        iso(c.now()),
+      ]);
     },
 
     async session(id: string): Promise<SessionRow | null> {
       const { rows } = await db.query<{
         user_id: string;
         email: string;
-        method: "code" | "passkey";
+        method: SessionMethod;
         authenticated_at: unknown;
+        passkey_checked_at: unknown;
         last_seen_at: unknown;
         expires_at: unknown;
         revoked_at: unknown;
         disabled_at: unknown;
       }>(
-        `SELECT s.user_id, u.email, s.method, s.authenticated_at, s.last_seen_at, s.expires_at, s.revoked_at, u.disabled_at
+        `SELECT s.user_id, u.email, s.method, s.authenticated_at, s.passkey_checked_at, s.last_seen_at, s.expires_at, s.revoked_at, u.disabled_at
            FROM app_auth_sessions s JOIN app_auth_users u ON u.id = s.user_id WHERE s.id = $1`,
         [id],
       );
@@ -179,6 +218,7 @@ export function createStore(c: ResolvedConfig) {
         email: r.email,
         method: r.method,
         authenticatedAt: ts(r.authenticated_at),
+        passkeyCheckedAt: r.passkey_checked_at === null ? null : ts(r.passkey_checked_at),
         lastSeenAt: ts(r.last_seen_at),
         expiresAt: ts(r.expires_at),
         revoked: r.revoked_at !== null,
@@ -215,6 +255,13 @@ export function createStore(c: ResolvedConfig) {
         [userId],
       );
       return rows.map(toPasskey);
+    },
+
+    async passkeyCount(userId: string): Promise<number> {
+      const { rows } = await db.query<{ n: string }>("SELECT count(*) AS n FROM app_auth_passkeys WHERE user_id = $1", [
+        userId,
+      ]);
+      return Number(rows[0]?.n ?? 0);
     },
 
     async passkeyByCredential(credentialId: string): Promise<PasskeyRow | null> {
@@ -262,15 +309,47 @@ export function createStore(c: ResolvedConfig) {
       return (r.rowCount ?? 0) === 1;
     },
 
-    async deletePasskey(userId: string, id: string): Promise<boolean> {
-      const r = await db.query("DELETE FROM app_auth_passkeys WHERE id = $2 AND user_id = $1", [userId, id]);
-      return (r.rowCount ?? 0) === 1;
+    /**
+     * Deletes one of the user's passkeys. `before` runs after the checks and before the delete (the app's audit); if it
+     * throws, nothing is deleted. With `keepOne` (passkey-only mode, which requires a pool), never the last one: the
+     * user row is locked first, so two removals racing for the last two passkeys can't both succeed.
+     */
+    async removePasskey(
+      userId: string,
+      id: string,
+      keepOne: boolean,
+      before: () => Promise<void>,
+    ): Promise<"deleted" | "not_found" | "last_passkey"> {
+      if (!keepOne) {
+        const own = await db.query("SELECT 1 FROM app_auth_passkeys WHERE id = $2 AND user_id = $1", [userId, id]);
+        if ((own.rowCount ?? 0) === 0) return "not_found";
+        await before();
+        const r = await db.query("DELETE FROM app_auth_passkeys WHERE id = $2 AND user_id = $1", [userId, id]);
+        return (r.rowCount ?? 0) === 1 ? "deleted" : "not_found";
+      }
+      if (!canTransact(db)) throw new Error("passkey-only mode needs a pg.Pool");
+      return inTransaction(db, async (tx) => {
+        await tx.query("SELECT id FROM app_auth_users WHERE id = $1 FOR UPDATE", [userId]);
+        const { rows } = await tx.query<{ id: string }>("SELECT id FROM app_auth_passkeys WHERE user_id = $1", [
+          userId,
+        ]);
+        if (!rows.some((r) => r.id === id)) return "not_found";
+        if (keepOne && rows.length <= 1) return "last_passkey";
+        await before();
+        await tx.query("DELETE FROM app_auth_passkeys WHERE id = $2 AND user_id = $1", [userId, id]);
+        return "deleted";
+      });
+    },
+
+    /** Deletes a passkey that was just added (its audit event failed). */
+    async dropPasskey(id: string): Promise<void> {
+      await db.query("DELETE FROM app_auth_passkeys WHERE id = $1", [id]);
     },
 
     // --- challenges
     async insertChallenge(
       id: string,
-      kind: "passkey_register" | "passkey_login",
+      kind: "passkey_register" | "passkey_login" | "passkey_confirm",
       challenge: string,
       userId: string | null,
     ) {
