@@ -139,7 +139,15 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
         return;
       }
       const m = codeMessage(locale, c.appName, code, kind, c.host);
-      await c.mailer.send({ to: email, subject: m.subject, text: m.text });
+      await c.mailer.send({
+        to: email,
+        subject: m.subject,
+        text: m.text,
+        code,
+        kind,
+        locale,
+        expiresInMinutes: CODE_TTL_MS / 60_000,
+      });
       void store.audit("code.send", "sent", userId);
     } catch (err) {
       mailDownUntil = c.now() + 60_000;

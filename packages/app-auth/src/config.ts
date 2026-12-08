@@ -11,11 +11,19 @@ export interface Queryable {
   ): Promise<{ rows: R[]; rowCount: number | null }>;
 }
 
-/** One plain-text e-mail. The app decides how it is sent (see `smtpMailer`). */
+/**
+ * One code e-mail. `subject` and `text` are ready to send as plain text (`smtpMailer` does). The structured fields carry
+ * the same content for an app that renders its own e-mail (its own template and branding, or a mail queue): `code` is
+ * the 6-digit code, `kind` what it is for, `locale` the language asked for, `expiresInMinutes` how long it works.
+ */
 export interface MailMessage {
   to: string;
   subject: string;
   text: string;
+  code: string;
+  kind: "signin" | "register";
+  locale: Locale;
+  expiresInMinutes: number;
 }
 
 export interface Mailer {
