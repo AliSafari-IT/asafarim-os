@@ -11,7 +11,7 @@
  */
 import { cookies } from "next/headers.js";
 
-import type { AppAuth, AuthUser, EnrolmentUser } from "./server.ts";
+import type { AppAuth, AuthUser, EnrolmentUser, LookupOptions } from "./server.ts";
 
 export function routeHandlers(auth: AppAuth): {
   GET: (r: Request) => Promise<Response>;
@@ -22,13 +22,13 @@ export function routeHandlers(auth: AppAuth): {
 }
 
 /** The signed-in user of the current request, from its session cookie. */
-export async function currentUser(auth: AppAuth): Promise<AuthUser | null> {
+export async function currentUser(auth: AppAuth, options?: LookupOptions): Promise<AuthUser | null> {
   const jar = await cookies();
-  return auth.userFromToken(jar.get(auth.cookieNames.session)?.value);
+  return auth.userFromToken(jar.get(auth.cookieNames.session)?.value, options);
 }
 
 /** The enrolment session of the current request (`signIn: "passkey"` mode): it may add a first passkey, nothing else. */
-export async function currentEnrolment(auth: AppAuth): Promise<EnrolmentUser | null> {
+export async function currentEnrolment(auth: AppAuth, options?: LookupOptions): Promise<EnrolmentUser | null> {
   const jar = await cookies();
-  return auth.enrolmentFromToken(jar.get(auth.cookieNames.session)?.value);
+  return auth.enrolmentFromToken(jar.get(auth.cookieNames.session)?.value, options);
 }

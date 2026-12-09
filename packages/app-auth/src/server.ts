@@ -46,16 +46,26 @@ export interface EnrolmentUser {
   expiresAt: number;
 }
 
+/** Options of a session lookup (`userFromRequest`, `userFromToken`, …). */
+export interface LookupOptions {
+  /**
+   * Default true: a lookup counts as activity and keeps the session alive (its idle clock restarts, at most every
+   * 5 minutes). False: the session is checked, idle limit included, but this lookup never keeps it alive. Pass false
+   * for requests the person did not make themselves (prefetches, polling, a layout's own check).
+   */
+  touch?: boolean;
+}
+
 export interface AppAuth {
   /** Handles `GET`/`POST {basePath}/…`; any other path answers 404. */
   handle(request: Request): Promise<Response>;
   /** The signed-in user, or null (also for an enrolment session, which is not signed in). */
-  userFromRequest(request: Request): Promise<AuthUser | null>;
+  userFromRequest(request: Request, options?: LookupOptions): Promise<AuthUser | null>;
   /** For frameworks that hand over cookies, not a Request (Next.js server components). */
-  userFromToken(token: string | undefined): Promise<AuthUser | null>;
+  userFromToken(token: string | undefined, options?: LookupOptions): Promise<AuthUser | null>;
   /** The enrolment session of this request (`signIn: "passkey"` mode), or null. */
-  enrolmentFromRequest(request: Request): Promise<EnrolmentUser | null>;
-  enrolmentFromToken(token: string | undefined): Promise<EnrolmentUser | null>;
+  enrolmentFromRequest(request: Request, options?: LookupOptions): Promise<EnrolmentUser | null>;
+  enrolmentFromToken(token: string | undefined, options?: LookupOptions): Promise<EnrolmentUser | null>;
   /** Deletes expired codes, challenges, sessions and limit windows, and audit rows past retention. Also runs hourly. */
   purge(): Promise<PurgeCounts>;
   /** Ends every session of this user in this app (an admin action, or after an account change). */
@@ -98,7 +108,7 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
     return sessionCookie(token, expiresAt);
   }
 
-  async function check(token: string | undefined): Promise<(SessionRow & { id: string }) | null> {
+  async function check(token: string | undefined, touch = true): Promise<(SessionRow & { id: string }) | null> {
     if (!token || !TOKEN.test(token)) return null;
     const id = tokenId(token);
     const now = c.now();
@@ -122,7 +132,7 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
     }
     if (lastGood.size > 10_000) lastGood.clear();
     lastGood.set(id, { row, checkedAt: now });
-    if (now - row.lastSeenAt > 5 * 60_000) void store.touchSession(id).catch(() => {});
+    if (touch && now - row.lastSeenAt > 5 * 60_000) void store.touchSession(id).catch(() => {});
     return { ...row, id };
   }
 
@@ -608,20 +618,20 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
 
   return {
     handle,
-    async userFromRequest(request) {
-      const s = await check(readCookie(request.headers.get("cookie"), c.cookies.session));
+    async userFromRequest(request, options) {
+      const s = await check(readCookie(request.headers.get("cookie"), c.cookies.session), options?.touch);
       return s ? asUser(s) : null;
     },
-    async userFromToken(token) {
-      const s = await check(token);
+    async userFromToken(token, options) {
+      const s = await check(token, options?.touch);
       return s ? asUser(s) : null;
     },
-    async enrolmentFromRequest(request) {
-      const s = await check(readCookie(request.headers.get("cookie"), c.cookies.session));
+    async enrolmentFromRequest(request, options) {
+      const s = await check(readCookie(request.headers.get("cookie"), c.cookies.session), options?.touch);
       return s ? asEnrolment(s) : null;
     },
-    async enrolmentFromToken(token) {
-      const s = await check(token);
+    async enrolmentFromToken(token, options) {
+      const s = await check(token, options?.touch);
       return s ? asEnrolment(s) : null;
     },
     revokeUser: (userId) => store.revokeUserSessions(userId),

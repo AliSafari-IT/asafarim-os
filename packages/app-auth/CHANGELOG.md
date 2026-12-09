@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- Session lookups take `{ touch: false }` (#497): the session is checked, idle limit included, but the lookup does
+  not restart its idle clock. Use it for requests the person did not make (prefetches, polling, a layout's own
+  check), so only real activity keeps a short back-office session alive. The default is unchanged (`touch: true`).
+
 ## 0.5.0
 
 Passkey-only sign-in for staff tools (#495; first user: IGS-Pharma's back-office). Everything is opt-in: with no new

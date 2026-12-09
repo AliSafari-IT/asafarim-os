@@ -708,6 +708,49 @@ describe.skipIf(!ADMIN)("app-auth flows (PostgreSQL)", () => {
     expect((await busy.get("/session")).body.user).toBeNull();
   });
 
+  it("a lookup with touch: false never keeps a session alive (0.5.1)", async () => {
+    const auth = staffAuth();
+    const { key } = await staffWithPasskey();
+    const { b } = await passkeySignIn(auth, key);
+    const token = b.jar.get(SID);
+    const lastSeen = async () =>
+      (await pool.query("SELECT last_seen_at FROM app_auth_sessions WHERE revoked_at IS NULL")).rows.map((r) =>
+        new Date(r.last_seen_at as string).getTime(),
+      );
+    const signedInAt = now;
+    expect(await lastSeen()).toEqual([signedInAt]);
+    for (let i = 0; i < 4; i++) {
+      now += 7 * 60_000; // 28 minutes in all: still inside the idle limit
+      expect(await auth.userFromToken(token, { touch: false })).toMatchObject({ method: "passkey" });
+      const req = new Request(`${ORIGIN}/x`, { headers: { cookie: `${SID}=${token}` } });
+      expect(await auth.userFromRequest(req, { touch: false })).not.toBeNull();
+      expect(await auth.enrolmentFromToken(token, { touch: false })).toBeNull();
+    }
+    await new Promise((r) => setTimeout(r, 50)); // a touch would run after the lookup returns
+    expect(await lastSeen()).toEqual([signedInAt]);
+    now += 3 * 60_000; // 31 minutes without a touching lookup: idle
+    expect(await auth.userFromToken(token, { touch: false })).toBeNull();
+    expect(await auth.userFromToken(token)).toBeNull();
+  });
+
+  it("a default lookup keeps the session alive, as before", async () => {
+    const auth = staffAuth();
+    const { key } = await staffWithPasskey();
+    const { b } = await passkeySignIn(auth, key);
+    const token = b.jar.get(SID);
+    now += 20 * 60_000;
+    expect(await auth.userFromToken(token)).not.toBeNull();
+    for (let t = 0; t < 100; t++) {
+      const { rows } = await pool.query("SELECT 1 FROM app_auth_sessions WHERE last_seen_at = $1", [
+        new Date(now).toISOString(),
+      ]);
+      if (rows.length) break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    now += 20 * 60_000; // 40 minutes after sign-in, 20 after the last lookup
+    expect(await auth.userFromToken(token, { touch: false })).not.toBeNull();
+  });
+
   it("admin: keeps ids, resets lost passkeys, disables accounts", async () => {
     const admin = createAdmin(db, { now: () => now });
     const id = "6f7c2a5e-1d3b-4c8a-9e2f-0a1b2c3d4e5f";
