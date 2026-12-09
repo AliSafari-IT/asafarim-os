@@ -31,8 +31,25 @@ describe("config", () => {
     ["short secret", { secret: "short" }],
     ["no app name", { appName: " " }],
     ["bad base path", { basePath: "api auth" }],
+    ["days and minutes for one bound", { session: { idleDays: 1, idleMinutes: 30 } }],
+    ["zero minutes", { session: { absoluteMinutes: 0 } }],
+    ["an unknown sign-in mode", { signIn: "password" as never }],
+    ["passkey-only on a { query } wrapper (no pool to hold a transaction)", { signIn: "passkey" as const }],
   ])("refuses %s", (_, patch) => {
     expect(() => resolveConfig({ ...base, ...patch })).toThrow(AppAuthConfigError);
+  });
+
+  it("takes session bounds in minutes, and passkey-only mode (0.5.0)", () => {
+    const pool = { ...base.db, connect: async () => ({ ...base.db, release() {} }) };
+    const c = resolveConfig({
+      ...base,
+      db: pool,
+      signIn: "passkey",
+      session: { absoluteMinutes: 480, idleMinutes: 30 },
+    });
+    expect([c.absoluteMs, c.idleMs, c.passkeyOnly]).toEqual([480 * 60_000, 30 * 60_000, true]);
+    const d = resolveConfig(base);
+    expect([d.absoluteMs, d.idleMs, d.passkeyOnly]).toEqual([30 * 86_400_000, 7 * 86_400_000, false]);
   });
 });
 

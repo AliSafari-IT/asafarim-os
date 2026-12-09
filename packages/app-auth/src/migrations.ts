@@ -112,6 +112,23 @@ CREATE TABLE app_auth_grants (
 CREATE INDEX app_auth_grants_role ON app_auth_grants (role);
 `,
   },
+  {
+    version: 3,
+    name: "passkey-only sign-in: enrolment sessions, passkey checks (0.5.0)",
+    sql: `
+-- 'enrolment': an e-mail-code session in signIn "passkey" mode, good only for adding a first passkey.
+ALTER TABLE app_auth_sessions DROP CONSTRAINT app_auth_sessions_method_check;
+ALTER TABLE app_auth_sessions ADD CONSTRAINT app_auth_sessions_method_check
+  CHECK (method IN ('code', 'passkey', 'enrolment'));
+-- When this session last proved a passkey (its sign-in or a confirm). NULL: never.
+ALTER TABLE app_auth_sessions ADD COLUMN passkey_checked_at timestamptz;
+UPDATE app_auth_sessions SET passkey_checked_at = authenticated_at WHERE method = 'passkey';
+-- 'passkey_confirm': re-checking a passkey of the signed-in user (step-up).
+ALTER TABLE app_auth_challenges DROP CONSTRAINT app_auth_challenges_kind_check;
+ALTER TABLE app_auth_challenges ADD CONSTRAINT app_auth_challenges_kind_check
+  CHECK (kind IN ('passkey_register', 'passkey_login', 'passkey_confirm'));
+`,
+  },
 ];
 
 /** Applies the missing migrations. Returns the versions it applied (empty when up to date). */

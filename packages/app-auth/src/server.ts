@@ -20,35 +20,58 @@ import { type AppAuthConfig, LOCALES, type Locale, type Mailer, type ResolvedCon
 import { TOKEN, hmac, randomToken, sameHex, sixDigitCode, tokenId } from "./crypto.ts";
 import { codeMessage, normalizeEmail } from "./email.ts";
 import { clearCookie, clientIp, json, readCookie, readJson, safeReturnPath, sameOrigin, setCookie } from "./http.ts";
-import { type PurgeCounts, type SessionRow, createStore } from "./store.ts";
+import { type PasskeyRow, type PurgeCounts, type SessionMethod, type SessionRow, createStore } from "./store.ts";
 export type { PurgeCounts } from "./store.ts";
 
 export { AppAuthConfigError, DEFAULT_LIMITS, LOCALES } from "./config.ts";
-export type { AppAuthConfig, Limits, Locale, Logger, MailMessage, Mailer, Queryable } from "./config.ts";
+export type { AppAuthConfig, Limits, Locale, Logger, MailMessage, Mailer, Queryable, SecurityEvent } from "./config.ts";
 
-/** The signed-in user as the app sees it. `fresh`: signed in within `session.freshMinutes`. */
+/**
+ * The signed-in user as the app sees it. `fresh`: signed in within `session.freshMinutes` (in `signIn: "passkey"` mode:
+ * a passkey check that recent). `method`: how this session signed in. `passkeyCheckedAt`: when this session last proved
+ * a passkey (epoch ms), null if never.
+ */
 export interface AuthUser {
   id: string;
   email: string;
   fresh: boolean;
+  method: "code" | "passkey";
+  passkeyCheckedAt: number | null;
+}
+
+/** An enrolment session (`signIn: "passkey"` mode): this person may add a first passkey, and nothing else. */
+export interface EnrolmentUser {
+  id: string;
+  email: string;
+  expiresAt: number;
 }
 
 export interface AppAuth {
   /** Handles `GET`/`POST {basePath}/…`; any other path answers 404. */
   handle(request: Request): Promise<Response>;
+  /** The signed-in user, or null (also for an enrolment session, which is not signed in). */
   userFromRequest(request: Request): Promise<AuthUser | null>;
   /** For frameworks that hand over cookies, not a Request (Next.js server components). */
   userFromToken(token: string | undefined): Promise<AuthUser | null>;
+  /** The enrolment session of this request (`signIn: "passkey"` mode), or null. */
+  enrolmentFromRequest(request: Request): Promise<EnrolmentUser | null>;
+  enrolmentFromToken(token: string | undefined): Promise<EnrolmentUser | null>;
   /** Deletes expired codes, challenges, sessions and limit windows, and audit rows past retention. Also runs hourly. */
   purge(): Promise<PurgeCounts>;
   /** Ends every session of this user in this app (an admin action, or after an account change). */
   revokeUser(userId: string): Promise<number>;
   readonly cookieNames: Readonly<{ session: string; pending: string; challenge: string }>;
   readonly basePath: string;
+  /** True in `signIn: "passkey"` mode. */
+  readonly passkeyOnly: boolean;
 }
 
 const CODE_TTL_MS = 10 * 60_000;
+/** How long an enrolment session lasts (`signIn: "passkey"` mode). */
+const ENROLMENT_MS = 15 * 60_000;
 const TEN_MIN = 600;
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function createAppAuth(config: AppAuthConfig): AppAuth {
   const c = resolveConfig(config);
@@ -63,10 +86,15 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
     return setCookie(c.cookies.session, token, (expiresAt - c.now()) / 1000, c.secure);
   }
 
-  async function startSession(userId: string, method: "code" | "passkey", previous: string | undefined) {
+  async function startSession(userId: string, method: SessionMethod, previous: string | undefined) {
     if (previous && TOKEN.test(previous)) await store.revokeSession(tokenId(previous)); // rotation: no fixation
     const token = randomToken();
-    const expiresAt = await store.createSession(tokenId(token), userId, method);
+    const expiresAt = await store.createSession(
+      tokenId(token),
+      userId,
+      method,
+      method === "enrolment" ? ENROLMENT_MS : undefined,
+    );
     return sessionCookie(token, expiresAt);
   }
 
@@ -98,11 +126,25 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
     return { ...row, id };
   }
 
-  const asUser = (s: SessionRow): AuthUser => ({
-    id: s.userId,
-    email: s.email,
-    fresh: c.now() - s.authenticatedAt <= c.freshMs,
-  });
+  /** Recent enough for sensitive changes: a sign-in, or in passkey-only mode a passkey check, within `freshMinutes`. */
+  const isFresh = (s: SessionRow) =>
+    c.passkeyOnly
+      ? s.passkeyCheckedAt !== null && c.now() - s.passkeyCheckedAt <= c.freshMs
+      : c.now() - s.authenticatedAt <= c.freshMs;
+
+  const asUser = (s: SessionRow): AuthUser | null =>
+    s.method === "enrolment"
+      ? null
+      : {
+          id: s.userId,
+          email: s.email,
+          fresh: isFresh(s),
+          method: s.method,
+          passkeyCheckedAt: s.passkeyCheckedAt,
+        };
+
+  const asEnrolment = (s: SessionRow): EnrolmentUser | null =>
+    s.method === "enrolment" ? { id: s.userId, email: s.email, expiresAt: s.expiresAt } : null;
 
   async function limited(kind: string, value: string | null, max: number, windowSec: number) {
     if (value === null) return null;
@@ -186,8 +228,11 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
     }
     const user = await store.userByEmail(email);
     // Who gets a code: an active account (sign in, or "register" for an address that already has one), or a new
-    // address when sign-up is open. Nobody else, but the response is the same.
-    const send = user ? !user.disabled : purpose === "register" && c.allowSignup;
+    // address when sign-up is open. In passkey-only mode an account gets one only while it has no passkey (to enrol
+    // one). Nobody else, but the response is the same.
+    // The passkey count is read for every address (a nil id when unknown), so timing doesn't tell accounts apart.
+    const passkeys = c.passkeyOnly ? await store.passkeyCount(user?.id ?? NIL_UUID) : 0;
+    const send = user ? !user.disabled && passkeys === 0 : purpose === "register" && c.allowSignup;
     const kind: "signin" | "register" = user ? "signin" : "register";
     const token = randomToken();
     const id = tokenId(token);
@@ -235,13 +280,25 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
       return json(403, { error: "not_allowed" });
     }
     if (!existing && !c.allowSignup) return json(403, { error: "not_allowed" });
+    // Passkey-only: a code never signs in an account that has a passkey (it got no code; this is a race).
+    if (c.passkeyOnly && existing && (await store.passkeyCount(existing.id)) > 0) {
+      void store.audit("signin", "code_refused_has_passkey", existing.id);
+      return json(403, { error: "not_allowed" }, [clearCookie(c.cookies.pending, c.secure)]);
+    }
     const { user, created } = await store.ensureUser(attempt.email);
-    void store.audit(created ? "signup" : "signin", "code", user.id);
-    const cookie = await startSession(user.id, "code", readCookie(request.headers.get("cookie"), c.cookies.session));
-    return json(200, { user: { id: user.id, email: user.email }, created, returnTo: safeReturnPath(body.returnTo) }, [
-      cookie,
-      clearCookie(c.cookies.pending, c.secure),
-    ]);
+    const method = c.passkeyOnly ? "enrolment" : "code";
+    void store.audit(created ? "signup" : "signin", method, user.id);
+    const cookie = await startSession(user.id, method, readCookie(request.headers.get("cookie"), c.cookies.session));
+    return json(
+      200,
+      {
+        user: { id: user.id, email: user.email },
+        created,
+        enrolment: c.passkeyOnly,
+        returnTo: safeReturnPath(body.returnTo),
+      },
+      [cookie, clearCookie(c.cookies.pending, c.secure)],
+    );
   }
 
   // --- passkeys
@@ -256,23 +313,27 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
     return json(200, { options }, [setCookie(c.cookies.challenge, token, 300, c.secure)]);
   }
 
-  async function passkeyLoginVerify(request: Request, body: Record<string, unknown>): Promise<Response> {
-    const token = readCookie(request.headers.get("cookie"), c.cookies.challenge);
-    const clear = clearCookie(c.cookies.challenge, c.secure);
-    if (!token || !TOKEN.test(token)) return json(400, { error: "no_challenge" });
-    const ch = await store.takeChallenge(tokenId(token), "passkey_login");
-    if (!ch) return json(400, { error: "challenge_expired" }, [clear]);
+  /**
+   * Verifies a passkey assertion against a challenge (user verification required) and moves the passkey's counter.
+   * Returns the passkey, or null after auditing why. `owner`: the assertion must come from this user's passkey.
+   */
+  async function assertion(
+    challenge: string,
+    body: Record<string, unknown>,
+    event: string,
+    owner?: string,
+  ): Promise<PasskeyRow | null> {
     const response = body.response as { id?: unknown } | undefined;
     const credentialId = typeof response?.id === "string" ? response.id : "";
     const key = credentialId ? await store.passkeyByCredential(credentialId) : null;
-    if (!key) {
-      void store.audit("passkey.signin", "unknown_credential");
-      return json(400, { error: "passkey_failed" }, [clear]);
+    if (!key || (owner !== undefined && key.userId !== owner)) {
+      void store.audit(event, "unknown_credential", owner);
+      return null;
     }
     try {
       const v = await verifyAuthenticationResponse({
         response: body.response as Parameters<typeof verifyAuthenticationResponse>[0]["response"],
-        expectedChallenge: ch.challenge,
+        expectedChallenge: challenge,
         expectedOrigin: c.origin,
         expectedRPID: c.rpId,
         credential: {
@@ -285,11 +346,22 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
       });
       if (!v.verified) throw new Error("not verified");
       await store.usePasskey(key.id, v.authenticationInfo.newCounter);
+      return key;
     } catch (err) {
       c.log.warn("app_auth.passkey_failed", { error: (err as Error).name });
-      void store.audit("passkey.signin", "failed", key.userId);
-      return json(400, { error: "passkey_failed" }, [clear]);
+      void store.audit(event, "failed", key.userId);
+      return null;
     }
+  }
+
+  async function passkeyLoginVerify(request: Request, body: Record<string, unknown>): Promise<Response> {
+    const token = readCookie(request.headers.get("cookie"), c.cookies.challenge);
+    const clear = clearCookie(c.cookies.challenge, c.secure);
+    if (!token || !TOKEN.test(token)) return json(400, { error: "no_challenge" });
+    const ch = await store.takeChallenge(tokenId(token), "passkey_login");
+    if (!ch) return json(400, { error: "challenge_expired" }, [clear]);
+    const key = await assertion(ch.challenge, body, "passkey.signin");
+    if (!key) return json(400, { error: "passkey_failed" }, [clear]);
     const user = await store.userById(key.userId);
     if (!user || user.disabled) return json(403, { error: "not_allowed" }, [clear]);
     void store.audit("signin", "passkey", user.id);
@@ -298,6 +370,41 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
       cookie,
       clear,
     ]);
+  }
+
+  /** Step-up: options to re-check one of the signed-in user's own passkeys on the current session. */
+  async function passkeyConfirmOptions(request: Request, session: SessionRow): Promise<Response> {
+    const ip = clientIp(request, c.trustProxy);
+    const retry = await limited("verify-ip", ip, c.limits.verifyPerIp, TEN_MIN);
+    if (retry !== null) return tooMany(retry);
+    const keys = await store.passkeys(session.userId);
+    if (keys.length === 0) return json(409, { error: "no_passkey" });
+    const options = await generateAuthenticationOptions({
+      rpID: c.rpId,
+      userVerification: "required",
+      allowCredentials: keys.map((k) => ({ id: k.credentialId, transports: k.transports })),
+    });
+    const token = randomToken();
+    await store.insertChallenge(tokenId(token), "passkey_confirm", options.challenge, session.userId);
+    return json(200, { options }, [setCookie(c.cookies.challenge, token, 300, c.secure)]);
+  }
+
+  async function passkeyConfirmVerify(
+    request: Request,
+    session: SessionRow & { id: string },
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    const token = readCookie(request.headers.get("cookie"), c.cookies.challenge);
+    const clear = clearCookie(c.cookies.challenge, c.secure);
+    if (!token || !TOKEN.test(token)) return json(400, { error: "no_challenge" });
+    const ch = await store.takeChallenge(tokenId(token), "passkey_confirm");
+    if (!ch || ch.userId !== session.userId) return json(400, { error: "challenge_expired" }, [clear]);
+    const key = await assertion(ch.challenge, body, "passkey.confirm", session.userId);
+    if (!key) return json(400, { error: "passkey_failed" }, [clear]);
+    await store.markPasskeyChecked(session.id);
+    lastGood.delete(session.id);
+    void store.audit("passkey.confirm", "ok", session.userId);
+    return json(200, { ok: true, passkeyCheckedAt: c.now() }, [clear]);
   }
 
   async function passkeyRegisterOptions(session: SessionRow): Promise<Response> {
@@ -316,12 +423,18 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
     return json(200, { options }, [setCookie(c.cookies.challenge, token, 300, c.secure)]);
   }
 
-  async function passkeyRegisterVerify(request: Request, session: SessionRow, body: Record<string, unknown>) {
+  async function passkeyRegisterVerify(
+    request: Request,
+    session: SessionRow & { id: string },
+    body: Record<string, unknown>,
+  ) {
     const token = readCookie(request.headers.get("cookie"), c.cookies.challenge);
     const clear = clearCookie(c.cookies.challenge, c.secure);
     if (!token || !TOKEN.test(token)) return json(400, { error: "no_challenge" });
     const ch = await store.takeChallenge(tokenId(token), "passkey_register");
     if (!ch || ch.userId !== session.userId) return json(400, { error: "challenge_expired" }, [clear]);
+    let id: string;
+    let name: string;
     try {
       const v = await verifyRegistrationResponse({
         response: body.response as Parameters<typeof verifyRegistrationResponse>[0]["response"],
@@ -332,8 +445,8 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
       });
       if (!v.verified) throw new Error("not verified");
       const info = v.registrationInfo;
-      const name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 60) : "Passkey";
-      const id = await store.addPasskey({
+      name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 60) : "Passkey";
+      id = await store.addPasskey({
         userId: session.userId,
         credentialId: info.credential.id,
         publicKey: info.credential.publicKey,
@@ -343,13 +456,30 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
         backedUp: info.credentialBackedUp,
         name,
       });
-      void store.audit("passkey.add", "ok", session.userId);
-      return json(200, { passkey: { id, name } }, [clear]);
     } catch (err) {
       c.log.warn("app_auth.passkey_register_failed", { error: (err as Error).name });
       void store.audit("passkey.add", "failed", session.userId);
       return json(400, { error: "passkey_failed" }, [clear]);
     }
+    const enrolment = session.method === "enrolment";
+    try {
+      await c.onSecurityEvent({ type: "passkey.added", userId: session.userId, passkeyId: id, enrolment });
+    } catch (err) {
+      // The app could not record it: the passkey must not exist without its audit entry.
+      await store.dropPasskey(id);
+      c.log.error("app_auth.security_event_failed", { event: "passkey.added", error: (err as Error).name });
+      void store.audit("passkey.add", "event_failed", session.userId);
+      return json(503, { error: "unavailable" }, [clear]);
+    }
+    void store.audit("passkey.add", "ok", session.userId);
+    if (!enrolment) return json(200, { passkey: { id, name } }, [clear]);
+    // The enrolment session has done its one job: it ends, and the person signs in with the new passkey.
+    await store.revokeSession(session.id);
+    lastGood.delete(session.id);
+    return json(200, { passkey: { id, name }, signInRequired: true }, [
+      clear,
+      clearCookie(c.cookies.session, c.secure),
+    ]);
   }
 
   // --- the router
@@ -374,11 +504,15 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
     try {
       if (method === "GET" && route === "/session") {
         const s = await check(readCookie(request.headers.get("cookie"), c.cookies.session));
-        return json(200, { user: s ? asUser(s) : null });
+        const enrolment = s ? asEnrolment(s) : null;
+        return json(200, {
+          user: s ? asUser(s) : null,
+          ...(enrolment ? { enrolment: { email: enrolment.email, expiresAt: enrolment.expiresAt } } : {}),
+        });
       }
       if (method === "GET" && route === "/passkeys") {
         const s = await check(readCookie(request.headers.get("cookie"), c.cookies.session));
-        if (!s) return json(401, { error: "signed_out" });
+        if (!s || s.method === "enrolment") return json(401, { error: "signed_out" });
         const list = await store.passkeys(s.userId);
         return json(200, {
           passkeys: list.map((p) => ({
@@ -409,7 +543,17 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
       const token = readCookie(request.headers.get("cookie"), c.cookies.session);
       const s = await check(token);
       if (!s) return json(401, { error: "signed_out" });
-      const fresh = c.now() - s.authenticatedAt <= c.freshMs;
+      if (s.method === "enrolment") {
+        // An enrolment session may add a first passkey, or sign out; nothing else.
+        if (route === "/passkey/register/options" || route === "/passkey/register/verify") {
+          if ((await store.passkeyCount(s.userId)) > 0) return json(403, { error: "already_enrolled" });
+          return route === "/passkey/register/options"
+            ? await passkeyRegisterOptions(s)
+            : await passkeyRegisterVerify(request, s, body);
+        }
+        if (route !== "/logout") return json(403, { error: "enrolment_only" });
+      }
+      const fresh = isFresh(s);
       switch (route) {
         case "/logout": {
           if (body.everywhere === true) {
@@ -428,6 +572,10 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
         case "/passkey/register/verify":
           if (!fresh) return json(403, { error: "fresh_required" });
           return await passkeyRegisterVerify(request, s, body);
+        case "/passkey/confirm/options":
+          return await passkeyConfirmOptions(request, s);
+        case "/passkey/confirm/verify":
+          return await passkeyConfirmVerify(request, s, body);
         case "/passkeys/rename": {
           const name = typeof body.name === "string" ? body.name.trim().slice(0, 60) : "";
           if (!name || typeof body.id !== "string") return json(400, { error: "invalid_request" });
@@ -436,14 +584,23 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
         }
         case "/passkeys/delete": {
           if (!fresh) return json(403, { error: "fresh_required" });
-          if (typeof body.id !== "string") return json(400, { error: "invalid_request" });
-          const ok = await store.deletePasskey(s.userId, body.id).catch(() => false);
-          if (ok) void store.audit("passkey.remove", "ok", s.userId);
-          return ok ? json(200, { ok: true }) : json(404, { error: "not_found" });
+          const passkeyId = body.id;
+          if (typeof passkeyId !== "string" || !UUID.test(passkeyId)) return json(400, { error: "invalid_request" });
+          // The app's event runs before the delete; if it throws, nothing is deleted (503 below).
+          const result = await store.removePasskey(s.userId, passkeyId, c.passkeyOnly, () =>
+            c.onSecurityEvent({ type: "passkey.removed", userId: s.userId, passkeyId }),
+          );
+          if (result === "last_passkey") return json(409, { error: "last_passkey" });
+          if (result === "not_found") return json(404, { error: "not_found" });
+          void store.audit("passkey.remove", "ok", s.userId);
+          return json(200, { ok: true });
         }
       }
       return json(404, { error: "not_found" });
     } catch (err) {
+      if (route === "/passkeys/delete") {
+        c.log.error("app_auth.security_event_failed", { event: "passkey.removed", error: (err as Error).name });
+      }
       c.log.error("app_auth.handler_failed", { route, error: (err as Error).name });
       return json(503, { error: "unavailable" });
     }
@@ -459,10 +616,19 @@ export function createAppAuth(config: AppAuthConfig): AppAuth {
       const s = await check(token);
       return s ? asUser(s) : null;
     },
+    async enrolmentFromRequest(request) {
+      const s = await check(readCookie(request.headers.get("cookie"), c.cookies.session));
+      return s ? asEnrolment(s) : null;
+    },
+    async enrolmentFromToken(token) {
+      const s = await check(token);
+      return s ? asEnrolment(s) : null;
+    },
     revokeUser: (userId) => store.revokeUserSessions(userId),
     purge: () => store.purge(c.auditRetentionMs),
     cookieNames: c.cookies,
     basePath: c.basePath,
+    passkeyOnly: c.passkeyOnly,
   };
 }
 

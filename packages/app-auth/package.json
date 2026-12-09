@@ -1,8 +1,8 @@
 {
   "name": "@asafarim/app-auth",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
-  "description": "Self-contained, same-origin authentication for an ASafariM app: registration and sign-in with e-mail codes, passkeys for the app's own domain, sessions, rate limits and audit, with Fetch-API handlers, a Next.js adapter and React components. Every installation is independent: accounts live in the app's own database; no identity service, no redirects.",
+  "description": "Self-contained, same-origin authentication for an ASafariM app: registration and sign-in with e-mail codes, passkeys for the app's own domain (optionally passkey-only), sessions, rate limits and audit, with Fetch-API handlers, a Next.js adapter and React components. Every installation is independent: accounts live in the app's own database; no identity service, no redirects.",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
@@ -34,6 +34,10 @@
     "./grants": {
       "types": "./dist/grants.d.ts",
       "default": "./dist/grants.js"
+    },
+    "./admin": {
+      "types": "./dist/admin.d.ts",
+      "default": "./dist/admin.js"
     }
   },
   "files": [

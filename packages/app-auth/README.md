@@ -15,7 +15,7 @@ private), so vendor both tarballs and map the dependency:
 
 ```jsonc
 // the app's package.json
-"@asafarim/app-auth": "file:../../vendor/asafarim-app-auth-0.4.0.tgz"
+"@asafarim/app-auth": "file:../../vendor/asafarim-app-auth-0.5.0.tgz"
 // the workspace root (pnpm)
 "pnpm": { "overrides": { "@asafarim/smtp": "file:vendor/asafarim-smtp-0.1.0.tgz" } }
 ```
@@ -57,7 +57,7 @@ export const { GET, POST } = routeHandlers(auth);
 
 // any server component or route handler
 import { currentUser } from "@asafarim/app-auth/next";
-const user = await currentUser(auth); // { id, email, fresh } | null
+const user = await currentUser(auth); // { id, email, fresh, method, passkeyCheckedAt } | null
 ```
 
 ```tsx
@@ -78,17 +78,64 @@ The components are unstyled; style the `app-auth-…` classes in the app.
 or put it on its own mail queue (an outbox) rather than talk SMTP from the request. A `send` that resolves counts as
 sent (the daily budget); one that throws gives every address `mail_unavailable` for a minute.
 
+## Passkey-only sign-in (a back-office)
+
+For staff tools, where an e-mail code alone must not open the app (0.5.0):
+
+```ts
+export const auth = createAppAuth({
+  // …as above
+  signIn: "passkey",
+  allowSignup: false, // invite-only: accounts come from createAdmin(db).createUser(...)
+  session: { absoluteMinutes: 480, idleMinutes: 30, freshMinutes: 10 },
+  onSecurityEvent: async (e) => audit(e), // passkey.added / passkey.removed, into the app's own audit trail
+});
+```
+
+- **Sign-in needs a passkey.** An e-mail code goes only to an active account that has **no** passkey yet (a new
+  member, or after `resetUser`). Its session is an **enrolment session**: for 15 minutes it can add one passkey and
+  sign out, nothing else. `userFromRequest`/`currentUser` return `null` for it; `enrolmentFromRequest` /
+  `currentEnrolment` return it. Once the passkey is added the enrolment session ends and the person signs in with it.
+  Every address still gets the same answer to `email/start`.
+- **Fresh** means a passkey check within `freshMinutes`: the passkey sign-in itself, or a step-up with
+  `POST /passkey/confirm/*` (`confirmPasskey()` in `./react`). A code session is never fresh. Use `user.fresh` (or
+  `user.passkeyCheckedAt`) to guard sensitive actions.
+- A user always keeps at least one passkey (`last_passkey`). Lost all of them: an admin runs `resetUser`.
+- `<SignIn passkeyOnly />` shows the passkey button and a link to set one up with an e-mail code.
+
+### Administration (`./admin`)
+
+```ts
+import { createAdmin } from "@asafarim/app-auth/admin";
+const admin = createAdmin(pool);
+await admin.createUser({ email, id? });   // invite; `id` keeps an id from another system
+await admin.importPasskey({ userId, credentialId, publicKey /* COSE bytes */, counter, transports, … }); // migration
+await admin.resetUser(userId);           // deletes passkeys, ends sessions, voids codes
+await admin.setDisabled(userId, true);    // and ends sessions
+```
+
+Server-side only, never over HTTP. It needs only the database, so a migrator can use it. A passkey imported from another
+library keeps working when the app's origin (the RP ID) is the same.
+
+### Security events
+
+`onSecurityEvent` receives `{ type: "passkey.added", userId, passkeyId, enrolment }` and
+`{ type: "passkey.removed", userId, passkeyId }` (never a credential id or key). It is awaited: an added passkey whose
+event throws is deleted again and the request fails (503); for a removal the event runs first, and nothing is deleted
+if it throws. So the app's audit trail never misses a factor change.
+
 ## Endpoints (under `basePath`, default `/api/auth`)
 
 | Method | Route                                                   |                                                                                             |
 | ------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| GET    | `/session`                                              | `{ user: { id, email, fresh } \| null }`                                                    |
+| GET    | `/session`                                              | `{ user: { id, email, fresh, method, passkeyCheckedAt } \| null, enrolment? }`              |
 | POST   | `/email/start`                                          | `{ email, intent: "signin" \| "register", locale? }` → 202, always the same for any address |
 | POST   | `/email/verify`                                         | `{ code, returnTo? }` → session cookie                                                      |
 | POST   | `/passkey/login/options`, `/passkey/login/verify`       | passkey sign-in (discoverable credentials)                                                  |
-| POST   | `/passkey/register/options`, `/passkey/register/verify` | add a passkey (signed in within 5 min)                                                      |
+| POST   | `/passkey/register/options`, `/passkey/register/verify` | add a passkey (fresh, or a first one in an enrolment session)                               |
+| POST   | `/passkey/confirm/options`, `/passkey/confirm/verify`   | step-up: re-check one of the user's own passkeys on this session                            |
 | GET    | `/passkeys`                                             | the user's passkeys                                                                         |
-| POST   | `/passkeys/rename`, `/passkeys/delete`                  | delete needs a recent sign-in                                                               |
+| POST   | `/passkeys/rename`, `/passkeys/delete`                  | delete needs a fresh session; passkey-only mode keeps the last one                          |
 | POST   | `/logout`                                               | `{ everywhere?: boolean }`                                                                  |
 
 Every POST must be same-origin (`Origin` equal to `origin`, or `Sec-Fetch-Site: same-origin`) and JSON.
@@ -107,7 +154,8 @@ Every POST must be same-origin (`Origin` equal to `origin`, or `Sec-Fetch-Site: 
   rest for that address.
 - Passkeys: `@simplewebauthn/server`; RP ID and origin from config, never from the request; user verification required.
 - Cookies: `__Host-` names, `HttpOnly`, `Secure`, `SameSite=Lax`, no `Domain`. Database rows hold only token hashes.
-- Sessions: 30-day absolute and 7-day idle bounds, rotated at sign-in, revocable (here or everywhere). While the
+- Sessions: 30-day absolute and 7-day idle bounds by default (`session.*Days` or `session.*Minutes`), rotated at
+  sign-in, revocable (here or everywhere). While the
   database is unreachable a session checked in the last 15 minutes stays valid; then it ends.
 - No passwords, no external providers, no custom cryptography.
 
