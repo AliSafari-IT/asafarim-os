@@ -58,7 +58,14 @@ export const { GET, POST } = routeHandlers(auth);
 // any server component or route handler
 import { currentUser } from "@asafarim/app-auth/next";
 const user = await currentUser(auth); // { id, email, fresh, method, passkeyCheckedAt } | null
+// a request the person did not make (a prefetch, polling): check the session without keeping it alive
+const quiet = await currentUser(auth, { touch: false });
 ```
+
+A lookup counts as activity by default: it restarts the session's idle clock (at most every 5 minutes). With
+`{ touch: false }` (on `currentUser`, `currentEnrolment`, `userFromRequest`, `userFromToken`, `enrolmentFromRequest`,
+`enrolmentFromToken`) the session is still checked, idle limit included, but that lookup never keeps it alive. The
+package's own routes always count as activity.
 
 ```tsx
 // app/login/page.tsx, app/register/page.tsx, app/account/security/page.tsx (client components)
