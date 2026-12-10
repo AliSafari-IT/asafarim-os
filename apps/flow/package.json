@@ -1,6 +1,6 @@
 {
   "name": "@asafarim/flow",
-  "version": "0.1.10",
+  "version": "0.2.0",
   "private": true,
   "description": "Flow: ASafariM OS workflows across apps, through events only (ADR 0001). Its first workflow turns a #issue study note in Docs into a GitHub issue.",
   "scripts": {
@@ -22,6 +22,7 @@
     "@asafarim/telemetry": "workspace:*",
     "@asafarim/theme": "workspace:*",
     "@xyflow/react": "^12.12.0",
+    "yaml": "^2.9.1",
     "next": "^16.4.6",
     "next-auth": "5.0.0-beta.32",
     "pg": "8.23.1",

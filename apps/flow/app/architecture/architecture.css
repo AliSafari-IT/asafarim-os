@@ -1,0 +1,608 @@
+/* Architecture (#499): the dependency explorer, sequence diagrams, structure tree and startup stages.
+   Colours are the OS theme's tokens only (@asafarim/theme), light and dark. */
+/* Flow's accent colours are scoped to its homepage (.flow-home); the Architecture pages set their own. */
+.arch-page {
+  --flow-blue: #295fe8;
+  --flow-mint: #087e80;
+  --arch-on-mint: #ffffff;
+}
+[data-theme="dark"] .arch-page {
+  --flow-blue: #8baaff;
+  --flow-mint: #70d6c5;
+  --arch-on-mint: #0b1620;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .arch-page {
+    --flow-blue: #8baaff;
+    --flow-mint: #70d6c5;
+    --arch-on-mint: #0b1620;
+  }
+}
+.arch-page h1 {
+  margin: 0;
+}
+.arch-meta {
+  margin: 4px 0 8px;
+}
+.arch-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+.arch-langs ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+  font-size: 0.88rem;
+}
+.arch-langbar {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--card-2);
+  max-width: 720px;
+}
+.arch-langs .dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.lang-0 {
+  background: var(--flow-blue);
+}
+.lang-1 {
+  background: var(--flow-mint);
+}
+.lang-2 {
+  background: color-mix(in srgb, var(--flow-blue) 55%, var(--flow-mint));
+}
+.lang-3 {
+  background: var(--warn);
+}
+.lang-4 {
+  background: color-mix(in srgb, var(--flow-blue) 45%, var(--bg));
+}
+.lang-5 {
+  background: color-mix(in srgb, var(--flow-mint) 45%, var(--bg));
+}
+.lang-6 {
+  background: var(--muted);
+}
+.lang-7 {
+  background: var(--line);
+}
+
+.arch-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  margin: 16px 0 12px;
+}
+.arch-views a {
+  padding: 8px 12px;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  font-weight: 600;
+}
+.arch-views a[aria-current="page"] {
+  color: var(--ink);
+  border-bottom-color: var(--flow-mint);
+}
+
+/* The explorer */
+.arch-explorer {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.arch-bar,
+.arch-controls,
+.arch-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+}
+.arch-bar {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.arch-bar h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.arch-bar p {
+  margin: 2px 0 0;
+  font-size: 0.9rem;
+}
+.arch-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.arch-tools button:not(.ghost) {
+  background: var(--flow-mint);
+  color: var(--arch-on-mint);
+}
+main .arch-tools button:not(.ghost):hover {
+  background: color-mix(in srgb, var(--flow-mint) 88%, var(--ink));
+}
+.arch-controls select {
+  width: auto;
+  min-width: 220px;
+  margin: 0;
+}
+.arch-explorer button.toggle {
+  margin-left: auto;
+  background: transparent;
+  color: var(--flow-mint);
+  border: 1px solid color-mix(in srgb, var(--flow-mint) 55%, transparent);
+}
+.arch-explorer button.toggle.on {
+  background: color-mix(in srgb, var(--flow-mint) 14%, transparent);
+}
+.arch-what {
+  font-size: 0.92rem;
+}
+.arch-explorer button.chip {
+  background: var(--card-2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  font-weight: 500;
+  padding: 5px 10px;
+}
+.arch-explorer button.linkish,
+.arch-details button.linkish {
+  background: transparent;
+  color: var(--muted);
+  padding: 4px 6px;
+  font-weight: 500;
+}
+.arch-explorer button.linkish:hover {
+  color: var(--ink);
+  background: transparent;
+}
+.arch-status {
+  margin-left: auto;
+  font-size: 0.9rem;
+}
+.arch-hint {
+  justify-content: space-between;
+  padding-top: 0;
+  font-size: 0.88rem;
+}
+.arch-explorer button.ghost,
+.arch-details button.ghost {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  padding: 5px 10px;
+}
+.arch-explorer button.ghost[aria-pressed="true"] {
+  color: var(--ink);
+  border-color: var(--flow-mint);
+}
+button.icon-only {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.arch-canvas {
+  position: relative;
+  height: min(70vh, 680px);
+  min-height: 420px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  --xy-background-pattern-dots-color-default: color-mix(in srgb, var(--line) 80%, transparent);
+  --xy-edge-stroke-default: color-mix(in srgb, var(--muted) 75%, transparent);
+  --xy-edge-stroke-width-default: 1.6;
+  --xy-controls-button-background-color-default: var(--card);
+  --xy-controls-button-background-color-hover-default: var(--card-2);
+  --xy-controls-button-color-default: var(--ink);
+  --xy-controls-button-border-color-default: var(--line);
+  --xy-edge-label-background-color-default: var(--card);
+  --xy-edge-label-color-default: var(--ink);
+}
+.arch-canvas .react-flow__controls {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+.arch-canvas .react-flow__handle {
+  opacity: 0;
+  width: 6px;
+  height: 6px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+}
+.arch-canvas .react-flow__edge.arch-edge .react-flow__edge-path {
+  transition: opacity 0.15s;
+}
+.arch-canvas .react-flow__edge.arch-edge.on .react-flow__edge-path {
+  stroke: var(--flow-mint);
+  stroke-width: 2.4;
+}
+.arch-canvas .react-flow__edge.arch-edge.dim {
+  opacity: 0.18;
+}
+.arch-canvas .react-flow__edge-text {
+  font-size: 11px;
+  fill: var(--ink);
+}
+.arch-canvas .react-flow__edge-textbg {
+  fill: var(--card);
+  stroke: var(--line);
+}
+
+.arch-node {
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 8%, transparent);
+  font-size: 0.82rem;
+  transition:
+    opacity 0.15s,
+    border-color 0.15s;
+}
+.arch-node.kind-data,
+.arch-node.kind-messaging {
+  background: color-mix(in srgb, var(--flow-mint) 9%, var(--card));
+  border-color: color-mix(in srgb, var(--flow-mint) 28%, var(--line));
+}
+.arch-node.kind-external {
+  border-style: dashed;
+}
+.arch-node.dim {
+  opacity: 0.35;
+}
+.arch-node.lit {
+  border-color: var(--flow-mint);
+}
+.arch-node.selected {
+  border-color: var(--flow-mint);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--flow-mint) 28%, transparent);
+}
+.arch-node-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 10px 0;
+  font-size: 0.72rem;
+}
+.arch-kind {
+  color: var(--flow-mint);
+  font-weight: 700;
+}
+.arch-group {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60%;
+}
+.arch-node-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 6px;
+  flex: 1;
+  min-height: 0;
+}
+.arch-node-body strong {
+  font-size: 0.95rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arch-node-icon {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 7px;
+  color: var(--flow-mint);
+  background: color-mix(in srgb, var(--flow-mint) 12%, transparent);
+}
+.arch-node-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 2px 4px 2px 10px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.arch-node-foot button.linkish {
+  font-size: 0.72rem;
+  padding: 2px 6px;
+  color: var(--ink);
+}
+
+.arch-details {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: min(300px, calc(100% - 24px));
+  overflow: auto;
+  z-index: 5;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  padding: 4px 16px 12px;
+  font-size: 0.9rem;
+}
+.arch-details-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  margin: 0 -16px 8px;
+  padding: 8px 16px;
+}
+.arch-details h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.arch-details h4 {
+  margin: 12px 0 4px;
+  font-size: 0.9rem;
+}
+.arch-details dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 6px 12px;
+  margin: 8px 0;
+}
+.arch-details dt {
+  color: var(--muted);
+}
+.arch-details dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+}
+.arch-links,
+.arch-sources {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.arch-links button.linkish {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+.arch-sources li {
+  font-size: 0.78rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.arch-table {
+  margin: 12px 0;
+}
+.arch-table summary,
+.arch-sources-all summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+}
+.arch-table table td {
+  white-space: normal;
+}
+.arch-sources-all {
+  margin: 16px 0;
+}
+.arch-sources-all ul {
+  columns: 2 320px;
+  font-size: 0.82rem;
+}
+
+/* Sequence diagrams */
+.arch-seq {
+  margin: 0 0 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+.arch-seq figcaption {
+  margin-bottom: 8px;
+}
+.arch-seq-scroll {
+  overflow-x: auto;
+}
+.arch-seq-box {
+  fill: var(--card-2);
+  stroke: var(--line);
+}
+.arch-seq-box.kind-data,
+.arch-seq-box.kind-messaging {
+  fill: color-mix(in srgb, var(--flow-mint) 12%, var(--card));
+  stroke: color-mix(in srgb, var(--flow-mint) 35%, var(--line));
+}
+.arch-seq-box.kind-user {
+  fill: color-mix(in srgb, var(--flow-blue) 10%, var(--card));
+}
+.arch-seq-name {
+  fill: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.arch-seq-life {
+  stroke: var(--line);
+  stroke-dasharray: 4 4;
+}
+.arch-seq-msg line {
+  stroke: var(--ink);
+  stroke-width: 1.4;
+}
+.arch-seq-msg.reply line {
+  stroke: var(--muted);
+  stroke-dasharray: 5 4;
+}
+.arch-seq-msg.async line {
+  stroke: var(--flow-mint);
+}
+.arch-seq-head {
+  fill: var(--ink);
+}
+.arch-seq-open {
+  stroke: var(--muted);
+  stroke-width: 1.4;
+}
+.arch-seq-label {
+  fill: var(--ink);
+  font-size: 11.5px;
+}
+.arch-seq-msg.reply .arch-seq-label {
+  fill: var(--muted);
+}
+
+/* Structure */
+.arch-tree details > summary {
+  cursor: pointer;
+  list-style-position: outside;
+}
+.arch-tree-children {
+  margin-left: 18px;
+  border-left: 1px solid var(--line);
+  padding-left: 10px;
+}
+.arch-tree-leaf {
+  padding-left: 14px;
+}
+.arch-tree-row {
+  display: inline-grid;
+  grid-template-columns: minmax(140px, 260px) 120px 80px auto;
+  align-items: center;
+  gap: 12px;
+  padding: 3px 0;
+  font-size: 0.9rem;
+  vertical-align: middle;
+}
+.arch-tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arch-tree-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--card-2);
+  overflow: hidden;
+}
+.arch-tree-bar span {
+  display: block;
+  height: 100%;
+  background: var(--flow-mint);
+}
+.arch-tree-count {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.arch-tree-langs {
+  font-size: 0.82rem;
+}
+
+/* Startup */
+.arch-stages {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.arch-stage {
+  min-width: 200px;
+  flex: 0 0 auto;
+  position: relative;
+}
+.arch-stage + .arch-stage::before {
+  content: "→";
+  position: absolute;
+  left: -11px;
+  top: 2px;
+  color: var(--muted);
+}
+.arch-stage h3 {
+  margin: 0 0 8px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.arch-stage ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.arch-chip {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card-2);
+}
+.arch-chip.kind-data,
+.arch-chip.kind-messaging {
+  background: color-mix(in srgb, var(--flow-mint) 10%, var(--card));
+}
+.arch-chip .arch-icon {
+  color: var(--flow-mint);
+  margin-top: 2px;
+}
+.arch-chip .hint {
+  display: block;
+  font-size: 0.8rem;
+}
+
+@media (max-width: 640px) {
+  .arch-status {
+    margin-left: 0;
+  }
+  .arch-explorer button.toggle {
+    margin-left: 0;
+  }
+  .arch-tree-row {
+    grid-template-columns: minmax(100px, 1fr) 60px auto;
+  }
+  .arch-tree-langs {
+    display: none;
+  }
+}
+
+.arch-env {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+}
+.arch-env select {
+  width: auto;
+  margin: 0;
+}

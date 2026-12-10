@@ -30,7 +30,12 @@ export type AuditAction =
   | "flow.hook.rotated"
   | "flow.hook.deleted"
   /** A draft generated from an issue with AI was asked for (#283): ids and counts, never text. */
-  | "flow.workflow.generated";
+  | "flow.workflow.generated"
+  /** A repository's architecture was analysed (#499): host and path, never its files. */
+  | "flow.architecture.analyzed"
+  /** An AI inferred an analysis's behaviour diagrams (#499): ids and counts. */
+  | "flow.architecture.behaviour_inferred"
+  | "flow.architecture.deleted";
 
 export interface AuditEntry {
   action: AuditAction;
@@ -71,6 +76,8 @@ export interface AuditEntry {
   model?: string;
   inputTokens?: number;
   outputTokens?: number;
+  /** flow.architecture.*: the analysis's id. */
+  analysisId?: string;
   /** How the generation ended: ok, or the error code. */
   outcome?: string;
   /** The subject who did it; absent when the engine did it on its own. */

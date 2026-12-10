@@ -250,6 +250,31 @@ CREATE INDEX ai_generations_created ON ai_generations (created_at);`,
 -- apps/flow/scripts/rotate-credentials-key.mjs runs. New and rotated credentials are 2.
 ALTER TABLE credentials ADD COLUMN aad_version smallint NOT NULL DEFAULT 1 CHECK (aad_version >= 1);`,
   },
+  {
+    version: 9,
+    name: "repo_analyses: architecture diagrams of a repository (#499)",
+    sql: `
+-- One analysis of a GitHub or GitLab repository at one commit (lib/architecture/): the diagrams as JSON
+-- (names and paths from the repository's manifests, never a file's content), the head of its README (only
+-- for the optional AI step, never shown) and the AI's behaviour diagrams once asked for. The newest 200 are
+-- kept (lib/architecture/store.ts).
+CREATE TABLE repo_analyses (
+  id           text PRIMARY KEY,
+  host         text NOT NULL CHECK (host IN ('github', 'gitlab')),
+  repo         text NOT NULL,
+  ref          text NOT NULL,
+  commit_sha   text NOT NULL,
+  private      boolean NOT NULL,
+  result       jsonb NOT NULL,
+  readme       text NOT NULL DEFAULT '',
+  behaviour    jsonb,
+  behaviour_at timestamptz,
+  created_by   text NOT NULL,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX repo_analyses_created ON repo_analyses (created_at DESC);
+CREATE INDEX repo_analyses_subject ON repo_analyses (created_by, created_at);`,
+  },
 ];
 
 /** Run the migrations not applied yet, in one transaction under an advisory lock. */

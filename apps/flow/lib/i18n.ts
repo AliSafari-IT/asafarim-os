@@ -7,7 +7,15 @@ import type { Locale } from "@asafarim/locale";
 
 export interface Messages {
   tabsLabel: string;
-  tabs: { overview: string; runs: string; approvals: string; workflows: string; credentials: string; settings: string };
+  tabs: {
+    overview: string;
+    runs: string;
+    approvals: string;
+    workflows: string;
+    architecture: string;
+    credentials: string;
+    settings: string;
+  };
   signOut: string;
   signInIntro: string;
   signIn: string;
@@ -23,6 +31,7 @@ const EN: Messages = {
     runs: "Runs",
     approvals: "Approvals",
     workflows: "Workflows",
+    architecture: "Architecture",
     credentials: "Credentials",
     settings: "Settings",
   },
@@ -41,6 +50,7 @@ const NL: Messages = {
     runs: "Uitvoeringen",
     approvals: "Goedkeuringen",
     workflows: "Workflows",
+    architecture: "Architectuur",
     credentials: "Inloggegevens",
     settings: "Instellingen",
   },
@@ -59,6 +69,7 @@ const FR: Messages = {
     runs: "Exécutions",
     approvals: "Approbations",
     workflows: "Workflows",
+    architecture: "Architecture",
     credentials: "Identifiants",
     settings: "Paramètres",
   },
@@ -77,6 +88,7 @@ const DE: Messages = {
     runs: "Ausführungen",
     approvals: "Freigaben",
     workflows: "Workflows",
+    architecture: "Architektur",
     credentials: "Zugangsdaten",
     settings: "Einstellungen",
   },

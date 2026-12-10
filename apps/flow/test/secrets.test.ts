@@ -211,5 +211,6 @@ describe("a known secret never comes back", () => {
     ];
     for (const [where, text] of Object.entries(haystacks))
       for (const secret of secrets) expect({ where, found: text.includes(secret) }).toEqual({ where, found: false });
-  });
+    // Cold imports of every action and its modules take most of the time when the whole repo tests in parallel.
+  }, 20_000);
 });

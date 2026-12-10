@@ -47,6 +47,37 @@ const MESSAGES: Record<string, string> = {
   generate_ai_refused: "The AI declined to draft a workflow from this issue. Build it by hand.",
   generate_invalid_ai_answer:
     "The AI's answer wasn't a workflow Flow can use, so no draft was made. Try again, or build it by hand.",
+  arch_invalid_url:
+    "That isn't a repository URL Flow can read: https://github.com/owner/repo or https://gitlab.com/group/project.",
+  arch_invalid_ref: "That isn't a branch, tag or commit name git allows.",
+  arch_rate_limited: "You've analysed the most repositories allowed for now (20 an hour). Try again later.",
+  arch_credential_not_found: "That credential doesn't exist any more.",
+  arch_credential_wrong_kind:
+    "That credential is for the other host: use a GitHub token for GitHub, a GitLab token for GitLab.",
+  arch_credential_not_for_repo:
+    "That credential doesn't list this repository or project. Add it to the credential's list in Credentials.",
+  arch_credentials_unavailable: "Credentials can't be used on this server right now.",
+  arch_no_access:
+    "Flow couldn't read that repository: it doesn't exist, or it's private. For a private one, choose a token that can read it.",
+  arch_ref_not_found: "That branch, tag or commit doesn't exist in the repository.",
+  arch_empty: "That repository has no commits yet.",
+  arch_rate_limited_host:
+    "GitHub or GitLab is limiting Flow's requests (GitHub allows 60 an hour without a token). Try again later, or choose a token: with one the limit is much higher.",
+  arch_moved: "That repository was renamed or moved. Open it on GitHub or GitLab and use its new URL.",
+  arch_paused: "Flow is paused, so nothing is sent out. Resume Flow in Settings first.",
+  arch_unavailable: "The repository's host didn't answer properly, or limited Flow's requests. Try again in a moment.",
+  arch_not_found: "That analysis doesn't exist any more.",
+  arch_ai_switch_off: "AI is turned off for Flow. An admin can turn it on in Settings.",
+  arch_ai_not_configured: "AI isn't set up on this server.",
+  arch_ai_paused: "Flow is paused, so nothing is sent out.",
+  arch_ai_cooling_down: "The AI hasn't been answering. Try again in a few minutes.",
+  arch_ai_rate_limited: "You've used the most AI requests allowed for now (5 an hour, 20 a day). Try again later.",
+  arch_ai_daily_cap: "Today's AI budget is used up. Try again tomorrow.",
+  arch_ai_timeout: "The AI took too long to answer. Try again.",
+  arch_ai_unavailable: "The AI isn't available right now. Try again later.",
+  arch_ai_refused: "The AI declined to describe this repository's behaviour.",
+  arch_invalid_ai_answer: "The AI's answer couldn't be drawn. Try again.",
+  arch_ai_no_flows: "The AI found nothing it could tie to this repository's components.",
 };
 
 /** The refusal a server action redirected back with (`?error=…&permission=…`). */
@@ -72,6 +103,7 @@ const SAVED_MESSAGES: Record<string, string> = {
   resumed: "Flow resumed.",
   ai_on: "Generating drafts from issues is on: issue text is sent to Anthropic when someone uses it.",
   ai_off: "Generating drafts from issues is off.",
+  analysis_deleted: "Analysis deleted.",
 };
 
 export function SavedNotice({ saved }: { saved?: string }) {
