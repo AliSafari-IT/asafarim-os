@@ -281,6 +281,71 @@ summary {
   max-width: 420px;
   text-align: center;
 }
+.no-access {
+  max-width: 480px;
+}
+.no-access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+.no-access-apps {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.no-access-apps h2 {
+  font-size: 0.95rem;
+  margin: 0 0 10px;
+}
+.no-access-apps ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.no-access-apps a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 600;
+}
+.no-access-apps a:hover {
+  border-color: var(--accent);
+}
+.no-access-apps .glyph {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 0.75rem;
+}
+.no-access-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 14px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.no-access-foot form {
+  margin: 0;
+}
+.no-access-details {
+  margin-top: 16px;
+  text-align: left;
+}
 .corner-toggle {
   position: absolute;
   top: 16px;

@@ -999,6 +999,7 @@ export function createSignIn(d: SignInDeps): SignIn {
     const me = await requireSession(ctx);
     if (!me) return seeOther(ctx, "/login");
     const done = queryValue(ctx, "done");
+    const ask = queryValue(ctx, "ask");
     const notices: Record<string, string> = {
       removed: msg().flow.removed,
       requested: msg().flow.requested,
@@ -1020,6 +1021,7 @@ export function createSignIn(d: SignInDeps): SignIn {
         ...(d.adminConsoleUrl ? { adminConsoleUrl: d.adminConsoleUrl } : {}),
         passkeys: d.passkeys ? await d.store.passkeysOf(me.principal.id) : [],
         ...(done && notices[done] ? { notice: notices[done] } : {}),
+        ...(ask ? { ask } : {}),
       }),
       PASSKEY_PAGE_CSP,
     );
