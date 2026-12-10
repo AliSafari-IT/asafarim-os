@@ -9,7 +9,7 @@ import { defineApp } from "@asafarim/app-manifest";
 export default defineApp({
   id: "flow",
   name: "Flow",
-  version: "0.2.0",
+  version: "0.2.1",
   platform: ">=0.1 <1",
   owner: "ASafariM Digital",
   domains: {

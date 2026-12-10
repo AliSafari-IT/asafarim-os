@@ -387,8 +387,15 @@ export function accountPage(opts: {
   adminConsoleUrl?: string;
   passkeys: { credentialId: string; name: string; createdAt: Date; lastUsedAt: Date | null }[];
   notice?: string;
+  /**
+   * An app the person came to ask for (`/account?ask=<client id>`, from an app's no-access page): its request form
+   * starts open with that app ticked. Only a listed app; anything else is ignored.
+   */
+  ask?: string;
 }): string {
   const csrf = csrfField(opts.csrf);
+  const ask = opts.ask && opts.apps.some((a) => a.id === opts.ask) ? opts.ask : undefined;
+  const open = ask ? ' open id="ask"' : "";
   const pending = opts.pending ?? null;
   const m = msg();
   const t = m.account;
@@ -408,9 +415,9 @@ export function accountPage(opts: {
       : `<span class="pill off">${escapeHtml(t.notConnected)}</span>`;
   const access = opts.connected
     ? pending
-      ? `<h2>${escapeHtml(t.accessRequest)}</h2>${pendingStatus(pending, opts.apps)}<details class="more"><summary>${escapeHtml(t.changeRequest)}</summary>${requestForm({ csrf: opts.csrf, apps: opts.apps, pending, submit: m.request.update })}</details>`
+      ? `<h2>${escapeHtml(t.accessRequest)}</h2>${pendingStatus(pending, opts.apps)}<details class="more"${open}><summary>${escapeHtml(t.changeRequest)}</summary>${requestForm({ csrf: opts.csrf, apps: opts.apps, pending, submit: m.request.update, ...(ask ? { preselect: ask } : {}) })}</details>`
       : opts.apps.length
-        ? `<details class="more"><summary>${escapeHtml(t.needAnother)}</summary>${requestForm({ csrf: opts.csrf, apps: opts.apps, pending: null, submit: m.request.send })}</details>`
+        ? `<details class="more"${open}><summary>${escapeHtml(t.needAnother)}</summary>${requestForm({ csrf: opts.csrf, apps: opts.apps, pending: null, submit: m.request.send, ...(ask ? { preselect: ask } : {}) })}</details>`
         : ""
     : `<h2>${escapeHtml(t.access)}</h2>${
         pending ? pendingStatus(pending, opts.apps) : `<p>${escapeHtml(t.notConnectedText)}</p>`

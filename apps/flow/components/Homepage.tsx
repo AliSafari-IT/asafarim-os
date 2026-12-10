@@ -135,6 +135,59 @@ function EcosystemDiagram() {
   );
 }
 
+/** An illustrative architecture, as the explorer draws it: what depends on postgres, directly and through others. */
+function ArchitectureDiagram() {
+  const id = useId();
+  const nodes = [
+    { x: 30, y: 40, kicker: "EDGE", name: "Caddy", lit: true },
+    { x: 240, y: 40, kicker: "SERVICE", name: "web", lit: true },
+    { x: 240, y: 140, kicker: "SERVICE", name: "api", lit: true },
+    { x: 240, y: 240, kicker: "WORKER", name: "worker", lit: true },
+    { x: 450, y: 90, kicker: "DATA", name: "postgres", primary: true },
+    { x: 450, y: 210, kicker: "MESSAGING", name: "nats" },
+  ];
+  return (
+    <svg className="flow-ecosystem-svg" viewBox="0 0 640 330" role="img" aria-labelledby={`${id}-title ${id}-desc`}>
+      <title id={`${id}-title`}>An architecture diagram drawn from a repository</title>
+      <desc id={`${id}-desc`}>
+        Caddy routes to web and api. Web calls api. Api and a worker use postgres and nats. Postgres is selected: api
+        and the worker depend on it directly, web and Caddy through api. An illustration, not a real repository.
+      </desc>
+      <g className="flow-wires">
+        <path d="M190 68H240" />
+        <path d="M190 68C215 68 215 168 240 168" />
+        <path d="M320 96V140" />
+        <path d="M400 168C425 168 425 118 450 118" />
+        <path d="M400 168C425 168 425 238 450 238" />
+        <path d="M400 268C430 268 420 118 450 118" />
+        <path d="M400 268C425 268 425 238 450 238" />
+      </g>
+      <g className="flow-signals">
+        <path d="M400 168C425 168 425 118 450 118" />
+        <path d="M400 268C430 268 420 118 450 118" />
+        <path d="M320 96V140" />
+      </g>
+      {nodes.map((n) => (
+        <g
+          key={n.name}
+          className={`flow-svg-node${n.primary ? " flow-svg-primary" : ""}${n.lit ? " flow-svg-lit" : ""}`}
+        >
+          <rect x={n.x} y={n.y} width="160" height="56" rx="12" />
+          <text x={n.x + 16} y={n.y + 22} className="flow-svg-kicker">
+            {n.kicker}
+          </text>
+          <text x={n.x + 16} y={n.y + 44}>
+            {n.name}
+          </text>
+        </g>
+      ))}
+      <text x="30" y="318" className="flow-svg-note">
+        What depends on postgres? 4 components.
+      </text>
+    </svg>
+  );
+}
+
 export function Homepage({ signIn, tools }: { signIn: React.ReactNode; tools: React.ReactNode }) {
   return (
     <div className="flow-home" data-testid="signin" lang="en">
@@ -151,6 +204,7 @@ export function Homepage({ signIn, tools }: { signIn: React.ReactNode; tools: Re
         <nav aria-label="Homepage">
           <a href="#how-it-works">How it works</a>
           <a href="#why-flow">Why Flow</a>
+          <a href="#architecture">Architecture</a>
           <a href="#questions">FAQs</a>
         </nav>
         <div className="flow-tools">{tools}</div>
@@ -252,6 +306,35 @@ export function Homepage({ signIn, tools }: { signIn: React.ReactNode; tools: Re
             <figcaption>Conceptual OS architecture. Apps participate through declared events.</figcaption>
           </figure>
         </section>
+        <section id="architecture" className="flow-section flow-arch">
+          <figure>
+            <ArchitectureDiagram />
+            <figcaption>Illustrative: postgres selected, with everything that depends on it outlined.</figcaption>
+          </figure>
+          <div>
+            <p className="flow-eyebrow">SEE THE WHOLE SYSTEM</p>
+            <h2>
+              Paste a repository.
+              <br />
+              See how it fits together.
+            </h2>
+            <p>
+              Give Flow a GitHub or GitLab repository, public or private. It reads the deployment and package files and
+              draws the system: which services exist, what they depend on, and what is affected when one of them stops.
+            </p>
+            <p>
+              Then go deeper: package links, folder structure and languages, startup order and request paths as sequence
+              diagrams. With AI switched on, Flow can also sketch the behaviour flows it infers.
+            </p>
+            <div className="flow-foundation">
+              <span>System dependencies</span>
+              <span>Structure</span>
+              <span>Startup order</span>
+              <span>Request paths</span>
+              <span>AI behaviour, optional</span>
+            </div>
+          </div>
+        </section>
         <section className="flow-section">
           <div className="flow-section-heading">
             <p className="flow-eyebrow">FROM DEFINITION TO DONE</p>
@@ -277,6 +360,16 @@ export function Homepage({ signIn, tools }: { signIn: React.ReactNode; tools: Re
                 "See where work stands",
                 "Follow runs and individual steps. Find what is waiting, inspect failures, and retry or cancel runs when your permissions allow it.",
                 "Run visibility",
+              ],
+              [
+                "Start from an issue",
+                "Paste a GitHub or GitLab issue and the AI drafts a workflow for you to review. Nothing is published, activated or run until you decide.",
+                "AI workflow drafts",
+              ],
+              [
+                "Map a repository",
+                "Turn a repository into an interactive architecture: highlight what depends on a component, inspect it, and follow requests through the system.",
+                "Architecture diagrams",
               ],
               [
                 "Control the connections",
@@ -314,6 +407,10 @@ export function Homepage({ signIn, tools }: { signIn: React.ReactNode; tools: Re
               [
                 "What happens when a step cannot finish?",
                 "Flow keeps the run and step status visible, including failures and timeouts. People with the appropriate permission can inspect the run and choose whether to retry or cancel it.",
+              ],
+              [
+                "Does Flow read my code to draw the architecture?",
+                "No. It reads only deployment and package files at the commit you choose, through the same guarded connection Flow uses for everything else. A private repository needs a token you add as a Flow credential. The diagrams show how things are wired, not what the code does inside.",
               ],
               [
                 "Can every OS app be connected automatically?",

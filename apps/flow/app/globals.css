@@ -281,6 +281,71 @@ summary {
   max-width: 420px;
   text-align: center;
 }
+.no-access {
+  max-width: 480px;
+}
+.no-access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+.no-access-apps {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.no-access-apps h2 {
+  font-size: 0.95rem;
+  margin: 0 0 10px;
+}
+.no-access-apps ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.no-access-apps a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 600;
+}
+.no-access-apps a:hover {
+  border-color: var(--accent);
+}
+.no-access-apps .glyph {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 0.75rem;
+}
+.no-access-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 14px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.no-access-foot form {
+  margin: 0;
+}
+.no-access-details {
+  margin-top: 16px;
+  text-align: left;
+}
 .corner-toggle {
   position: absolute;
   top: 16px;
@@ -739,6 +804,28 @@ main.flow-main {
   box-shadow: 0 0 0 100vmax var(--flow-soft);
   clip-path: inset(0 -100vmax);
 }
+.flow-arch {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 65px;
+  align-items: center;
+}
+.flow-arch figure {
+  margin: 0;
+  padding: 18px 18px 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+.flow-arch figcaption {
+  color: var(--muted);
+  font-size: 0.875rem;
+  padding: 8px 0 12px;
+}
+.flow-svg-lit rect {
+  stroke: var(--flow-mint);
+  stroke-width: 2;
+}
 .flow-foundation {
   display: flex;
   flex-wrap: wrap;
@@ -919,6 +1006,7 @@ main.flow-main {
     gap: 35px 24px;
   }
   .flow-os,
+  .flow-arch,
   .flow-faq {
     grid-template-columns: 1fr;
     gap: 30px;

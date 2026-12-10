@@ -461,6 +461,40 @@ describe("pages", () => {
     expect(html).not.toContain(">Connections</a></li>");
   });
 
+  it("the account page opens the request form with the app asked for ticked (?ask=), and ignores an unknown one", () => {
+    const base = {
+      csrf: "tok",
+      apps: [
+        { id: "docs", name: "Docs", href: "https://docs.example.test/" },
+        { id: "flow", name: "Flow", href: "https://flow.example.test/" },
+      ],
+      accountId: "a",
+      label: null,
+      connected: true,
+      isAdmin: false,
+      passkeys: [],
+    };
+    const asked = accountPage({ ...base, ask: "flow" });
+    expect(asked).toContain('<details class="more" open id="ask">');
+    expect(asked).toContain('name="app" value="flow" checked');
+    expect(asked).not.toContain('name="app" value="docs" checked');
+    // An open request keeps its apps and adds the one asked for.
+    const pending = accountPage({
+      ...base,
+      ask: "flow",
+      pending: { id: "r", apps: ["docs"], note: "n", createdAt: new Date(0) },
+    });
+    expect(pending).toContain('<details class="more" open id="ask">');
+    expect(pending).toContain('name="app" value="flow" checked');
+    expect(pending).toContain('name="app" value="docs" checked');
+    for (const ask of ["nope", '"><script>']) {
+      const html = accountPage({ ...base, ask });
+      expect(html).not.toContain('<details class="more" open');
+      expect(html).not.toContain(" checked>");
+      expect(html).not.toContain("<script>");
+    }
+  });
+
   it("the account page without named apps still offers the OS home, and no access note", () => {
     const html = accountPage({
       csrf: "tok",
