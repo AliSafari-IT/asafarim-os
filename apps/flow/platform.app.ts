@@ -9,7 +9,7 @@ import { defineApp } from "@asafarim/app-manifest";
 export default defineApp({
   id: "flow",
   name: "Flow",
-  version: "0.1.10",
+  version: "0.2.0",
   platform: ">=0.1 <1",
   owner: "ASafariM Digital",
   domains: {
@@ -50,6 +50,11 @@ export default defineApp({
       description:
         "Generate a workflow draft from a GitHub or GitLab issue with AI (sends the issue to an outside AI provider)",
     },
+    {
+      key: "flow.architecture.analyze",
+      description:
+        "Draw a GitHub or GitLab repository's architecture from its manifests, and see the analyses (with AI turned on, its behaviour too: sends component names and the README's start to an outside AI provider)",
+    },
   ],
   roles: [
     { key: "flow.viewer", grants: ["flow.read"], description: "Can see workflows and runs" },
@@ -68,8 +73,9 @@ export default defineApp({
         "flow.credentials.write",
         "flow.settings.write",
         "flow.workflows.generate",
+        "flow.architecture.analyze",
       ],
-      description: "Runs Flow: workflows, runs, approvals, credentials and settings",
+      description: "Runs Flow: workflows, runs, approvals, credentials, settings and architecture analyses",
     },
   ],
   routes: [
@@ -109,6 +115,7 @@ export default defineApp({
       { label: "Runs", href: "/runs" },
       { label: "Approvals", href: "/approvals" },
       { label: "Workflows", href: "/workflows" },
+      { label: "Architecture", href: "/architecture" },
       { label: "Credentials", href: "/credentials" },
       { label: "Settings", href: "/settings" },
     ],

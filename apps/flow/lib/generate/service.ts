@@ -112,17 +112,36 @@ export async function issueToken(
   ref: IssueRef,
   keyring: Keyring | undefined = credentialKeys(),
 ): Promise<TokenResult> {
+  return repoToken(
+    q,
+    credentialId,
+    ref.host === "github"
+      ? { host: "github", repo: `${ref.owner}/${ref.repo}` }
+      : { host: "gitlab", repo: ref.project },
+    keyring,
+  );
+}
+
+/**
+ * The token to read a private repository with (issues #283, architecture #499): none without a
+ * credential; else the credential's, when it is the host's kind and lists the repository or project.
+ */
+export async function repoToken(
+  q: Queryable,
+  credentialId: string,
+  ref: { host: "github" | "gitlab"; repo: string },
+  keyring: Keyring | undefined = credentialKeys(),
+): Promise<TokenResult> {
   if (!credentialId) return { ok: true };
+  const wanted = ref.repo.toLowerCase();
   try {
     if (ref.host === "github") {
       const c = await useCredential(q, credentialId, "github-token", keyring);
-      const repo = `${ref.owner}/${ref.repo}`.toLowerCase();
-      if (!c.repos.some((r) => r.toLowerCase() === repo)) return { ok: false, error: "credential_not_for_repo" };
+      if (!c.repos.some((r) => r.toLowerCase() === wanted)) return { ok: false, error: "credential_not_for_repo" };
       return { ok: true, token: c.token };
     }
     const c = await useCredential(q, credentialId, "gitlab-token", keyring);
-    const project = ref.project.toLowerCase();
-    if (!c.projects.some((p) => p.toLowerCase() === project)) return { ok: false, error: "credential_not_for_repo" };
+    if (!c.projects.some((p) => p.toLowerCase() === wanted)) return { ok: false, error: "credential_not_for_repo" };
     return { ok: true, token: c.token };
   } catch (err) {
     if (err instanceof CredentialError) {

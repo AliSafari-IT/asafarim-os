@@ -8,6 +8,20 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { endSessionHref, signIn, signOut } from "@/lib/auth";
 import { z } from "zod";
+import { analyze } from "@/lib/architecture/analyze";
+import { inferBehaviour } from "@/lib/architecture/ai";
+import { roleOf } from "@/lib/architecture/files";
+import { parseGitRef, parseRepoUrl, repoPath } from "@/lib/architecture/repo-url";
+import { fetchRepo, RepoFetchError, type RepoSnapshot } from "@/lib/architecture/source";
+import {
+  analysesThisHour,
+  ANALYSIS_ID,
+  deleteAnalysis,
+  getAnalysis,
+  PER_HOUR as ANALYSES_PER_HOUR,
+  saveAnalysis,
+  setBehaviour,
+} from "@/lib/architecture/store";
 import { buildCatalog } from "@/lib/builder/catalog";
 import { builderProblems, checkDataOf, dataProblems } from "@/lib/builder/checks";
 import { WORKFLOW_FILE_MAX_BYTES } from "@/lib/builder/file";
@@ -21,7 +35,14 @@ import { writeAudit, type AuditEntry } from "@/lib/audit";
 import { egress } from "@/lib/egress";
 import { connectors } from "@/lib/engine/connectors";
 import { aiConfigFromEnv, createAnthropicGenerator, generateDraft, parseIssueUrl, sourceOf } from "@/lib/generate";
-import { availability, checkLimits, generatedKey, issueToken, recordGeneration } from "@/lib/generate/service";
+import {
+  availability,
+  checkLimits,
+  generatedKey,
+  issueToken,
+  recordGeneration,
+  repoToken,
+} from "@/lib/generate/service";
 import { log } from "@/lib/log";
 import { DRAFT_MAX_BYTES } from "@/lib/engine/engine";
 import { APPROVAL_ID, CREDENTIAL_ID, RUN_ID } from "@/lib/format";
@@ -603,4 +624,141 @@ export async function generateWorkflowAction(formData: FormData) {
     return { ok: true as const, audits: [...r.audits, { ...audit, workflow: key }] };
   });
   redirect(saved.ok ? `/workflows/${key}/edit?generated=1` : `${back}?error=${saved.error}`);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Architecture (#499): analyse a repository, ask an AI for its behaviour, delete an analysis. All three
+// need flow.architecture.analyze. A refusal goes back to the page as `?error=arch_<code>`; every attempt
+// that reaches the repository's host or the AI leaves one audit entry with ids and counts, never a URL
+// anyone typed, a token, a file or a prompt.
+
+const ARCHITECTURE = "flow.architecture.analyze";
+
+/** Read a repository and draw its architecture; then its page. */
+export async function analyzeRepositoryAction(formData: FormData) {
+  const back = "/architecture";
+  const g = await gate(ARCHITECTURE);
+  if (!g.ok) redirect(refused(back, g));
+  const ref = parseRepoUrl(formData.get("repoUrl"));
+  if (!ref) redirect(`${back}?error=arch_invalid_url`);
+  const gitRef = parseGitRef(formData.get("ref"));
+  if (gitRef === null) redirect(`${back}?error=arch_invalid_ref`);
+  const credential = String(formData.get("credential") ?? "");
+  if (credential && !CREDENTIAL_ID.test(credential)) redirect(`${back}?error=arch_credential_not_found`);
+
+  const pool = await db();
+  if ((await analysesThisHour(pool, g.subject)) >= ANALYSES_PER_HOUR) redirect(`${back}?error=arch_rate_limited`);
+  const repo = repoPath(ref);
+  const token = await repoToken(pool, credential, { host: ref.host, repo });
+  if (!token.ok) redirect(`${back}?error=arch_${token.error}`);
+
+  const audit: AuditEntry = {
+    action: "flow.architecture.analyzed",
+    sourceHost: ref.host,
+    sourceRepo: repo,
+    actor: g.subject,
+    ...(credential ? { credentialId: credential } : {}),
+  };
+  const started = Date.now();
+  let snapshot: RepoSnapshot;
+  try {
+    snapshot = await fetchRepo(ref, gitRef, { egress, db: pool, ...(token.token ? { token: token.token } : {}) });
+  } catch (err) {
+    const code = err instanceof RepoFetchError ? err.code : "unavailable";
+    log.warn("flow.architecture.fetch_failed", {
+      code,
+      detail: err instanceof RepoFetchError ? (err.detail ?? null) : "error",
+    });
+    writeAudit([{ ...audit, outcome: code }]);
+    redirect(`${back}?error=arch_${code === "rate_limited" ? "rate_limited_host" : code}`);
+  }
+
+  // The README is kept (cut) for the optional AI step; it isn't a manifest and isn't analysed.
+  const files = new Map<string, string>();
+  let readme = "";
+  for (const [path, text] of snapshot.files) {
+    if (roleOf(path) === "readme") readme = text;
+    else files.set(path, text);
+  }
+  const result = analyze({
+    name: repo.slice(repo.lastIndexOf("/") + 1),
+    tree: snapshot.tree,
+    files,
+    treeTruncated: snapshot.treeTruncated,
+    skippedFiles: snapshot.skippedFiles,
+  });
+  const id = await saveAnalysis(pool, {
+    host: snapshot.host,
+    repo: snapshot.repo,
+    ref: snapshot.ref,
+    commit: snapshot.commit,
+    private: snapshot.private,
+    result,
+    readme,
+    createdBy: g.subject,
+  });
+  writeAudit([{ ...audit, analysisId: id, outcome: "ok", count: result.system.nodes.length }]);
+  log.info("flow.architecture.analyzed", {
+    host: snapshot.host,
+    files: result.stats.files,
+    read: result.stats.filesRead,
+    components: result.system.nodes.length,
+    packages: result.packages.nodes.length,
+    ms: Date.now() - started,
+  });
+  redirect(`/architecture/${id}`);
+}
+
+/** Ask the AI for behaviour diagrams of an analysis (the AI switch, limits and cool-down of #283 apply). */
+export async function inferBehaviourAction(formData: FormData) {
+  const id = String(formData.get("analysisId") ?? "");
+  if (!ANALYSIS_ID.test(id)) redirect("/architecture?error=arch_not_found");
+  const back = `/architecture/${id}`;
+  const g = await gate(ARCHITECTURE);
+  if (!g.ok) redirect(refused(back, g));
+  const pool = await db();
+  const analysis = await getAnalysis(pool, id);
+  if (!analysis) redirect("/architecture?error=arch_not_found");
+  const open = await availability(pool);
+  if (!open.ok) redirect(`${back}?view=behaviour&error=arch_ai_${open.reason}`);
+  const limits = await checkLimits(pool, g.subject);
+  if (!limits.ok) redirect(`${back}?view=behaviour&error=arch_ai_${limits.reason}`);
+  const config = aiConfigFromEnv();
+  if (!config) redirect(`${back}?view=behaviour&error=arch_ai_not_configured`);
+
+  const result = await inferBehaviour(
+    analysis.result,
+    analysis.readme,
+    createAnthropicGenerator({ ...config, egress, db: pool }),
+  );
+  const outcome = result.ok ? "ok" : result.error;
+  await recordGeneration(pool, { subject: g.subject, outcome, model: result.model, usage: result.usage });
+  writeAudit([
+    {
+      action: "flow.architecture.behaviour_inferred",
+      analysisId: id,
+      sourceHost: analysis.host,
+      sourceRepo: analysis.repo,
+      ...(result.model ? { model: result.model } : {}),
+      ...(result.usage ? { inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens } : {}),
+      ...(result.ok ? { count: result.flows.length } : {}),
+      outcome,
+      actor: g.subject,
+    },
+  ]);
+  if (!result.ok) {
+    log.info("flow.architecture.behaviour", { outcome, detail: result.detail ?? null });
+    redirect(`${back}?view=behaviour&error=arch_${result.error}`);
+  }
+  await setBehaviour(pool, id, result.flows, result.model);
+  redirect(`${back}?view=behaviour`);
+}
+
+export async function deleteAnalysisAction(formData: FormData) {
+  const id = String(formData.get("analysisId") ?? "");
+  const g = await gate(ARCHITECTURE);
+  if (!g.ok) redirect(refused("/architecture", g));
+  const gone = await deleteAnalysis(await db(), id);
+  if (gone) writeAudit([{ action: "flow.architecture.deleted", analysisId: id, actor: g.subject }]);
+  redirect(gone ? "/architecture?saved=analysis_deleted" : "/architecture?error=arch_not_found");
 }

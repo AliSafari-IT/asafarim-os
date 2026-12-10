@@ -1,7 +1,7 @@
 {
   "id": "flow",
   "name": "Flow",
-  "version": "0.1.10",
+  "version": "0.2.0",
   "platform": ">=0.1 <1",
   "owner": "ASafariM Digital",
   "domains": {
@@ -55,6 +55,10 @@
     {
       "key": "flow.workflows.generate",
       "description": "Generate a workflow draft from a GitHub or GitLab issue with AI (sends the issue to an outside AI provider)"
+    },
+    {
+      "key": "flow.architecture.analyze",
+      "description": "Draw a GitHub or GitLab repository's architecture from its manifests, and see the analyses (with AI turned on, its behaviour too: sends component names and the README's start to an outside AI provider)"
     }
   ],
   "roles": [
@@ -77,9 +81,10 @@
         "flow.approvals.decide",
         "flow.credentials.write",
         "flow.settings.write",
-        "flow.workflows.generate"
+        "flow.workflows.generate",
+        "flow.architecture.analyze"
       ],
-      "description": "Runs Flow: workflows, runs, approvals, credentials and settings"
+      "description": "Runs Flow: workflows, runs, approvals, credentials, settings and architecture analyses"
     }
   ],
   "routes": [
@@ -149,6 +154,10 @@
       {
         "label": "Workflows",
         "href": "/workflows"
+      },
+      {
+        "label": "Architecture",
+        "href": "/architecture"
       },
       {
         "label": "Credentials",

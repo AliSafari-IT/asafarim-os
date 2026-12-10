@@ -42,13 +42,14 @@ describe("flow manifest", () => {
     expect(result.ok && result.manifest).toEqual(compiled);
   });
 
-  it("grants what ADR 0001 decided: read for every role, workflows, runs, credentials, settings and AI drafting (#283) for the owner (ADR 0002), approvals for approvers", () => {
+  it("grants what ADR 0001 decided: read for every role, workflows, runs, credentials, settings, AI drafting (#283) and architecture analyses (#499) for the owner (ADR 0002), approvals for approvers", () => {
     const grants = Object.fromEntries(manifest.roles.map((r) => [r.key, [...r.grants].sort()]));
     expect(grants).toEqual({
       "flow.viewer": ["flow.read"],
       "flow.approver": ["flow.approvals.decide", "flow.read"],
       "flow.owner": [
         "flow.approvals.decide",
+        "flow.architecture.analyze",
         "flow.credentials.write",
         "flow.read",
         "flow.runs.start",

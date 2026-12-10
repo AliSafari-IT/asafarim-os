@@ -2,7 +2,7 @@
  * Every page and server action of the app, found on disk: a page added later is checked without anyone
  * remembering to. Not signed in → the 401 sign-in page; signed in without flow.read → 403; the
  * Approvals pages are 403 without flow.approvals.decide and Credentials without
- * flow.credentials.write, even with flow.read; and each server action
+ * flow.credentials.write, even with flow.read, Architecture without flow.architecture.analyze; and each server action
  * asks for its own permission (flow.runs.start, flow.workflows.write, flow.approvals.decide,
  * flow.credentials.write, flow.settings.write) before it
  * changes anything. The database and the engine are stand-ins that record what was asked of them.
@@ -54,6 +54,9 @@ const ACTIONS: Record<string, string | null> = {
   createHookAction: "flow.workflows.write",
   regenerateHookAction: "flow.workflows.write",
   deleteHookAction: "flow.workflows.write",
+  analyzeRepositoryAction: "flow.architecture.analyze",
+  inferBehaviourAction: "flow.architecture.analyze",
+  deleteAnalysisAction: "flow.architecture.analyze",
 };
 /** Actions that answer their form (useActionState) instead of redirecting: (state, formData). */
 const STATE_ACTIONS = new Set([
@@ -117,6 +120,8 @@ const PAGE_PERMISSION: Record<string, string> = {
   "approvals/[id]/page.tsx": "flow.approvals.decide",
   "credentials/page.tsx": "flow.credentials.write",
   "workflows/new/page.tsx": "flow.workflows.write",
+  "architecture/page.tsx": "flow.architecture.analyze",
+  "architecture/[id]/page.tsx": "flow.architecture.analyze",
 };
 
 const who = vi.hoisted(() => ({ subject: undefined as string | undefined, permissions: [] as string[] }));
@@ -242,6 +247,7 @@ vi.mock("@/lib/generate/service", async (importActual) => ({
   availability: async () => ({ ok: true }),
   checkLimits: async () => ({ ok: true }),
   issueToken: async () => ({ ok: true }),
+  repoToken: async () => ({ ok: true }),
   recordGeneration: async () => undefined,
   generatedInfo: async () => null,
 }));
@@ -269,6 +275,50 @@ vi.mock("@/lib/generate", async (importActual) => ({
     redactions: 0,
   }),
 }));
+// Architecture (#499): the repository host and the AI are stand-ins; saving, adding the behaviour and
+// deleting are what the engine-call count sees. lib/architecture is unit-tested on its own.
+const ANALYSIS = "01JZ8Q0000000000000000000B";
+vi.mock("@/lib/architecture/source", async (importActual) => ({
+  ...(await importActual<Record<string, unknown>>()),
+  fetchRepo: async () => ({
+    host: "github",
+    repo: "acme/shop",
+    ref: "main",
+    commit: "0".repeat(40),
+    private: false,
+    tree: [{ path: "package.json", type: "blob" }],
+    treeTruncated: false,
+    files: new Map([["package.json", '{"name":"shop","dependencies":{"express":"5"}}']]),
+    skippedFiles: 0,
+  }),
+}));
+vi.mock("@/lib/architecture/ai", async (importActual) => ({
+  ...(await importActual<Record<string, unknown>>()),
+  inferBehaviour: async () => ({
+    ok: true,
+    flows: [],
+    model: "claude-opus-5-5",
+    usage: { inputTokens: 1, outputTokens: 1 },
+  }),
+}));
+vi.mock("@/lib/architecture/store", async (importActual) => {
+  const record = (name: string, value: unknown) => async () => {
+    calls.engine.push(name);
+    return value;
+  };
+  return {
+    ...(await importActual<Record<string, unknown>>()),
+    analysesThisHour: async () => 0,
+    listAnalyses: async () => [],
+    getAnalysis: async (_q: unknown, id: string) =>
+      id === ANALYSIS
+        ? { id, host: "github", repo: "acme/shop", result: { system: { nodes: [], edges: [] } }, readme: "" }
+        : null,
+    saveAnalysis: record("saveAnalysis", ANALYSIS),
+    setBehaviour: record("setBehaviour", undefined),
+    deleteAnalysis: record("deleteAnalysis", true),
+  };
+});
 vi.mock("@/lib/queries", () => ({
   overview: async () => ({ waiting: [], failures: [], latest: [] }),
   listRuns: async () => [],
@@ -336,6 +386,8 @@ const FORM = {
   key: "my-flow",
   trigger: "manual",
   issueUrl: "https://github.com/acme/shop/issues/42",
+  repoUrl: "https://github.com/acme/shop",
+  analysisId: ANALYSIS,
   credential: "",
 };
 type Action = (...a: unknown[]) => Promise<unknown>;
@@ -360,6 +412,8 @@ describe("the routes on disk", () => {
     expect(pages).toEqual([
       "approvals/[id]/page.tsx",
       "approvals/page.tsx",
+      "architecture/[id]/page.tsx",
+      "architecture/page.tsx",
       "credentials/page.tsx",
       "page.tsx",
       "runs/[id]/page.tsx",
@@ -421,6 +475,33 @@ describe("with flow.read", () => {
     who.permissions = ["flow.read"];
     expect((await interruptOf(() => renderPage(file)))?.kind).toBe("forbidden");
     expect(calls.db).toBe(0);
+  });
+});
+
+describe("with flow.architecture.analyze", () => {
+  it("the Architecture page renders, and an analysis that doesn't exist is a 404", async () => {
+    who.subject = "dev-owner";
+    who.permissions = ["flow.read", "flow.architecture.analyze"];
+    expect(await interruptOf(() => renderPage("architecture/page.tsx"))).toBeUndefined();
+    expect((await interruptOf(() => renderPage("architecture/[id]/page.tsx")))?.kind).toBe("notFound");
+  });
+
+  it("a URL that isn't a repository goes back with why, before anything is read", async () => {
+    who.subject = "dev-owner";
+    who.permissions = ["flow.read", "flow.architecture.analyze"];
+    const mod = await load<Record<string, Action>>("actions.ts");
+    const stop = await interruptOf(() =>
+      mod.analyzeRepositoryAction!(form({ repoUrl: "https://github.com/acme/shop/issues/1" })),
+    );
+    expect(stop).toMatchObject({ kind: "redirect", to: "/architecture?error=arch_invalid_url" });
+    expect(calls.engine).toEqual([]);
+  });
+
+  it("an analysis opens on its page once saved", async () => {
+    who.subject = "dev-owner";
+    who.permissions = ["flow.read", "flow.architecture.analyze"];
+    const { stop } = await runAction("analyzeRepositoryAction");
+    expect(stop).toMatchObject({ kind: "redirect", to: `/architecture/${ANALYSIS}` });
   });
 });
 
