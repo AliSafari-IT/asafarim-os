@@ -136,9 +136,9 @@ const CLIENTS: Record<Ecosystem, [RegExp, string][]> = {
     [/^(?:StackExchange\.Redis|Microsoft\.Extensions\.Caching\.StackExchangeRedis)/i, "redis"],
     [/^(?:RabbitMQ\.Client|MassTransit\.RabbitMQ)/i, "rabbitmq"],
     [/^Confluent\.Kafka/i, "kafka"],
-    [/^NATS\./i, "nats"],
+    [/^NATS(?:\.[\w.]+)?$/i, "nats"],
     [/^(?:MailKit|FluentEmail)/i, "smtp"],
-    [/^Stripe\.net/i, "stripe"],
+    [/^Stripe\.net$/i, "stripe"],
   ],
   java: [
     [/^postgresql$/, "postgres"],

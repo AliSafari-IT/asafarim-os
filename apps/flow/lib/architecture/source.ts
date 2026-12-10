@@ -210,7 +210,7 @@ async function fetchGitHub(
       }),
     );
     if (!isRecord(t) || !Array.isArray(t.tree)) throw new RepoFetchError("unavailable", "bad_tree");
-    tree = treeOfGitHub(t.tree, "");
+    tree = treeOfGitHub(t.tree);
     truncated = t.truncated === true;
   } catch (err) {
     // A tree over 1 MiB: walk it folder by folder instead.
@@ -251,14 +251,13 @@ async function fetchGitHub(
   };
 }
 
-function treeOfGitHub(list: unknown[], prefix: string): TreeEntry[] {
+function treeOfGitHub(list: unknown[]): TreeEntry[] {
   const out: TreeEntry[] = [];
   for (const e of list) {
     if (!isRecord(e) || typeof e.path !== "string") continue;
     const type = e.type === "tree" ? "tree" : e.type === "blob" ? "blob" : undefined;
     if (!type) continue; // submodules (commit)
-    const path = prefix ? `${prefix}/${e.path}` : e.path;
-    out.push({ path, type, ...(typeof e.size === "number" ? { size: e.size } : {}) });
+    out.push({ path: e.path, type, ...(typeof e.size === "number" ? { size: e.size } : {}) });
   }
   return out;
 }
