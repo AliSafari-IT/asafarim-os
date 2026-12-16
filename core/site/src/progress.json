@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-08",
+  "updated": "2026-12-16",
   "repo": "https://github.com/AliSafari-IT/asafarim-os",
   "apps": [
     {
@@ -55,7 +55,7 @@
       "name": "Admin",
       "group": "os",
       "tagline": "Run the OS",
-      "summary": "Installed apps and their state, roles and grants, access requests, and one audit centre for sign-ins, access decisions and admin changes.",
+      "summary": "Installed apps and their state, roles, grants and role mappings, access requests, a Users page that explains each person's access and can suspend an account, and one audit centre for sign-ins, access decisions and admin changes.",
       "surfaces": [
         {
           "kind": "Web app",
@@ -77,6 +77,22 @@
           "address": "Local development",
           "status": "in-development",
           "note": "Runs in the dev environment; not deployed."
+        }
+      ]
+    },
+    {
+      "id": "knowledge",
+      "name": "ASafariM Knowledge",
+      "group": "os",
+      "tagline": "Technical articles and courses",
+      "summary": "Write technical articles in a structured editor with autosave, Mermaid diagrams and AI writing suggestions, publish a chosen revision, and group lessons into courses. Readers browse by topic and tag, search, follow the RSS feed, like and comment.",
+      "surfaces": [
+        {
+          "kind": "Website",
+          "address": "asafarim.dev",
+          "href": "https://asafarim.dev/",
+          "status": "live",
+          "note": "Anyone can read; writing is for people an admin gave a Knowledge role."
         }
       ]
     },
@@ -437,6 +453,90 @@
       "date": "2026-11-01",
       "summary": "Pause all stops work already in flight and fails closed. The public webhook endpoint answers unknown and forged calls the same way and limits floods per source, and credentials stay bound to their settings.",
       "prs": [308, 309, 310]
+    },
+    {
+      "id": "Sign-in for products",
+      "title": "Sign-in that names the app",
+      "date": "2026-11-06",
+      "summary": "The sign-in page names the app you are signing in to, trusted apps can show their own e-mail-code sign-in while the account stays in Identity, signing out reaches every connected app, and the account page lets you copy your account ID.",
+      "prs": [316, 322, 326, 327]
+    },
+    {
+      "id": "Languages",
+      "title": "Four languages",
+      "date": "2026-11-07",
+      "summary": "asafarim.site, id.asafarim.site, Notes, Docs, Admin and Flow in English, Dutch, French and German, with one shared language selector.",
+      "prs": [328, 329, 330, 338]
+    },
+    {
+      "id": "S1",
+      "title": "Open admission",
+      "date": "2026-11-07",
+      "summary": "An app can admit eligible people on its own: they get an account without waiting for an admin, under one admission decision that every gate shares.",
+      "prs": [342, 343]
+    },
+    {
+      "id": "S2",
+      "title": "A reusable sign-in runtime",
+      "date": "2026-11-08",
+      "summary": "The OIDC and session code every app uses becomes one package, with a plain Node adapter and an Auth.js adapter, checked against fixtures recorded before the move.",
+      "prs": [345]
+    },
+    {
+      "id": "Observatory",
+      "title": "Observatory in the OS",
+      "date": "2026-11-08",
+      "summary": "Observatory is listed in every app's switcher, the top bar and the Apps section.",
+      "prs": [347]
+    },
+    {
+      "id": "Knowledge",
+      "title": "ASafariM Knowledge goes live",
+      "date": "2026-11-20",
+      "summary": "The fourth built-in app, at asafarim.dev: authors write a draft in the studio, publish a chosen revision that anyone can read, and withdraw it again. It has its own logo and joins the app switcher.",
+      "prs": [362, 365, 366, 367, 369, 371, 375, 377]
+    },
+    {
+      "id": "Knowledge editor",
+      "title": "A structured editor",
+      "date": "2026-11-22",
+      "summary": "A validated document model behind a structured editor, AI writing proposals the author accepts or rejects, Mermaid diagrams, autosave, draft preview, comparing two revisions and redirects when a slug changes.",
+      "prs": [373, 376, 381]
+    },
+    {
+      "id": "Knowledge courses",
+      "title": "Topics, search, courses and media",
+      "date": "2026-11-26",
+      "summary": "Topics, curated tags and PostgreSQL search; courses made of ordered lessons pinned to published revisions; uploaded images and videos that stay private until published; and pasted text that keeps its formatting.",
+      "prs": [382, 383, 384, 386]
+    },
+    {
+      "id": "Role mappings",
+      "title": "Role mappings",
+      "date": "2026-11-26",
+      "summary": "An admin can map one role to another, so whoever holds the first also holds the second for as long as both last. The first use: every platform admin may write in Knowledge.",
+      "prs": [385]
+    },
+    {
+      "id": "Admin users",
+      "title": "A Users page",
+      "date": "2026-11-27",
+      "summary": "The Admin console lists every person and explains why they can open what they can, and an admin can suspend or reactivate an account.",
+      "prs": [401, 402]
+    },
+    {
+      "id": "Knowledge readers",
+      "title": "Knowledge for readers",
+      "date": "2026-11-27",
+      "summary": "Bylines, a new home page, sharing, an RSS feed, tags authors set themselves, images from an https address or SVG code, a cleaner studio, and cookieless visit counts with Studio Insights for authors.",
+      "prs": [387, 389, 390, 391, 392, 393, 394, 396, 404, 405]
+    },
+    {
+      "id": "Likes and comments",
+      "title": "Likes and comments",
+      "date": "2026-11-27",
+      "summary": "Anyone, guests included, can like Knowledge articles and lessons and read their comments; writing a comment takes a signed-in account with permission to comment. Counts are rechecked every night.",
+      "prs": [397, 398, 399, 400, 403]
     }
   ],
   "screenshots": [

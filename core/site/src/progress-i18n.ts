@@ -55,8 +55,19 @@ export const PROGRESS_TEXT: Readonly<Record<Translated, ProgressText>> = {
       admin: {
         tagline: "Het OS beheren",
         summary:
-          "De geïnstalleerde apps en hun toestand, rollen en toekenningen, toegangsaanvragen, en één auditcentrum voor aanmeldingen, toegangsbeslissingen en wijzigingen door beheerders.",
+          "De geïnstalleerde apps en hun toestand, rollen, toekenningen en roltoewijzingen, toegangsaanvragen, een pagina Gebruikers die uitlegt waartoe iemand toegang heeft en een account kan blokkeren, en één auditcentrum voor aanmeldingen, toegangsbeslissingen en wijzigingen door beheerders.",
         surfaces: [{ kind: "Webapp", note: "Alleen voor beheerders, daarom hier niet gelinkt." }],
+      },
+      knowledge: {
+        tagline: "Technische artikelen en cursussen",
+        summary:
+          "Schrijf technische artikelen in een gestructureerde editor met automatisch opslaan, Mermaid-diagrammen en AI-schrijfvoorstellen, publiceer een gekozen revisie en bundel lessen tot cursussen. Lezers bladeren per onderwerp en tag, zoeken, volgen de RSS-feed, geven likes en reageren.",
+        surfaces: [
+          {
+            kind: "Website",
+            note: "Lezen kan iedereen; schrijven is voor wie van een beheerder een Knowledge-rol kreeg.",
+          },
+        ],
       },
       notes: {
         tagline: "De referentie-app",
@@ -207,8 +218,19 @@ export const PROGRESS_TEXT: Readonly<Record<Translated, ProgressText>> = {
       admin: {
         tagline: "Piloter l’OS",
         summary:
-          "Les applications installées et leur état, les rôles et attributions, les demandes d’accès, et un seul centre d’audit pour les connexions, les décisions d’accès et les modifications des administrateurs.",
+          "Les applications installées et leur état, les rôles, attributions et correspondances de rôles, les demandes d’accès, une page Utilisateurs qui explique les accès de chacun et permet de suspendre un compte, et un seul centre d’audit pour les connexions, les décisions d’accès et les modifications des administrateurs.",
         surfaces: [{ kind: "Application web", note: "Réservée aux administrateurs, donc pas de lien ici." }],
+      },
+      knowledge: {
+        tagline: "Articles techniques et cours",
+        summary:
+          "Rédigez des articles techniques dans un éditeur structuré avec enregistrement automatique, diagrammes Mermaid et suggestions de rédaction par IA, publiez une révision choisie et regroupez des leçons en cours. Les lecteurs parcourent par thème et par tag, cherchent, suivent le flux RSS, aiment et commentent.",
+        surfaces: [
+          {
+            kind: "Site web",
+            note: "Tout le monde peut lire ; écrire est réservé à qui a reçu un rôle Knowledge d’un administrateur.",
+          },
+        ],
       },
       notes: {
         tagline: "L’application de référence",
@@ -356,8 +378,19 @@ export const PROGRESS_TEXT: Readonly<Record<Translated, ProgressText>> = {
       admin: {
         tagline: "Das OS verwalten",
         summary:
-          "Die installierten Apps und ihr Zustand, Rollen und Zuweisungen, Zugangsanfragen und ein Audit-Center für Anmeldungen, Zugangsentscheidungen und Änderungen durch Administratoren.",
+          "Die installierten Apps und ihr Zustand, Rollen, Zuweisungen und Rollenzuordnungen, Zugangsanfragen, eine Benutzerseite, die erklärt, worauf jemand Zugriff hat, und ein Konto sperren kann, und ein Audit-Center für Anmeldungen, Zugangsentscheidungen und Änderungen durch Administratoren.",
         surfaces: [{ kind: "Web-App", note: "Nur für Administratoren, daher hier nicht verlinkt." }],
+      },
+      knowledge: {
+        tagline: "Technische Artikel und Kurse",
+        summary:
+          "Technische Artikel in einem strukturierten Editor schreiben, mit automatischem Speichern, Mermaid-Diagrammen und KI-Schreibvorschlägen, eine gewählte Revision veröffentlichen und Lektionen zu Kursen bündeln. Leser stöbern nach Thema und Tag, suchen, folgen dem RSS-Feed, liken und kommentieren.",
+        surfaces: [
+          {
+            kind: "Website",
+            note: "Lesen kann jeder; Schreiben ist für alle, denen ein Administrator eine Knowledge-Rolle gegeben hat.",
+          },
+        ],
       },
       notes: {
         tagline: "Die Referenz-App",
