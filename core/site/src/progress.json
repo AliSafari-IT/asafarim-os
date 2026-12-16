@@ -535,7 +535,7 @@
       "id": "Likes and comments",
       "title": "Likes and comments",
       "date": "2026-11-27",
-      "summary": "Readers can like and comment on Knowledge articles and lessons, guests included; counts are rechecked every night.",
+      "summary": "Anyone, guests included, can like Knowledge articles and lessons and read their comments; writing a comment takes a signed-in account with permission to comment. Counts are rechecked every night.",
       "prs": [397, 398, 399, 400, 403]
     }
   ],
