@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -8,6 +8,17 @@ const file = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src"
 const real = () => JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
 
 describe("the checked-in progress file", () => {
+  it("introduces every app in the repository's apps/ folder, so a new app can't ship without the home page", () => {
+    const appsDir = path.join(path.dirname(file), "..", "..", "..", "apps");
+    const ids = readdirSync(appsDir)
+      .map((dir) => path.join(appsDir, dir, "platform.app.json"))
+      .filter((manifest) => existsSync(manifest))
+      .map((manifest) => (JSON.parse(readFileSync(manifest, "utf8")) as { id: string }).id);
+    expect(ids.length).toBeGreaterThan(0);
+    const listed = parseProgress(real()).apps.map((a) => a.id);
+    expect(ids.filter((id) => !listed.includes(id))).toEqual([]);
+  });
+
   it("is valid", () => {
     const progress = parseProgress(real());
     expect(progress.shipped.length).toBeGreaterThan(0);
@@ -23,6 +34,7 @@ describe("the checked-in progress file", () => {
       "flow",
       "admin",
       "notes",
+      "knowledge",
     ]);
     const igs = progress.apps.find((a) => a.id === "igs-pharma");
     expect(igs?.surfaces.map((s) => [s.kind, s.href ?? null, s.status])).toEqual([
