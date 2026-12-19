@@ -33,7 +33,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.5",
-    "ioredis": "^6.0.0",
+    "ioredis": "^6.2.0",
     "jsdom": "27.4.0",
     "pg": "^8.23.1",
     "react": "^19.3.1",
