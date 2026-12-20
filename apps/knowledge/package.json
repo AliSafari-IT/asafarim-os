@@ -63,7 +63,7 @@
     "typescript": "^5.9.3",
     "vitest": "^5.1.2",
     "@asafarim/auth-runtime": "workspace:*",
-    "ioredis": "^6.0.0",
+    "ioredis": "^6.2.0",
     "esbuild": "0.28.2"
   }
 }
