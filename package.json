@@ -41,11 +41,11 @@
     "env:decrypt:production": "envage decrypt --all --env production"
   },
   "devDependencies": {
-    "@asafarim/envage": "^0.5.1",
+    "@asafarim/envage": "^0.5.3",
     "@nats-io/nkeys": "^2.0.3",
     "pg": "^8.23.1",
-    "prettier": "^3.10.2",
-    "turbo": "^2.11.14",
+    "prettier": "^3.10.3",
+    "turbo": "^2.11.17",
     "typescript": "^5.9.0"
   },
   "dependencies": {}

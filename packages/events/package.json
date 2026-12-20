@@ -34,7 +34,7 @@
   },
   "devDependencies": {
     "@asafarim/config": "workspace:*",
-    "@types/node": "^24.19.4",
+    "@types/node": "^24.19.5",
     "@types/pg": "^8.23.1",
     "eslint": "^9.39.5",
     "pg": "^8.23.1",

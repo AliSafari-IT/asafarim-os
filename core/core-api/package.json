@@ -28,7 +28,7 @@
   "devDependencies": {
     "@asafarim/config": "workspace:*",
     "@nats-io/jetstream": "^3.5.0",
-    "@types/node": "^24.19.4",
+    "@types/node": "^24.19.5",
     "@types/pg": "^8.23.1",
     "eslint": "^9.39.5",
     "typescript": "^5.9.3",
