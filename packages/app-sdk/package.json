@@ -40,7 +40,7 @@
     "@asafarim/auth-runtime": "workspace:*",
     "@asafarim/events": "workspace:*",
     "@asafarim/registry-protocol": "workspace:*",
-    "ioredis": "^6.0.0"
+    "ioredis": "^6.2.0"
   },
   "devDependencies": {
     "@asafarim/config": "workspace:*",
