@@ -19,7 +19,7 @@
 # key) and OS_DEPLOY_KNOWN_HOSTS (the VPS's `ssh-keyscan` line). OS_DEPLOY_PORT is optional (default 22).
 # Setup: deploy/README.md, "Automatic deploy".
 name: Deploy
- 
+
 on:
   workflow_run:
     workflows: [CI]
