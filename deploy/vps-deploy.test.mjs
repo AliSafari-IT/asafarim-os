@@ -373,6 +373,7 @@ function runDeploy(
       "deploy/vps-deploy.sh",
       "deploy/lib/env-check.sh",
       "deploy/lib/live-caddy.sh",
+      "deploy/lib/disk-space.sh",
       "deploy/compose.prod.yml",
       "sites/asafarim-os.caddy",
       "sites/asafarim-os-site.caddy",
@@ -446,6 +447,8 @@ function runDeploy(
       git: STUB("git"),
       flock: STUB("flock"),
       age: STUB("age", filled),
+      // Plenty of space; what happens without it is in disk-space.test.mjs.
+      df: "#!/usr/bin/env bash\necho 50G\n",
       docker: STUB(
         "docker",
         [

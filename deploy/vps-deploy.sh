@@ -36,6 +36,8 @@
 #                   later full deploy replaces the site-only file.
 #
 # What it does, in this order (it stops at the first failure and says why):
+#   0. check this server has enough free disk space (10 GB: DEPLOY_MIN_FREE_GB); if not, remove old asafarim-os images
+#      and build cache and check again (deploy/lib/disk-space.sh);
 #   1. fetch and `git reset --hard` to <commit>;
 #   2. decrypt core/identity/.env.production.age into .env.identity and apps/docs/.env.production.age into
 #      .env.docs, with plain `age` (mode 600);
@@ -45,7 +47,8 @@
 #   5. `docker compose pull` (tried up to 3 times, 10s apart: DEPLOY_PULL_ATTEMPTS, DEPLOY_PULL_RETRY_DELAY), then
 #      `up -d`;
 #   6. wait for identity's /readyz, os-site's, breinhap-site's and igs-site's /healthz and os-docs's /api/health;
-#   7. publish sites/asafarim-os.caddy on the shared edge (validate -> swap -> reload -> verify).
+#   7. publish sites/asafarim-os.caddy on the shared edge (validate -> swap -> reload -> verify);
+#   9. (after 8, the live Caddy) remove asafarim-os images older than the two newest of each kind, unless in use.
 # Only step 7 makes id.asafarim.site, asafarim.site and docs.asafarim.site reachable, and only if every step before
 # it passed.
 #
@@ -159,6 +162,11 @@ main() {
   # One deploy at a time.
   exec 9>"${repo_dir}/.vps-deploy.lock"
   flock -w 300 9 || fatal "another deploy holds ${repo_dir}/.vps-deploy.lock (waited 300s). Nothing changed."
+
+  # 0. Space first, before anything is written: a full disk can leave the checkout or an env file cut off.
+  # shellcheck source=deploy/lib/disk-space.sh
+  source "${repo_dir}/deploy/lib/disk-space.sh"
+  ensure_deploy_space reclaim_os_space || exit 1
 
   # 1. The exact revision: compose file, site file and encrypted env can never come from different commits.
   log "Fetching origin/main..."
@@ -576,6 +584,9 @@ main() {
   log "Publishing ${site_file} on the live Caddy (before the edge cutover)..."
   publish_live_site "${repo_dir}/${site_file}" \
     || fatal "the live Caddy did not take ${site_file} (see above). The edge has it; the live Caddy is unchanged or restored."
+
+  # 9. Each deploy brings new images, so take the old ones away again. The deploy is done: this can't fail it.
+  prune_old_os_images || true
 
   if [[ "$site_only" == true ]]; then
     log "Done. Check: curl -fsSI https://asafarim.site/ && curl -fsS https://docs.asafarim.site/api/health && curl -fsSI https://breinhap.asafarim.site/ && curl -fsSI https://igs.asafarim.site/"
