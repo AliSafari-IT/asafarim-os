@@ -10,6 +10,7 @@
 # of production. Pass three full shas to put newer builds on QA first.
 #
 # What it does, in order; any failure stops it before the hosts are published:
+#   0. checks this server has enough free disk space, freeing some if it is low (deploy/lib/disk-space.sh);
 #   1. secrets: on the first deploy only, deploy/qa/new-env.mjs writes the .env.qa.* files (mode 600, never in git);
 #   2. the mail sink's certificate: on the first deploy only, a self-signed one for qa-mailpit in .qa-certs/;
 #   3. Postgres, core-api, the Redis pair and Mailpit up; core-api's /readyz;
@@ -63,6 +64,11 @@ main() {
   export IMAGE_TAG="$identity_sha" CORE_API_IMAGE_TAG="$core_api_sha" KNOWLEDGE_IMAGE_TAG="$knowledge_sha"
   local -a compose=(docker compose -p asafarim-os-qa -f deploy/compose.qa.yml)
   local knowledge_image="ghcr.io/alisafari-it/asafarim-os:knowledge-${knowledge_sha}"
+
+  # 0. Space first, before anything is pulled or written.
+  # shellcheck source=deploy/lib/disk-space.sh
+  source "${repo_dir}/deploy/lib/disk-space.sh"
+  ensure_deploy_space reclaim_os_space_unlocked || exit 1
 
   # 1. Secrets, generated here once. The knowledge image has node; nothing else is needed on the host.
   if [[ ! -f .env.qa.postgres ]]; then

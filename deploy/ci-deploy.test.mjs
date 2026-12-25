@@ -48,6 +48,7 @@ function setup() {
   git(src, "init", "-q", "-b", "main");
   for (const [file, text] of Object.entries({
     "deploy/ci-deploy.sh": script,
+    "deploy/lib/disk-space.sh": readFileSync(path.join(root, "deploy/lib/disk-space.sh"), "utf8"),
     "deploy/redeploy.sh": '#!/usr/bin/env bash\necho "redeploy $* (HEAD $(git rev-parse HEAD))" >> "$CALLS"\n',
   })) {
     mkdirSync(path.dirname(path.join(src, file)), { recursive: true });
@@ -61,12 +62,21 @@ function setup() {
   git(dir, "clone", "-q", origin, vps);
   git(vps, "reset", "-q", "--hard", c0);
   writeFileSync(path.join(dir, "calls.log"), "");
+  // Stand-ins: a server with $FREE_GB free, and no images to remove.
+  mkdirSync(path.join(dir, "bin"));
+  writeFileSync(path.join(dir, "bin/df"), '#!/usr/bin/env bash\necho "${FREE_GB}G"\n', { mode: 0o755 });
+  writeFileSync(path.join(dir, "bin/docker"), "#!/usr/bin/env bash\n", { mode: 0o755 });
   return { dir, vps, c0, c1, calls: path.join(dir, "calls.log") };
 }
 
 /** Run as sshd runs a forced command: the request in SSH_ORIGINAL_COMMAND (unless `request` is undefined). */
 function run(env, request, args = []) {
-  const vars = { ...process.env, CALLS: env.calls };
+  const vars = {
+    ...process.env,
+    CALLS: env.calls,
+    PATH: `${path.join(env.dir, "bin")}:${process.env.PATH}`,
+    FREE_GB: env.freeGb ?? "50",
+  };
   delete vars.SSH_ORIGINAL_COMMAND;
   if (request !== undefined) vars.SSH_ORIGINAL_COMMAND = request;
   const r = spawnSync("bash", [path.join(env.vps, "deploy/ci-deploy.sh"), ...args], {
@@ -97,6 +107,18 @@ test("`deploy <sha>`: brings the checkout to that commit, then runs that commit'
     assert.equal(r.status, 0, r.output);
     assert.equal(r.head, env.c1);
     assert.deepEqual(r.calls, [`redeploy ${env.c1} (HEAD ${env.c1})`]);
+  }));
+
+test("too little disk space: stops before the fetch, and nothing runs", () =>
+  withSetup((env) => {
+    git(env.vps, "update-ref", "-d", "refs/remotes/origin/main");
+    env.freeGb = "9";
+    const r = run(env, `deploy ${env.c1}`);
+    assert.equal(r.status, 1, r.output);
+    assert.match(r.output, /only 9 GB free on this server, 10 GB needed/);
+    assert.equal(r.head, env.c0);
+    assert.deepEqual(r.calls, []);
+    assert.equal(git(env.vps, "for-each-ref", "refs/remotes/origin/main"), "", "it did not fetch");
   }));
 
 test("an older commit on main is allowed (the workflow's rollback button)", () =>

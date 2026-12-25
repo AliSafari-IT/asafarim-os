@@ -8,6 +8,7 @@
 #   restrict,command="/var/repos/asafarim-os/deploy/ci-deploy.sh" ssh-ed25519 AAAA... asafarim-os-deploy
 #
 # The only request it accepts is exactly `deploy <sha>`, a full 40-character sha on origin/main. Then it:
+#   0. checks this server has enough free disk space, freeing some if it is low (deploy/lib/disk-space.sh);
 #   1. fetches origin/main and refuses a sha that is not on it;
 #   2. brings this checkout to <sha> under the deploy lock, so the scripts of that commit run;
 #   3. hands over to `deploy/redeploy.sh <sha>`: the landing page and docs, with the newest images as of <sha> (it stops,
@@ -39,6 +40,11 @@ main() {
   for tool in git flock; do
     command -v "$tool" >/dev/null 2>&1 || fatal "'${tool}' is not installed on this host."
   done
+
+  # 0. Space first: on a full disk even the fetch and the reset below can fail half-way.
+  # shellcheck source=deploy/lib/disk-space.sh
+  source "${repo_dir}/deploy/lib/disk-space.sh"
+  ensure_deploy_space reclaim_os_space_unlocked || exit 1
 
   # 1. Only main is deployed.
   log "Fetching origin/main..."
