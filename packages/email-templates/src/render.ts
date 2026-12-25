@@ -252,7 +252,7 @@ function inlineText(line: string, values: Values, homeUrl: string | undefined): 
 /** A footer value worth printing: not empty, not a `[stand-in]`. */
 const real = (value: string | undefined): string | null => {
   const v = oneLine(value ?? "");
-  return v === "" || /\[[^\]]*\]/.test(v) ? null : v;
+  return v === "" || /\[[^[\]]*\]/.test(v) ? null : v;
 };
 
 function headingHtml(
