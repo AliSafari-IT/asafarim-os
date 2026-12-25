@@ -824,7 +824,13 @@ function Editor({
             </Field>
             <label className="et-field">
               <span className="et-label">{t.upload}</span>
-              <input className="et-file" type="file" accept="image/png,image/jpeg,image/gif" onChange={upload} />
+              <input
+                className="et-file"
+                type="file"
+                accept="image/png,image/jpeg,image/gif"
+                disabled={uploading}
+                onChange={upload}
+              />
             </label>
             {draft.look.logoMode !== "none" && (
               <Field label={`${t.logoSize}: ${draft.look.logoSize}px`} t={t}>
