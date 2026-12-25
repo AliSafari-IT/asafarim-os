@@ -158,7 +158,11 @@ export function validateEmailTemplate(
     const resolved = resolveEmailText(catalog, input.texts, locale);
     for (const variable of spec.required ?? []) {
       const inBody = resolved.body.includes(placeholder(variable));
-      const asButton = resolved.buttonText !== "" && linkVariableIn(resolved.buttonUrl, [variable]) !== null;
+      // only a link value can stand in as the button (`{{link}}`); a `{{reference}}` must be in the words
+      const asButton =
+        links.includes(variable) &&
+        resolved.buttonText !== "" &&
+        linkVariableIn(resolved.buttonUrl, [variable]) !== null;
       if (!inBody && !asButton) {
         issues.push({ path: `body.${locale}`, code: "placeholder_missing" });
         break;

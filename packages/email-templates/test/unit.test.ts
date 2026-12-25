@@ -344,14 +344,50 @@ describe("review fixes", () => {
     ).toThrow(EmailCatalogError);
   });
 
-  it("refuses a cut-off image, accepts a whole one", () => {
+  it("refuses a cut-off or header-only image, accepts a whole one", () => {
     const whole = png(32, 32);
     expect(isCompleteEmailImage(whole, "image/png")).toBe(true);
     expect(sniffEmailImage(whole.slice(0, 24))).not.toBeNull();
     expect(isCompleteEmailImage(whole.slice(0, 24), "image/png")).toBe(false);
-    expect(isCompleteEmailImage(new Uint8Array([0x47, 0x49, 0x46, 0x3b]), "image/gif")).toBe(true);
-    expect(isCompleteEmailImage(new Uint8Array([0xff, 0xd8, 0xff, 0xd9, 0]), "image/jpeg")).toBe(true);
-    expect(isCompleteEmailImage(new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0]), "image/jpeg")).toBe(false);
+    // the end marker kept, the picture data gone
+    const noData = new Uint8Array([...whole.slice(0, 33), ...whole.slice(47)]);
+    expect(isCompleteEmailImage(noData, "image/png")).toBe(false);
+    // a chunk longer than the file
+    const long = whole.slice();
+    long[36] = 0xff;
+    expect(isCompleteEmailImage(long, "image/png")).toBe(false);
+
+    const gifHead = [0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0, 0, 0];
+    const gifImage = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0x02, 0x02, 0x44, 0x01, 0x00];
+    expect(isCompleteEmailImage(new Uint8Array([...gifHead, ...gifImage, 0x3b]), "image/gif")).toBe(true);
+    expect(isCompleteEmailImage(new Uint8Array([...gifHead, 0x3b]), "image/gif")).toBe(false);
+
+    const jpeg = [0xff, 0xd8, 0xff, 0xc0, 0, 4, 0, 0, 0xff, 0xda, 0, 2, 0x12, 0x34, 0xff, 0xd9];
+    expect(isCompleteEmailImage(new Uint8Array(jpeg), "image/jpeg")).toBe(true);
+    expect(isCompleteEmailImage(new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0, 4, 0, 0, 0xff, 0xd9]), "image/jpeg")).toBe(
+      false,
+    );
+    expect(isCompleteEmailImage(new Uint8Array(jpeg.slice(0, -2)), "image/jpeg")).toBe(false);
+  });
+
+  it("counts only a link value as the button for a required value", () => {
+    const t = completeTexts(catalog, starterTexts(catalog, "sign_in_code"));
+    const issues = validateEmailTemplate(catalog, {
+      name: "Code",
+      systemKey: "sign_in_code",
+      texts: { ...t, en: { ...t.en!, body: "Hello", buttonText: "Open", buttonUrl: "{{code}}" } },
+    });
+    expect(issues).toContainEqual({ path: "body.en", code: "placeholder_missing" });
+  });
+
+  it("leaves a full preferences address without the language in front", () => {
+    const r = renderEmail({
+      ...base,
+      category: "newsletter",
+      brand: { ...brand, localePaths: true, preferencesPath: "https://prefs.example.com/x" },
+      texts: texts({ subject: "s", body: "b" }),
+    });
+    expect(r.html).toContain('href="https://prefs.example.com/x"');
   });
 
   it("drops an unsafe link target and keeps its label", () => {

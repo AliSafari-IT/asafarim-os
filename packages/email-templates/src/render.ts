@@ -287,7 +287,9 @@ export function renderEmail(input: RenderEmailInput): RenderedEmail {
   const copy = layoutCopy(locale, brand.copy);
   const marketing = needsMarketingConsent(input.category);
   const home = brand.homeUrl;
-  const localePath = (path: string) => (brand.localePaths ? `/${locale}${path === "/" ? "" : path}` : path);
+  // the app's own paths get the language in front; a full address is left as given
+  const localePath = (path: string) =>
+    brand.localePaths && path.startsWith("/") ? `/${locale}${path === "/" ? "" : path}` : path;
 
   const subject = oneLine(personalise(text.subject, values)).slice(0, EMAIL_LIMITS.subject);
   const preheader = oneLine(personalise(text.preheader, values));

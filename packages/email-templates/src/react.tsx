@@ -595,6 +595,9 @@ function Editor({
   // the mail as the reader gets it, in the open tab's language, a moment after the last keystroke
   const previewKey = draft ? JSON.stringify([draft.texts, draft.look, draft.category, tab]) : "";
   const seq = useRef(0);
+  // changes since the editor opened: a save only reads "Saved" if nothing was typed while it was on its way
+  const edits = useRef(0);
+  const [uploading, setUploading] = useState(false);
   useEffect(() => {
     if (!draft) return;
     const n = ++seq.current;
@@ -622,6 +625,7 @@ function Editor({
   const issueAt = (path: string) => issues.find((i) => i.path === path)?.code;
   const tabHasIssue = (l: string) => issues.some((i) => i.path.endsWith(`.${l}`));
   const set = (patch: Partial<Draft>) => {
+    edits.current += 1;
     setDraft({ ...draft, ...patch });
     if (status === "saved") setStatus("idle");
   };
@@ -632,6 +636,7 @@ function Editor({
   const canSwitchOff = draft.system ? draft.system.canSwitchOff : true;
 
   const save = async () => {
+    const editsAtStart = edits.current;
     setStatus("saving");
     setIssues([]);
     try {
@@ -647,7 +652,7 @@ function Editor({
         method: draft.id ? "PUT" : "POST",
         body,
       });
-      setStatus("saved");
+      setStatus(edits.current === editsAtStart ? "saved" : "idle");
       if (!draft.id) go(r.id);
       // only the new revision: words typed while the save was on its way stay in the draft
       else setDraft((d) => (d ? { ...d, rev: r.rev } : d));
@@ -678,14 +683,18 @@ function Editor({
     if (!file) return;
     const form = new FormData();
     form.set("file", file);
+    setUploading(true);
     try {
       const img = await api<EmailImageSummary>("/images", { method: "POST", body: form });
+      edits.current += 1;
       setImages((list) => [img, ...list.filter((i) => i.id !== img.id)]);
       // onto the draft as it is now, not as it was when the upload started
       setDraft((d) => (d ? { ...d, look: { ...d.look, logoMode: "custom", logoImageId: img.id } } : d));
       setStatus((st) => (st === "saved" ? "idle" : st));
     } catch {
       setStatus("failed");
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -913,7 +922,7 @@ function Editor({
           </fieldset>
 
           <div className="et-actions">
-            <button type="submit" className="et-button et-button-primary" disabled={status === "saving"}>
+            <button type="submit" className="et-button et-button-primary" disabled={status === "saving" || uploading}>
               {status === "saving" ? t.saving : t.save}
             </button>
             {draft.id && !draft.systemKey && !confirming && (

@@ -146,17 +146,49 @@ export function sniffEmailImage(bytes: Uint8Array): SniffedEmailImage | null {
 }
 
 /**
- * Whether the bytes are a whole file of that type, not only its header: a PNG ends with its `IEND`
- * chunk, a GIF with its trailer (`;`), a JPEG with its end-of-image marker. A cut-off upload would
- * show as a broken picture in every mail.
+ * Whether the bytes hold a whole picture of that type, by its structure rather than a full decode: a PNG's chunks
+ * run, length by length, from `IHDR` through at least one `IDAT` to `IEND` at the very end; a GIF has an image
+ * after its header and ends with its trailer; a JPEG reaches its scan (`SOS`) and ends with `EOI`. A cut-off or
+ * header-only upload would show as a broken picture in every mail.
  */
 export function isCompleteEmailImage(bytes: Uint8Array, contentType: EmailImageType): boolean {
   const n = bytes.length;
-  const tail = (sig: readonly number[]) => n >= sig.length && sig.every((b, i) => bytes[n - sig.length + i] === b);
-  if (contentType === "image/png") return tail([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
-  if (contentType === "image/gif") return tail([0x3b]);
-  // a JPEG may carry padding after its end marker; look for it near the end
-  for (let i = n - 2; i >= Math.max(2, n - 64); i--) if (bytes[i] === 0xff && bytes[i + 1] === 0xd9) return true;
+  const at = (i: number) => bytes[i] ?? -1;
+  if (contentType === "image/png") {
+    let i = 8;
+    let first = true;
+    let data = false;
+    while (i + 12 <= n) {
+      const length = ((at(i) << 24) >>> 0) + (at(i + 1) << 16) + (at(i + 2) << 8) + at(i + 3);
+      const type = String.fromCharCode(at(i + 4), at(i + 5), at(i + 6), at(i + 7));
+      if (first && type !== "IHDR") return false;
+      first = false;
+      const next = i + 12 + length;
+      if (next > n) return false;
+      if (type === "IDAT") data = true;
+      if (type === "IEND") return data && next === n;
+      i = next;
+    }
+    return false;
+  }
+  if (contentType === "image/gif") {
+    if (at(n - 1) !== 0x3b) return false;
+    // header 6 + screen descriptor 7, then the global colour table when its flag is set
+    const start = 13 + ((at(10) & 0x80) !== 0 ? 3 * 2 ** ((at(10) & 0x07) + 1) : 0);
+    // an image descriptor (`,` + 9 bytes), then its data, before the trailer
+    for (let k = start; k < n - 1; k++) if (at(k) === 0x2c) return k + 10 < n - 1;
+    return false;
+  }
+  // JPEG: a start-of-scan marker, then the end-of-image marker near the end (padding may follow it)
+  let scan = -1;
+  for (let k = 2; k + 1 < n; k++) {
+    if (at(k) === 0xff && at(k + 1) === 0xda) {
+      scan = k;
+      break;
+    }
+  }
+  if (scan < 0) return false;
+  for (let k = n - 2; k > scan && k >= n - 64; k--) if (at(k) === 0xff && at(k + 1) === 0xd9) return true;
   return false;
 }
 

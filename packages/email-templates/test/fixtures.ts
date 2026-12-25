@@ -45,13 +45,14 @@ export const catalog = defineEmailCatalog({
   },
 });
 
-/** A PNG with its header and its closing `IEND` chunk (the sizes come from the header). */
+/** A PNG's chunk structure: signature, `IHDR` (the sizes), one `IDAT`, `IEND` (CRCs are not read). */
 export function png(width = 32, height = 32): Uint8Array {
-  const b = new Uint8Array(45);
+  const b = new Uint8Array(8 + 25 + 14 + 12);
   b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
   new DataView(b.buffer).setUint32(16, width);
   new DataView(b.buffer).setUint32(20, height);
-  b.set([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82], 33);
+  b.set([0, 0, 0, 2, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c], 33); // IDAT, 2 bytes of data
+  b.set([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82], 47);
   return b;
 }
 
