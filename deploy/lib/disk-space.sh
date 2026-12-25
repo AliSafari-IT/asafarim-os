@@ -15,11 +15,12 @@ OS_IMAGE_REPO="ghcr.io/alisafari-it/asafarim-os"
 
 # Whole GB free where Docker keeps its data; 0 (so: no deploy) when it can't be read.
 disk_available_gb() {
-  local docker_root avail
+  local docker_root avail_kb
   docker_root="$(timeout 10 docker info -f '{{.DockerRootDir}}' 2>/dev/null)" || docker_root=""
-  [[ -d "$docker_root" ]] || docker_root=/
-  avail="$(df -BG --output=avail "$docker_root" 2>/dev/null | tail -n 1 | tr -dc '0-9')" || avail=""
-  echo "${avail:-0}"
+  [[ -d "$docker_root" ]] || { echo 0; return 0; }
+  # In KB, then rounded down: `df -BG` rounds up.
+  avail_kb="$(df -Pk "$docker_root" 2>/dev/null | awk 'NR == 2 { print $4 }')" || avail_kb=""
+  echo "$((${avail_kb:-0} / 1048576))"
 }
 
 # Keeps the two newest images of each kind (identity, docs, ...: the live one and one to roll back to) and every image

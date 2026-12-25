@@ -64,8 +64,14 @@ function setup() {
   writeFileSync(path.join(dir, "calls.log"), "");
   // Stand-ins: a server with $FREE_GB free, and no images to remove.
   mkdirSync(path.join(dir, "bin"));
-  writeFileSync(path.join(dir, "bin/df"), '#!/usr/bin/env bash\necho "${FREE_GB}G"\n', { mode: 0o755 });
-  writeFileSync(path.join(dir, "bin/docker"), "#!/usr/bin/env bash\n", { mode: 0o755 });
+  writeFileSync(
+    path.join(dir, "bin/df"),
+    '#!/usr/bin/env bash\nprintf "H\\nd 0 0 %s 0%% /\\n" "$((FREE_GB * 1048576))"\n',
+    { mode: 0o755 },
+  );
+  writeFileSync(path.join(dir, "bin/docker"), '#!/usr/bin/env bash\n[[ "$1" == info ]] && echo /\nexit 0\n', {
+    mode: 0o755,
+  });
   return { dir, vps, c0, c1, calls: path.join(dir, "calls.log") };
 }
 
@@ -76,6 +82,7 @@ function run(env, request, args = []) {
     CALLS: env.calls,
     PATH: `${path.join(env.dir, "bin")}:${process.env.PATH}`,
     FREE_GB: env.freeGb ?? "50",
+    DEPLOY_MIN_FREE_GB: "10",
   };
   delete vars.SSH_ORIGINAL_COMMAND;
   if (request !== undefined) vars.SSH_ORIGINAL_COMMAND = request;

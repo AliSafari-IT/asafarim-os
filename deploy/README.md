@@ -483,9 +483,9 @@ The **Deploy** workflow (`.github/workflows/deploy.yml`) runs `pnpm redeploy` fo
 4. It checks `https://asafarim.site/` answers. `docs.asafarim.site` only warns if it doesn't (DNS may not be set up yet).
 
 **Disk space comes first.** Every deploy (`ci-deploy.sh`, `vps-deploy.sh`, `qa-deploy.sh`) starts by checking the server
-has 10 GB free (`DEPLOY_MIN_FREE_GB` changes that). If not, it removes old `asafarim-os` images and build cache older than
-a day, and checks again; if that isn't enough it stops, and what runs now keeps running. A finished deploy also removes old
-images. The two newest images of each kind stay, and so does every image a container uses. Volumes, containers, logs and
+has 10 GB free (`DEPLOY_MIN_FREE_GB` changes that). By hand, `redeploy.sh` fetches and updates the checkout first; the check still comes before anything is pulled. If not, it removes old `asafarim-os` images and build cache older than
+a day, and checks again; if that isn't enough it stops, and what runs now keeps running. A finished production deploy (`vps-deploy.sh`) also
+removes old images. The two newest images of each kind stay, and so does every image a container uses. Volumes, containers, logs and
 other stacks' images are never touched (`deploy/lib/disk-space.sh`).
 
 It never starts identity. Once identity runs in this stack, `deploy/redeploy.sh` sees it and does the **full** deploy

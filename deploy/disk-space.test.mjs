@@ -40,13 +40,17 @@ const run = (body, env = {}) =>
   spawnSync("bash", ["-c", `set -euo pipefail\nsource "${deploy}/lib/disk-space.sh"\n${body}`], {
     cwd: dir,
     encoding: "utf8",
-    env: { ...process.env, DIR: dir, PATH: `${dir}:${process.env.PATH}`, ...env },
+    env: { ...process.env, DIR: dir, PATH: `${dir}:${process.env.PATH}`, DEPLOY_MIN_FREE_GB: "10", ...env },
   });
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "disk-space-"));
   writeFileSync(file("docker"), DOCKER, { mode: 0o755 });
-  writeFileSync(file("df"), '#!/usr/bin/env bash\nprintf "Avail\\n%sG\\n" "$(cat "$DIR/free")"\n', { mode: 0o755 });
+  writeFileSync(
+    file("df"),
+    '#!/usr/bin/env bash\nprintf "H\\nd 0 0 %s 0%% /\\n" "$(($(cat "$DIR/free") * 1048576 + 900000))"\n',
+    { mode: 0o755 },
+  );
 });
 afterEach(() => {
   const unexpected = existsSync(file("unexpected")) ? readFileSync(file("unexpected"), "utf8") : "";

@@ -448,12 +448,13 @@ function runDeploy(
       flock: STUB("flock"),
       age: STUB("age", filled),
       // Plenty of space; what happens without it is in disk-space.test.mjs.
-      df: "#!/usr/bin/env bash\necho 50G\n",
+      df: "#!/usr/bin/env bash\nprintf 'H\\nd 0 0 52428800 0%% /\\n'\n",
       docker: STUB(
         "docker",
         [
           `[[ "$1" == compose && -n "$COMPOSE_PROFILES" ]] && echo "profiles=$COMPOSE_PROFILES $*" >> "$CALLS"`,
           `case "$*" in`,
+          `  "info -f"*) echo / ;;`,
           // The first $PULL_FAILS pulls fail, as a host's containerd sometimes does for a moment.
           `  "compose "*" pull"|"compose "*" pull "*)`,
           `    n=$(( $(cat "$PULL_COUNT") + 1 )); echo "$n" > "$PULL_COUNT"`,
