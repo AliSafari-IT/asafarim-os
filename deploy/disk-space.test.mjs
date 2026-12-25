@@ -130,5 +130,8 @@ test("every deploy script checks space before it fetches, writes or pulls anythi
 
 test("the clean-up has no command that removes volumes, containers or logs", () => {
   const code = readFileSync(path.join(deploy, "lib/disk-space.sh"), "utf8").replace(/^\s*#.*$/gm, "");
-  assert.doesNotMatch(code, /docker (volume|container|system|rm|compose)\b|--volumes|--force|image prune|journalctl|\brm -/);
+  assert.doesNotMatch(
+    code,
+    /docker (volume|container|system|rm|compose)\b|--volumes|--force|image prune|journalctl|\brm -/,
+  );
 });
