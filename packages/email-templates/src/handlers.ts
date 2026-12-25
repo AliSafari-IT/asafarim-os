@@ -26,7 +26,7 @@ import {
   type SaveTemplateInput,
   type TemplateLook,
 } from "./server.ts";
-import { EMAIL_LIMITS } from "./validate.ts";
+import { EMAIL_LIMITS, trimSlashes } from "./validate.ts";
 
 export interface AdminHandlerOptions {
   /** Who is asking, or null to refuse (403). Check the app's own admin role here. */
@@ -134,7 +134,7 @@ export function createAdminHandler(
   emails: EmailTemplates,
   options: AdminHandlerOptions,
 ): (request: Request) => Promise<Response> {
-  const base = options.basePath.replace(/\/+$/, "");
+  const base = trimSlashes(options.basePath);
   return async (request) => {
     const url = new URL(request.url);
     if (!url.pathname.startsWith(base)) return fail(404, "not_found");

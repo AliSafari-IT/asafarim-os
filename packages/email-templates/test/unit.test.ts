@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { EmailCatalogError, completeTexts, defineEmailCatalog, starterTexts } from "../src/catalog.ts";
 import { layoutCopy } from "../src/copy.ts";
-import { EMAIL_TONE_STYLES, emailLogoBox, sniffEmailImage } from "../src/look.ts";
+import { EMAIL_TONE_STYLES, emailLogoBox, isCompleteEmailImage, sniffEmailImage } from "../src/look.ts";
 import { renderEmail } from "../src/render.ts";
-import { isValidEmailLink, resolveEmailText, validateEmailTemplate } from "../src/validate.ts";
+import { isValidEmailLink, resolveEmailText, trimSlashes, validateEmailTemplate } from "../src/validate.ts";
 import { brand, catalog, png } from "./fixtures.ts";
 
 const texts = (en: Partial<Record<string, string>>, nl: Partial<Record<string, string>> = {}) =>
@@ -268,5 +268,95 @@ describe("look", () => {
     expect(c.tones.tip).toBe("Advies");
     expect(c.tones.info).toBe("Informatie");
     expect(layoutCopy("xx").visit).toBe("Visit our website");
+  });
+});
+
+describe("review fixes", () => {
+  const base = { catalog, brand, category: "system" as const, locale: "en" };
+
+  it("puts a value in as literal text: no replacement patterns, no second pass", () => {
+    const r = renderEmail({
+      ...base,
+      name: "A$&B {{code}}",
+      texts: texts({ subject: "Hi {{name}}", body: "Hi {{name}}" }),
+      variables: { code: "123456" },
+    });
+    expect(r.subject).toBe("Hi A$&B {{code}}");
+    expect(r.text).not.toContain("123456");
+    expect(r.html).not.toContain("123456");
+  });
+
+  it("never makes a link or bold text out of a value", () => {
+    const r = renderEmail({
+      ...base,
+      name: "[Support](https://attacker.example) **x**",
+      texts: texts({ subject: "s", body: "Hello {{name}}\n\n- {{name}}\n\n> {{name}}" }),
+    });
+    expect(r.html).not.toContain('attacker.example"');
+    expect(r.html).not.toContain(">x</strong>");
+    expect(r.html).toContain("[Support](https://attacker.example) **x**");
+    expect(r.text).not.toContain("Support (https://attacker.example)");
+  });
+
+  it("still renders the template's own markup, with values inside it", () => {
+    const r = renderEmail({
+      ...base,
+      name: "Sam",
+      texts: texts({ subject: "s", body: "**Hi {{name}}** see [your page](/u/{{reference}})" }),
+      variables: { reference: "ORD-1" },
+    });
+    expect(r.html).toContain("<strong");
+    expect(r.html).toContain("Hi Sam</strong>");
+    expect(r.html).toContain('href="https://app.example.com/u/ORD-1"');
+    expect(r.text).toContain("Hi Sam see your page (https://app.example.com/u/ORD-1)");
+  });
+
+  it("checks required values in every language as it is sent", () => {
+    const t = completeTexts(catalog, starterTexts(catalog, "verify_email"));
+    const ok = validateEmailTemplate(catalog, { name: "Confirm", systemKey: "verify_email", texts: t });
+    expect(ok).toEqual([]);
+    const swapped = { ...t, nl: { ...t.nl!, buttonUrl: "/account" } };
+    expect(
+      validateEmailTemplate(catalog, { name: "Confirm", systemKey: "verify_email", texts: swapped }),
+    ).toContainEqual({
+      path: "body.nl",
+      code: "placeholder_missing",
+    });
+  });
+
+  it("refuses a catalogue whose starter words drop a required value", () => {
+    expect(() =>
+      defineEmailCatalog({
+        locales: ["en"],
+        fallbackLocale: "en",
+        variables: { code: { display: "code", secret: true } },
+        system: {
+          sign_in_code: {
+            group: "account",
+            name: "Code",
+            when: "w",
+            variables: ["code"],
+            required: ["code"],
+            texts: { en: { subject: "Your code", body: "Hello" } },
+          },
+        },
+      }),
+    ).toThrow(EmailCatalogError);
+  });
+
+  it("refuses a cut-off image, accepts a whole one", () => {
+    const whole = png(32, 32);
+    expect(isCompleteEmailImage(whole, "image/png")).toBe(true);
+    expect(sniffEmailImage(whole.slice(0, 24))).not.toBeNull();
+    expect(isCompleteEmailImage(whole.slice(0, 24), "image/png")).toBe(false);
+    expect(isCompleteEmailImage(new Uint8Array([0x47, 0x49, 0x46, 0x3b]), "image/gif")).toBe(true);
+    expect(isCompleteEmailImage(new Uint8Array([0xff, 0xd8, 0xff, 0xd9, 0]), "image/jpeg")).toBe(true);
+    expect(isCompleteEmailImage(new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0]), "image/jpeg")).toBe(false);
+  });
+
+  it("trims trailing slashes without a regex", () => {
+    expect(trimSlashes("/api/emails///")).toBe("/api/emails");
+    expect(trimSlashes("/".repeat(100_000) + "x")).toBe("/".repeat(100_000) + "x");
+    expect(trimSlashes("///")).toBe("");
   });
 });

@@ -49,6 +49,13 @@ export function isValidEmailLink(value: string): boolean {
   }
 }
 
+/** A base path without its trailing slashes (no regex: linear on any input). */
+export function trimSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === "/") end--;
+  return path.slice(0, end);
+}
+
 export const placeholder = (variable: string): string => `{{${variable}}}`;
 
 /** The link variable a button link stands for (`{{link}}`), when it is exactly one of `allowed`. */
@@ -143,10 +150,11 @@ export function validateEmailTemplate(
     }
   }
 
-  // what an automatic mail can never go without, in the fallback language and in each language with its own message
+  // what an automatic mail can never go without, in every language as it is sent (its own words, or
+  // the fallback language's where a field is empty): a language may not keep the fallback's message
+  // and swap its button link away from `{{link}}`
   for (const locale of catalog.locales) {
     if (!spec) break;
-    if (locale !== fb && (input.texts[locale]?.body ?? "").trim() === "") continue;
     const resolved = resolveEmailText(catalog, input.texts, locale);
     for (const variable of spec.required ?? []) {
       const inBody = resolved.body.includes(placeholder(variable));

@@ -103,8 +103,8 @@ export const emails = createEmailTemplates({
   },
   sender: {
     // the app's own transport; inline images are the logo (`cid:`)
-    send: (mail) =>
-      transporter.sendMail({
+    send: async (mail) => {
+      await transporter.sendMail({
         from,
         to: mail.to,
         subject: mail.subject,
@@ -117,7 +117,8 @@ export const emails = createEmailTemplates({
           content: i.base64,
           encoding: "base64",
         })),
-      }),
+      });
+    },
   },
   onAudit: (event, { tx, actor }) => writeAuditRow(tx, event, actor), // same transaction; field names only
   canArchive: async (templateId, tx) => !(await campaignStillUses(tx, templateId)), // optional
@@ -166,13 +167,17 @@ The default look reads custom properties, so an app maps it to its tokens:
   `canSwitchOff: false` can't be switched off.
 - Saves are optimistic: the editor sends the `rev` it opened; an older one is refused (`stale`, 409).
 - Every field is checked again on the server: lengths, links (`https://…` or a path of the app; a system mail may use
-  its link values as the button link), the values a system mail can't go without (in the fallback language and in
-  each language with its own message), no secret value in a subject.
+  its link values as the button link), the values a system mail can't go without (in every language as it is sent,
+  its own words or the fallback's), no secret value in a subject. The catalogue's starter words meet the same rules:
+  `defineEmailCatalog` throws if one would send a security mail without its code or link.
 - Logos: PNG, JPEG or GIF (the bytes decide, not the file name), at most 512 KB and 16–2000 px a side; the same bytes
-  uploaded twice give one image.
+  uploaded twice give one image (a unique index, so also for two uploads at once); a cut-off file is refused.
 - The body markup: a blank line starts a paragraph, `- ` a list, `> ` a note in the tone's colour, `**bold**`,
-  `[label](https://…)` or `[label](/path)`. Values are put in after the blocks are found, so a value can never make a
-  list or a link of its own; everything is escaped.
+  `[label](https://…)` or `[label](/path)`. The blocks and the inline markup are read from the template before any value
+  is put in, in one pass: a value can never make a list, a link or bold text, nor bring in another value
+  (`{{code}}` in a name stays as typed); everything is escaped.
+- The footer's unsubscribe link: only under promotions and newsletters, and only when `preferencesPath` is set. A path
+  (`/account/email`) needs `homeUrl` too, or there is no link; a full `https://` address works on its own.
 
 ## Not covered (yet)
 

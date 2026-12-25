@@ -14,6 +14,7 @@
  *   });
  */
 import type { EmailTone } from "./look.ts";
+import { validateEmailTemplate } from "./validate.ts";
 
 /** The words of one language. Every field is plain text; the body has a tiny markup (see `renderEmail`). */
 export interface EmailLocaleText {
@@ -158,7 +159,7 @@ export function defineEmailCatalog<K extends string, V extends string = never>(
   }
   const systemKeys = Object.keys(system) as K[];
 
-  return Object.freeze({
+  const catalog: EmailCatalog<K, V> = Object.freeze({
     locales: Object.freeze(locales),
     fallbackLocale: input.fallbackLocale,
     variables: Object.freeze(variables),
@@ -166,6 +167,22 @@ export function defineEmailCatalog<K extends string, V extends string = never>(
     systemKeys: Object.freeze(systemKeys),
     isSystemKey: (value: string): value is K => (systemKeys as readonly string[]).includes(value),
   });
+  // the starter words are sent until someone saves the template: they meet the same rules as a save
+  // (a security mail without its code or link would otherwise go out)
+  for (const key of systemKeys) {
+    const spec = system[key];
+    const issues = validateEmailTemplate(catalog, {
+      name: spec.name,
+      texts: completeTexts(catalog, spec.texts),
+      systemKey: key,
+    });
+    if (issues.length > 0) {
+      throw new EmailCatalogError(
+        `${key}: starter words break the rules (${issues.map((i) => `${i.path} ${i.code}`).join(", ")})`,
+      );
+    }
+  }
+  return catalog;
 }
 
 /** Every locale of the catalogue present, each field "" when not given. */

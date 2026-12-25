@@ -144,6 +144,24 @@ describe.skipIf(!ADMIN)("email templates (PostgreSQL)", () => {
     });
   });
 
+  it("saves a change of category between written ones", async () => {
+    const { id, rev } = await newTemplate();
+    await emails.save({ ...(await emails.get(id)), category: "newsletter", expectedRev: rev }, actor);
+    expect((await emails.get(id)).category).toBe("newsletter");
+  });
+
+  it("keeps one image for the same bytes uploaded at once, and refuses a cut-off file", async () => {
+    const bytes = png(40, 40);
+    const [a, b] = await Promise.all([
+      emails.uploadImage({ data: bytes, filename: "a.png" }, actor),
+      emails.uploadImage({ data: bytes, filename: "b.png" }, actor),
+    ]);
+    expect(a.id).toBe(b.id);
+    await expect(emails.uploadImage({ data: bytes.slice(0, 24), filename: "c.png" }, actor)).rejects.toMatchObject({
+      code: "image_invalid",
+    });
+  });
+
   it("archives a written template unless it is in use; never a system one", async () => {
     const { id } = await newTemplate();
     inUse = true;

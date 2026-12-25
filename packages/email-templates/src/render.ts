@@ -109,11 +109,16 @@ export const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (
 
 const oneLine = (value: string): string => value.replace(/[\r\n]+/g, " ").trim();
 
-/** Puts the values in, and tidies a greeting left without a name (`Hi ,` → `Hi,`). */
+/**
+ * Puts the values in, in ONE pass over the template: a value is inserted as literal text, never read as
+ * a placeholder (`{{code}}` in a name stays `{{code}}`) or a replacement pattern (`$&`). Then tidies a
+ * greeting left without a name (`Hi ,` → `Hi,`); both steps are linear in the length.
+ */
 function personalise(value: string, values: Readonly<Record<string, string>>): string {
-  let out = value;
-  for (const [variable, v] of Object.entries(values)) out = out.replaceAll(placeholder(variable), v);
-  return out.replace(/ +([,!.?])/g, "$1").replace(/ {2,}/g, " ");
+  const out = value.replace(/\{\{([a-z][a-z0-9_]{0,63})\}\}/g, (match, variable: string) =>
+    Object.hasOwn(values, variable) ? (values[variable] ?? "") : match,
+  );
+  return out.replace(/ {2,}/g, " ").replace(/ ([,!.?])/g, "$1");
 }
 
 /** A link the app made (a reset link, a tracking page): http(s), no spaces or markup. */
@@ -174,28 +179,74 @@ function blocks(body: string, codeVariables: readonly string[]): Block[] {
   return out;
 }
 
-/** Inline markup to HTML: escaped first, then `**bold**` and `[label](link)`. */
-function inlineHtml(line: string, homeUrl: string | undefined, c: EmailColors): string {
-  let html = escapeHtml(line);
-  html = html.replace(/\*\*(.+?)\*\*/g, `<strong style="color:${c.ink};">$1</strong>`);
-  html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, target: string) => {
-    // the target was escaped with the rest: undo it for the check, escape it again for the attribute
-    const href = resolveLink(target.replaceAll("&amp;", "&"), homeUrl);
-    return href
-      ? `<a href="${escapeHtml(href)}" style="color:${c.primary};text-decoration:underline;">${label}</a>`
-      : label;
-  });
-  return html;
+type Inline =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "link"; readonly label: string; readonly target: string }
+  | { readonly kind: "bold"; readonly parts: readonly Inline[] };
+
+/** `[label](target)`; the label holds no bracket, so a run of `[` is scanned once (linear). */
+const LINK = /\[([^[\]]+)\]\(([^()\s]+)\)/g;
+
+function parseLinks(line: string): Inline[] {
+  const out: Inline[] = [];
+  let at = 0;
+  for (const m of line.matchAll(LINK)) {
+    if (m.index > at) out.push({ kind: "text", text: line.slice(at, m.index) });
+    out.push({ kind: "link", label: m[1] ?? "", target: m[2] ?? "" });
+    at = m.index + m[0].length;
+  }
+  if (at < line.length) out.push({ kind: "text", text: line.slice(at) });
+  return out;
+}
+
+/**
+ * The markup of a TEMPLATE line (`**bold**`, `[label](link)`), found before any value is put in: a
+ * value (a name like `[Support](https://…)`) can never become a link or bold text of its own.
+ */
+function parseInline(line: string): Inline[] {
+  const out: Inline[] = [];
+  let at = 0;
+  for (const m of line.matchAll(/\*\*(.+?)\*\*/g)) {
+    if (m.index > at) out.push(...parseLinks(line.slice(at, m.index)));
+    out.push({ kind: "bold", parts: parseLinks(m[1] ?? "") });
+    at = m.index + m[0].length;
+  }
+  if (at < line.length) out.push(...parseLinks(line.slice(at)));
+  return out;
+}
+
+type Values = Readonly<Record<string, string>>;
+
+/** Inline markup to HTML; every value escaped as plain text. */
+function inlineHtml(line: string, values: Values, homeUrl: string | undefined, c: EmailColors): string {
+  const html = (parts: readonly Inline[]): string =>
+    parts
+      .map((part) => {
+        if (part.kind === "text") return escapeHtml(personalise(part.text, values));
+        if (part.kind === "bold") return `<strong style="color:${c.ink};">${html(part.parts)}</strong>`;
+        const label = escapeHtml(personalise(part.label, values));
+        const href = resolveLink(personalise(part.target, values), homeUrl);
+        return href
+          ? `<a href="${escapeHtml(href)}" style="color:${c.primary};text-decoration:underline;">${label}</a>`
+          : label;
+      })
+      .join("");
+  return html(parseInline(line));
 }
 
 /** Inline markup to plain text: `**x**` → `x`, `[label](link)` → `label (link)`. */
-function inlineText(line: string, homeUrl: string | undefined): string {
-  return line
-    .replace(/\*\*(.+?)\*\*/g, "$1")
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, target: string) => {
-      const href = resolveLink(target, homeUrl);
-      return href ? `${label} (${href})` : label;
-    });
+function inlineText(line: string, values: Values, homeUrl: string | undefined): string {
+  const text = (parts: readonly Inline[]): string =>
+    parts
+      .map((part) => {
+        if (part.kind === "text") return personalise(part.text, values);
+        if (part.kind === "bold") return text(part.parts);
+        const label = personalise(part.label, values);
+        const href = resolveLink(personalise(part.target, values), homeUrl);
+        return href ? `${label} (${href})` : label;
+      })
+      .join("");
+  return text(parseInline(line));
 }
 
 /** A footer value worth printing: not empty, not a `[stand-in]`. */
@@ -241,13 +292,8 @@ export function renderEmail(input: RenderEmailInput): RenderedEmail {
   const subject = oneLine(personalise(text.subject, values)).slice(0, EMAIL_LIMITS.subject);
   const preheader = oneLine(personalise(text.preheader, values));
   const heading = oneLine(personalise(text.heading, values));
-  // the blocks are found first, so a value can never make a list or a code line of its own
-  const body = blocks(text.body, codeVariables).map((block): Block => {
-    if (block.kind === "p") return { kind: "p", lines: block.lines.map((l) => personalise(l, values)) };
-    if (block.kind === "ul") return { kind: "ul", items: block.items.map((i) => personalise(i, values)) };
-    if (block.kind === "note") return { kind: "note", lines: block.lines.map((l) => personalise(l, values)) };
-    return block;
-  });
+  // the blocks and the inline markup are found in the template, before any value is put in
+  const body = blocks(text.body, codeVariables);
   const look = input.look ?? DEFAULT_EMAIL_LOOK;
   const tone = look.tone === "none" ? null : EMAIL_TONE_STYLES[look.tone];
   const toneLabel = look.tone === "none" ? "" : copy.tones[look.tone];
@@ -282,9 +328,9 @@ export function renderEmail(input: RenderEmailInput): RenderedEmail {
   const textLines: string[] = [];
   if (heading) textLines.push(heading, "");
   for (const block of body) {
-    if (block.kind === "p") textLines.push(block.lines.map((l) => inlineText(l, home)).join("\n"), "");
-    else if (block.kind === "ul") textLines.push(...block.items.map((i) => `• ${inlineText(i, home)}`), "");
-    else if (block.kind === "note") textLines.push(...block.lines.map((l) => `| ${inlineText(l, home)}`), "");
+    if (block.kind === "p") textLines.push(block.lines.map((l) => inlineText(l, values, home)).join("\n"), "");
+    else if (block.kind === "ul") textLines.push(...block.items.map((i) => `• ${inlineText(i, values, home)}`), "");
+    else if (block.kind === "note") textLines.push(...block.lines.map((l) => `| ${inlineText(l, values, home)}`), "");
     else textLines.push(`    ${values[block.variable] ?? ""}`, "");
   }
   if (button) textLines.push(`${button.label}: ${button.href}`, "");
@@ -305,14 +351,14 @@ export function renderEmail(input: RenderEmailInput): RenderedEmail {
       block.kind === "code"
         ? `<p style="margin:4px 0 20px;"><span style="display:inline-block;padding:12px 20px;border-radius:12px;background:${c.surface};border:1px solid ${c.line};font-family:'Courier New',Courier,monospace;font-size:30px;font-weight:bold;letter-spacing:8px;color:${c.primary};">${escapeHtml(values[block.variable] ?? "")}</span></p>`
         : block.kind === "p"
-          ? para(block.lines.map((l) => inlineHtml(l, home, c)).join("<br>"))
+          ? para(block.lines.map((l) => inlineHtml(l, values, home, c)).join("<br>"))
           : block.kind === "note"
-            ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:4px 0 20px;"><tr><td bgcolor="${note.soft}" style="background:${note.soft};border-left:4px solid ${note.color};border-radius:8px;padding:14px 16px;font-size:16px;line-height:1.6;color:${c.ink};">${block.lines.map((l) => inlineHtml(l, home, c)).join("<br>")}</td></tr></table>`
+            ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:4px 0 20px;"><tr><td bgcolor="${note.soft}" style="background:${note.soft};border-left:4px solid ${note.color};border-radius:8px;padding:14px 16px;font-size:16px;line-height:1.6;color:${c.ink};">${block.lines.map((l) => inlineHtml(l, values, home, c)).join("<br>")}</td></tr></table>`
             : [
                 '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:0 0 16px;">',
                 ...block.items.map(
                   (item) =>
-                    `<tr><td valign="top" width="28" style="padding:4px 0;"><span style="display:inline-block;width:20px;height:20px;line-height:20px;border-radius:10px;background:${c.primary};color:${c.onPrimary};font-size:12px;font-weight:bold;text-align:center;">&#10003;</span></td><td style="padding:4px 0 4px 8px;font-size:16px;line-height:1.5;color:${c.ink};">${inlineHtml(item, home, c)}</td></tr>`,
+                    `<tr><td valign="top" width="28" style="padding:4px 0;"><span style="display:inline-block;width:20px;height:20px;line-height:20px;border-radius:10px;background:${c.primary};color:${c.onPrimary};font-size:12px;font-weight:bold;text-align:center;">&#10003;</span></td><td style="padding:4px 0 4px 8px;font-size:16px;line-height:1.5;color:${c.ink};">${inlineHtml(item, values, home, c)}</td></tr>`,
                 ),
                 "</table>",
               ].join(""),

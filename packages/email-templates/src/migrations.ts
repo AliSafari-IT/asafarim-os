@@ -35,7 +35,8 @@ CREATE TABLE ${t("email_tpl_images")} (
   created_by_id   text,
   created_at   timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX email_tpl_images_sha256 ON ${t("email_tpl_images")} (sha256) WHERE NOT archived;
+-- the same bytes once in the list; again after the earlier copy was archived
+CREATE UNIQUE INDEX email_tpl_images_sha256 ON ${t("email_tpl_images")} (sha256) WHERE NOT archived;
 
 -- One row per template. A system template (category 'system') is one of the app's automatic mails, by its key; any
 -- other is written in the admin area.

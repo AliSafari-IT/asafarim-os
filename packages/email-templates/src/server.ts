@@ -31,6 +31,7 @@ import {
   cleanEmailImageName,
   clampEmailLogoSize,
   isEmailLogoMode,
+  isCompleteEmailImage,
   isEmailTone,
   sniffEmailImage,
 } from "./look.ts";
@@ -485,6 +486,7 @@ export function createEmailTemplates<K extends string>(config: EmailTemplatesCon
           if (before.rev !== input.expectedRev) throw new EmailTemplatesError("stale", [], before.rev);
           const beforeTexts = await textsOf(tx, before);
           const beforeLook = lookOf(before);
+          if (before.category !== input.category) changed.push("category");
           if (before.name !== name) changed.push("name");
           if (before.enabled !== input.enabled) changed.push("enabled");
           if (look && beforeLook.tone !== look.tone) changed.push("tone");
@@ -500,7 +502,7 @@ export function createEmailTemplates<K extends string>(config: EmailTemplatesCon
             if (EMAIL_TEXT_FIELDS.some((f) => beforeTexts[l]?.[f] !== texts[l]?.[f])) changed.push(`texts.${l}`);
           }
           const { rows } = await tx.query<{ rev: number }>(
-            `UPDATE ${T.templates} SET name = $2, enabled = $3,
+            `UPDATE ${T.templates} SET name = $2, enabled = $3, category = $11,
                tone = COALESCE($4, tone), logo_mode = COALESCE($5, logo_mode),
                logo_image_id = CASE WHEN $5::text IS NULL THEN logo_image_id ELSE $6::uuid END,
                logo_size = COALESCE($7, logo_size),
@@ -517,6 +519,7 @@ export function createEmailTemplates<K extends string>(config: EmailTemplatesCon
               actor.type,
               actor.id,
               at,
+              input.category,
             ],
           );
           id = before.id;
@@ -590,7 +593,9 @@ export function createEmailTemplates<K extends string>(config: EmailTemplatesCon
         throw new EmailTemplatesError("image_invalid", [{ path: "file", code: "too_long" }]);
       }
       const sniffed = sniffEmailImage(input.data);
-      if (!sniffed) throw new EmailTemplatesError("image_invalid", [{ path: "file", code: "not_allowed" }]);
+      if (!sniffed || !isCompleteEmailImage(input.data, sniffed.contentType)) {
+        throw new EmailTemplatesError("image_invalid", [{ path: "file", code: "not_allowed" }]);
+      }
       const { contentType, width, height } = sniffed;
       const side = (n: number) => n >= EMAIL_IMAGE_LIMITS.minSide && n <= EMAIL_IMAGE_LIMITS.maxSide;
       if (!side(width) || !side(height)) {
@@ -599,33 +604,36 @@ export function createEmailTemplates<K extends string>(config: EmailTemplatesCon
       const sha256 = createHash("sha256").update(input.data).digest("hex");
       const filename = cleanEmailImageName(input.filename, contentType);
       return inTransaction(db, async (tx) => {
-        // the same bytes again: the image already in the list
-        const same = await tx.query<{ id: string; filename: string; created_at: Date }>(
-          `SELECT id, filename, created_at FROM ${T.images} WHERE sha256 = $1 AND NOT archived LIMIT 1`,
-          [sha256],
+        // the same bytes again: the image already in the list (a unique index settles two uploads at once)
+        const inserted = await tx.query<{ id: string; filename: string; created_at: Date }>(
+          `INSERT INTO ${T.images}
+             (filename, content_type, byte_size, width, height, sha256, data, created_by_type, created_by_id, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           ON CONFLICT (sha256) WHERE NOT archived DO NOTHING
+           RETURNING id, filename, created_at`,
+          [
+            filename,
+            contentType,
+            size,
+            width,
+            height,
+            sha256,
+            Buffer.from(input.data.buffer, input.data.byteOffset, size),
+            actor.type,
+            actor.id,
+            now(),
+          ],
         );
-        const found = same.rows[0];
-        const saved =
-          found ??
-          (
-            await tx.query<{ id: string; filename: string; created_at: Date }>(
-              `INSERT INTO ${T.images}
-                 (filename, content_type, byte_size, width, height, sha256, data, created_by_type, created_by_id, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, filename, created_at`,
-              [
-                filename,
-                contentType,
-                size,
-                width,
-                height,
-                sha256,
-                Buffer.from(input.data.buffer, input.data.byteOffset, size),
-                actor.type,
-                actor.id,
-                now(),
-              ],
-            )
-          ).rows[0]!;
+        const found = inserted.rows[0]
+          ? undefined
+          : (
+              await tx.query<{ id: string; filename: string; created_at: Date }>(
+                `SELECT id, filename, created_at FROM ${T.images} WHERE sha256 = $1 AND NOT archived`,
+                [sha256],
+              )
+            ).rows[0];
+        const saved = inserted.rows[0] ?? found;
+        if (!saved) throw new Error("email-templates: image neither inserted nor found");
         if (!found) {
           await config.onAudit?.(
             { action: "image.upload", imageId: saved.id, data: { contentType, byteSize: size, width, height, sha256 } },

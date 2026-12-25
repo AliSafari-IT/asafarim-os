@@ -145,6 +145,21 @@ export function sniffEmailImage(bytes: Uint8Array): SniffedEmailImage | null {
   return null;
 }
 
+/**
+ * Whether the bytes are a whole file of that type, not only its header: a PNG ends with its `IEND`
+ * chunk, a GIF with its trailer (`;`), a JPEG with its end-of-image marker. A cut-off upload would
+ * show as a broken picture in every mail.
+ */
+export function isCompleteEmailImage(bytes: Uint8Array, contentType: EmailImageType): boolean {
+  const n = bytes.length;
+  const tail = (sig: readonly number[]) => n >= sig.length && sig.every((b, i) => bytes[n - sig.length + i] === b);
+  if (contentType === "image/png") return tail([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+  if (contentType === "image/gif") return tail([0x3b]);
+  // a JPEG may carry padding after its end marker; look for it near the end
+  for (let i = n - 2; i >= Math.max(2, n - 64); i--) if (bytes[i] === 0xff && bytes[i + 1] === 0xd9) return true;
+  return false;
+}
+
 /** A file name fit to show staff and to name the attachment: no path, no markup, short. */
 export function cleanEmailImageName(name: string, contentType: EmailImageType): string {
   const base = (name.split(/[\\/]/).pop() ?? "")

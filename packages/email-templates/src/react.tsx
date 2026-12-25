@@ -15,7 +15,7 @@ import type { EmailLocaleText } from "./catalog.ts";
 import type { CatalogInfo } from "./handlers.ts";
 import type { RenderedEmail } from "./render.ts";
 import type { EmailImageSummary, TemplateLook, TemplateSummary, TemplateView } from "./server.ts";
-import type { EmailIssue } from "./validate.ts";
+import { type EmailIssue, trimSlashes } from "./validate.ts";
 
 export type UiLocale = "en" | "nl" | "fr" | "de";
 
@@ -331,7 +331,7 @@ class ApiError extends Error {
 function useApi(apiBase: string) {
   return useCallback(
     async <R,>(path: string, init?: RequestInit): Promise<R> => {
-      const res = await fetch(`${apiBase.replace(/\/+$/, "")}${path}`, {
+      const res = await fetch(`${trimSlashes(apiBase)}${path}`, {
         credentials: "same-origin",
         ...init,
         headers: init?.body && !(init.body instanceof FormData) ? { "content-type": "application/json" } : undefined,
@@ -416,7 +416,15 @@ function List({
   const [archived, setArchived] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => {
-    api<TemplateSummary[]>(`/templates${archived ? "?archived=1" : ""}`).then(setItems, () => setError(true));
+    // only the answer for the filter now shown counts: a slower one for the old filter is dropped
+    let current = true;
+    api<TemplateSummary[]>(`/templates${archived ? "?archived=1" : ""}`).then(
+      (list) => current && setItems(list),
+      () => current && setError(true),
+    );
+    return () => {
+      current = false;
+    };
   }, [api, archived]);
 
   const groups = useMemo(() => {
@@ -641,7 +649,8 @@ function Editor({
       });
       setStatus("saved");
       if (!draft.id) go(r.id);
-      else setDraft({ ...draft, rev: r.rev });
+      // only the new revision: words typed while the save was on its way stay in the draft
+      else setDraft((d) => (d ? { ...d, rev: r.rev } : d));
     } catch (err) {
       if (err instanceof ApiError && err.code === "invalid") {
         setIssues(err.issues);
@@ -672,7 +681,9 @@ function Editor({
     try {
       const img = await api<EmailImageSummary>("/images", { method: "POST", body: form });
       setImages((list) => [img, ...list.filter((i) => i.id !== img.id)]);
-      setLook({ logoMode: "custom", logoImageId: img.id });
+      // onto the draft as it is now, not as it was when the upload started
+      setDraft((d) => (d ? { ...d, look: { ...d.look, logoMode: "custom", logoImageId: img.id } } : d));
+      setStatus((st) => (st === "saved" ? "idle" : st));
     } catch {
       setStatus("failed");
     }
@@ -717,7 +728,7 @@ function Editor({
           )}
           {status === "saved" && <p className="et-alert et-alert-ok">{t.saved}</p>}
 
-          <fieldset className="et-fieldset">
+          <fieldset className="et-fieldset" disabled={status === "saving" && !draft.id}>
             <legend className="et-legend">{t.about}</legend>
             <Field label={t.name} issue={issueAt("name")} t={t}>
               <input
@@ -766,7 +777,7 @@ function Editor({
             </div>
           </fieldset>
 
-          <fieldset className="et-fieldset">
+          <fieldset className="et-fieldset" disabled={status === "saving" && !draft.id}>
             <legend className="et-legend">{t.look}</legend>
             <Field label={t.tone} t={t}>
               <select
@@ -822,13 +833,13 @@ function Editor({
               <img
                 className="et-logo-thumb"
                 alt=""
-                src={`${apiBase.replace(/\/+$/, "")}/images/${draft.look.logoImageId}`}
+                src={`${trimSlashes(apiBase)}/images/${draft.look.logoImageId}`}
                 height={draft.look.logoSize}
               />
             )}
           </fieldset>
 
-          <fieldset className="et-fieldset">
+          <fieldset className="et-fieldset" disabled={status === "saving" && !draft.id}>
             <legend className="et-legend">{t.words}</legend>
             <div role="tablist" className="et-tabs">
               {catalog.locales.map((l) => (
