@@ -185,7 +185,7 @@ type Inline =
   | { readonly kind: "bold"; readonly parts: readonly Inline[] };
 
 /** `[label](target)`; the label holds no bracket, so a run of `[` is scanned once (linear). */
-const LINK = /\[([^[\]]+)\]\(([^()\s]+)\)/g;
+const LINK = /\[([^[\]]+)\]\(([^)\s]+)\)/g;
 
 function parseLinks(line: string): Inline[] {
   const out: Inline[] = [];

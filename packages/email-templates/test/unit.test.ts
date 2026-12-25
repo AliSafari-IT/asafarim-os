@@ -354,6 +354,12 @@ describe("review fixes", () => {
     expect(isCompleteEmailImage(new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0]), "image/jpeg")).toBe(false);
   });
 
+  it("drops an unsafe link target and keeps its label", () => {
+    const r = renderEmail({ ...base, texts: texts({ subject: "s", body: "[bad](javascript:alert(1))" }) });
+    expect(r.html).not.toContain("javascript:");
+    expect(r.html).toContain("bad)");
+  });
+
   it("trims trailing slashes without a regex", () => {
     expect(trimSlashes("/api/emails///")).toBe("/api/emails");
     expect(trimSlashes("/".repeat(100_000) + "x")).toBe("/".repeat(100_000) + "x");
