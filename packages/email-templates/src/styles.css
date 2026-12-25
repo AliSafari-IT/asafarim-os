@@ -1,0 +1,295 @@
+/*
+ * @asafarim/email-templates/styles.css: an optional default look for the admin screens. Every value comes from a
+ * custom property, so an app maps them to its own tokens: .et-root { --et-primary: var(--color-primary); }
+ */
+.et-root {
+  --et-bg: Canvas;
+  --et-text: CanvasText;
+  --et-muted: color-mix(in srgb, CanvasText 60%, Canvas);
+  --et-border: color-mix(in srgb, CanvasText 18%, Canvas);
+  --et-primary: #0f4c6e;
+  --et-on-primary: #fff;
+  --et-danger: #b42318;
+  --et-ok: #1d7a45;
+  --et-radius: 10px;
+  color: var(--et-text);
+  display: grid;
+  gap: 1.5rem;
+}
+.et-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.et-title {
+  margin: 0;
+  font-size: 1.6rem;
+}
+.et-subtitle {
+  margin: 0 0 0.5rem;
+  font-size: 1.15rem;
+}
+.et-group-title {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--et-muted);
+}
+.et-muted {
+  color: var(--et-muted);
+}
+.et-small {
+  font-size: 0.85rem;
+}
+.et-section {
+  display: grid;
+  gap: 0.5rem;
+}
+.et-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.et-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--et-border);
+  border-radius: var(--et-radius);
+}
+.et-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.65rem 0.9rem;
+}
+.et-row + .et-row {
+  border-top: 1px solid var(--et-border);
+}
+.et-row-link {
+  display: grid;
+  gap: 0.1rem;
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+}
+.et-row-link:hover .et-row-name,
+.et-row-link:focus-visible .et-row-name {
+  text-decoration: underline;
+}
+.et-row-name {
+  font-weight: 600;
+}
+.et-row-subject {
+  color: var(--et-muted);
+  font-size: 0.9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.et-row-meta {
+  display: flex;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+.et-badge {
+  font-size: 0.75rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--et-border);
+}
+.et-badge-on {
+  color: var(--et-ok);
+  border-color: currentColor;
+}
+.et-badge-off,
+.et-badge-muted {
+  color: var(--et-muted);
+}
+.et-button {
+  font: inherit;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--et-border);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.et-button-primary {
+  background: var(--et-primary);
+  border-color: var(--et-primary);
+  color: var(--et-on-primary);
+}
+.et-button-danger {
+  color: var(--et-danger);
+  border-color: currentColor;
+}
+.et-button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.et-back {
+  color: var(--et-primary);
+  width: 100%;
+}
+.et-editor {
+  display: grid;
+  gap: 1rem;
+}
+.et-editor-grid {
+  display: grid;
+  gap: 1.5rem;
+}
+@media (min-width: 1200px) {
+  .et-editor-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 38rem);
+    align-items: start;
+  }
+}
+.et-form {
+  display: grid;
+  gap: 1rem;
+}
+.et-fieldset {
+  display: grid;
+  gap: 0.9rem;
+  border: 1px solid var(--et-border);
+  border-radius: var(--et-radius);
+  padding: 1rem;
+  margin: 0;
+}
+.et-legend {
+  font-weight: 700;
+  padding: 0 0.3rem;
+}
+.et-field {
+  display: grid;
+  gap: 0.3rem;
+}
+.et-label {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.et-hint {
+  font-size: 0.85rem;
+  color: var(--et-muted);
+}
+.et-issue {
+  font-size: 0.85rem;
+  color: var(--et-danger);
+}
+.et-field-invalid .et-input {
+  border-color: var(--et-danger);
+}
+.et-input {
+  font: inherit;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--et-border);
+  border-radius: 8px;
+  background: var(--et-bg);
+  color: inherit;
+  width: 100%;
+  box-sizing: border-box;
+}
+.et-textarea {
+  resize: vertical;
+  font-family: ui-monospace, monospace;
+  font-size: 0.9rem;
+}
+.et-row-fields {
+  display: grid;
+  gap: 0.9rem;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+}
+.et-check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.et-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  list-style: none;
+  margin: 0.3rem 0 0;
+  padding: 0;
+}
+.et-chip {
+  border: 1px solid var(--et-border);
+  border-radius: 6px;
+  padding: 0.1rem 0.4rem;
+  font-size: 0.85rem;
+}
+.et-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--et-border);
+}
+.et-tab {
+  font: inherit;
+  border: 0;
+  background: none;
+  color: inherit;
+  padding: 0.5rem 0.8rem;
+  border-bottom: 3px solid transparent;
+  cursor: pointer;
+}
+.et-tab-active {
+  border-bottom-color: var(--et-primary);
+  font-weight: 600;
+}
+.et-tab-invalid {
+  color: var(--et-danger);
+}
+.et-tabpanel {
+  display: grid;
+  gap: 0.9rem;
+}
+.et-actions {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.et-confirm {
+  border: 1px solid var(--et-danger);
+  border-radius: var(--et-radius);
+  padding: 0.8rem 1rem;
+}
+.et-alert {
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid currentColor;
+}
+.et-alert-error {
+  color: var(--et-danger);
+}
+.et-alert-ok {
+  color: var(--et-ok);
+}
+.et-preview {
+  display: grid;
+  gap: 0.5rem;
+  position: sticky;
+  top: 1rem;
+}
+.et-preview-subject {
+  margin: 0;
+}
+.et-preview-frame {
+  width: 100%;
+  height: 760px;
+  border: 1px solid var(--et-border);
+  border-radius: var(--et-radius);
+  background: #fff;
+}
+.et-logo-thumb {
+  justify-self: start;
+  border-radius: 6px;
+}
