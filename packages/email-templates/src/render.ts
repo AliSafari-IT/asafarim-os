@@ -22,6 +22,8 @@ export interface EmailColors {
   readonly onPrimary: string;
   /** The light tint of a `> ` note in a mail without a tone. */
   readonly primarySoft: string;
+  /** The word at the right of the band (`EmailBrand.bandLabel`). */
+  readonly bandLabel: string;
 }
 
 export const DEFAULT_EMAIL_COLORS: EmailColors = {
@@ -33,6 +35,7 @@ export const DEFAULT_EMAIL_COLORS: EmailColors = {
   line: "#dde5ec",
   onPrimary: "#ffffff",
   primarySoft: "#eaf2f7",
+  bandLabel: "#cfe0ec",
 };
 
 /** The app's details for the footer; a `[stand-in]` value is left out. */
@@ -332,7 +335,7 @@ export function renderEmail(input: RenderEmailInput): RenderedEmail {
     ? `<td align="right" valign="middle" width="${logoBox.width}" style="width:${logoBox.width}px;padding-left:16px;"><img src="${escapeHtml(logoSrc)}" width="${logoBox.width}" height="${logoBox.height}" alt="${escapeHtml(appName)}" style="display:block;width:${logoBox.width}px;height:${logoBox.height}px;border:0;outline:none;text-decoration:none;border-radius:${Math.round(logoBox.height / 4)}px;"></td>`
     : look.logoMode === "none" || bandLabel === ""
       ? ""
-      : `<td align="right" style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:${c.onPrimary};opacity:0.8;">${escapeHtml(bandLabel)}</td>`;
+      : `<td align="right" style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:${c.bandLabel};">${escapeHtml(bandLabel)}</td>`;
 
   const html = [
     "<!doctype html>",
