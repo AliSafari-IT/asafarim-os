@@ -29,7 +29,7 @@
     "@nats-io/jetstream": "^3.5.0",
     "@nats-io/nats-core": "^3.5.0",
     "@nats-io/transport-node": "^3.5.0",
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.5",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
