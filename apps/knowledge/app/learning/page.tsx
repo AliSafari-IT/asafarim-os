@@ -63,7 +63,10 @@ export default async function LearningPage({ searchParams }: { searchParams: Pro
             Assessments
           </Link>
         </div>
-        <p className="muted">Only you can see this page.</p>
+        <p className="muted">
+          Only you can see this page. Your public username and rankings are in <Link href="/account">your account</Link>
+          .
+        </p>
         <Notices error={one(sp.error)} done={one(sp.done)} />
         <div className="learner-top">
           <ContinuePanel d={d} next={nextCourses(paths, d)[0] ?? null} />

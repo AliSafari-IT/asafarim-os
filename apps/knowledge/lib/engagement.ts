@@ -16,6 +16,7 @@
  * ENGAGEMENT_SALT is required: without it the routes answer 503 and the pages show no like or comment UI.
  */
 import "server-only";
+import { createHash } from "node:crypto";
 import {
   createEngagementHandlers,
   createEngagementService,
@@ -29,6 +30,7 @@ import { db } from "./db";
 import { applyCountChange, isPublicArticle, resolveLessonArticle } from "./engagement-rollups";
 import { publishCommentCreated } from "./events";
 import { engagementSalt } from "./engagement-config";
+import { cleanDisplayName } from "./authors";
 import { describeAccess, gate } from "./gate";
 import { PERMISSIONS } from "./policy";
 
@@ -44,7 +46,8 @@ async function sessionUser(): Promise<SessionUser | null> {
   const access = await describeAccess(id);
   return {
     id,
-    name: session.user?.name || "Reader",
+    // Shown beside the comment: an address is never a name.
+    name: cleanDisplayName(session.user?.name) ?? "Reader",
     avatarUrl: session.user?.image ?? null,
     canModerate: access.permissions.includes(PERMISSIONS.commentModerate),
   };
@@ -57,7 +60,11 @@ export async function commentViewer(): Promise<{ id: string; canComment: boolean
   if (!id) return null;
   const access = await describeAccess(id);
   return {
-    id,
+    // Only a marker for this browser's own bookkeeping (whose guest likes were moved): not the account's id.
+    id: createHash("sha256")
+      .update(`${engagementSalt() ?? ""}:viewer:${id}`)
+      .digest("base64url")
+      .slice(0, 16),
     canComment: access.state === "active" && access.permissions.includes(PERMISSIONS.commentWrite),
     canModerate: access.permissions.includes(PERMISSIONS.commentModerate),
   };

@@ -159,7 +159,7 @@ function CommentItem({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const mine = viewer?.id === comment.userId;
+  const mine = viewer !== null && comment.mine;
   const canDelete = mine || viewer?.canModerate === true;
   const role = comment.author.role ? (ROLE_LABEL[comment.author.role] ?? comment.author.role) : null;
   const edited = comment.updatedAt !== comment.createdAt;

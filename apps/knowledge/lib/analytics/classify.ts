@@ -141,6 +141,7 @@ export const viewKey = {
   search: "search",
   article: (slug: string) => `article:${slug}`,
   topic: (slug: string) => `topic:${slug}`,
+  rankings: (slug: string) => `rankings:${slug}`,
   course: (slug: string) => `course:${slug}`,
   /** Views of a course's lessons, by course, not by lesson: how much a course is read, without one row per lesson. */
   lesson: (courseSlug: string) => `lesson:${courseSlug}`,

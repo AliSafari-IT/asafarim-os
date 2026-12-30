@@ -3962,3 +3962,87 @@ main.landing {
   border-color: var(--line);
   color: var(--ink);
 }
+
+/* Rankings (#519): one table, a thin bar for each score with the number beside it. */
+.course-tabs {
+  margin: 0 0 16px;
+}
+.ranking {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+}
+.ranking th,
+.ranking td {
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-weight: 400;
+}
+.ranking thead th {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.ranking tbody th {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ranking th .chip {
+  margin-left: 8px;
+}
+.ranking-rank {
+  width: 4rem;
+  font-variant-numeric: tabular-nums;
+}
+.ranking tr > :last-child {
+  width: 40%;
+  padding-right: 0;
+}
+.ranking .is-me {
+  background: var(--accent-soft);
+}
+.ranking th.ranking-gap {
+  width: auto;
+  padding-top: 16px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.ranking-score {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.ranking-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 0 4px 4px 0;
+  background: var(--card-2);
+}
+.ranking-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: var(--accent);
+}
+.ranking-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  margin: 12px 0 16px;
+  padding: 12px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+}
+.ranking-preview dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.ranking-preview dd {
+  margin: 0;
+  font-weight: 700;
+}
+#username-help {
+  flex-basis: 100%;
+}

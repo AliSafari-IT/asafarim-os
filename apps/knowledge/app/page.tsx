@@ -17,6 +17,7 @@ import {
   RevisitList,
 } from "@/components/Learning";
 import { PathCard } from "@/components/Paths";
+import { TopLearners } from "@/components/Ranking";
 import { RssLink } from "@/components/RssLink";
 import { SearchForm } from "@/components/SearchForm";
 import { TopBar } from "@/components/TopBar";
@@ -30,6 +31,7 @@ import { encouragement } from "@/lib/learning-core";
 import { one, type SearchParams } from "@/lib/params";
 import { listPaths, type LearningPath } from "@/lib/paths";
 import { nextCourses, relatedArticles, type Recommendation } from "@/lib/recommend";
+import { firstBoard, type Board } from "@/lib/rankings";
 import { signupLinkEnabled } from "@/lib/signup";
 
 export const dynamic = "force-dynamic";
@@ -38,6 +40,8 @@ interface HomeData {
   latest: PublishedArticle[];
   catalog: CatalogCourse[];
   paths: LearningPath[];
+  /** The first ranking somebody takes part in, the learner's own courses first. */
+  top: { course: CatalogCourse; board: Board } | null;
   mine: { dashboard: Dashboard; recommended: Recommendation[] } | null;
 }
 
@@ -46,10 +50,14 @@ async function load(subject: string | undefined): Promise<HomeData | null> {
     const pool = await db();
     const [latest, catalog] = await Promise.all([listPublished(pool, { limit: 4 }), publishedCatalog(pool)]);
     const paths = await listPaths(pool, catalog);
-    if (!subject) return { latest: latest.items, catalog, paths, mine: null };
+    const suggested = [...new Set([...paths.flatMap((p) => p.courses), ...catalog])];
+    if (!subject)
+      return { latest: latest.items, catalog, paths, top: await firstBoard(pool, suggested, null), mine: null };
     const dashboard = await getDashboard(pool, subject, catalog);
     const recommended = [...nextCourses(paths, dashboard), ...(await relatedArticles(pool, dashboard.completedItems))];
-    return { latest: latest.items, catalog, paths, mine: { dashboard, recommended } };
+    const own = dashboard.courses.flatMap((c) => catalog.find((x) => x.slug === c.slug) ?? []);
+    const top = await firstBoard(pool, [...new Set([...own, ...suggested])], subject);
+    return { latest: latest.items, catalog, paths, top, mine: { dashboard, recommended } };
   } catch {
     return null;
   }
@@ -95,7 +103,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
   );
 }
 
-function GuestHome({ catalog, paths }: HomeData) {
+function GuestHome({ catalog, paths, top }: HomeData) {
   const featured = paths.find((p) => p.level === "beginner") ?? paths.find((p) => p.kind === "guided");
   const others = paths.filter((p) => p !== featured);
   return (
@@ -128,6 +136,7 @@ function GuestHome({ catalog, paths }: HomeData) {
           <CourseChoice courses={catalog} />
         </section>
       ) : null}
+      {top ? <TopLearners {...top} /> : null}
       <section className="card join-panel" data-testid="join">
         <div>
           <h2>Keep your place on every device</h2>
@@ -163,7 +172,7 @@ function CourseChoice({ courses }: { courses: CatalogCourse[] }) {
   );
 }
 
-function LearnerHome({ catalog, paths, mine }: HomeData & { mine: NonNullable<HomeData["mine"]> }) {
+function LearnerHome({ catalog, paths, top, mine }: HomeData & { mine: NonNullable<HomeData["mine"]> }) {
   const { dashboard: d, recommended } = mine;
   const current = d.courses.find((c) => c.next);
   const started = d.courses.length > 0;
@@ -227,6 +236,7 @@ function LearnerHome({ catalog, paths, mine }: HomeData & { mine: NonNullable<Ho
               </section>
             ) : null}
           </div>
+          {top ? <TopLearners {...top} /> : null}
           {recommended.length ? (
             <section className="home-section" aria-labelledby="recommended-heading">
               <div className="section-head">

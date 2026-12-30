@@ -760,8 +760,8 @@ export async function startAttempt(
     }));
     const id = randomUUID();
     await c.query(
-      `INSERT INTO assessment_attempts (id, course_id, subject, started_at, deadline, questions, total, pass_percent)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      `INSERT INTO assessment_attempts (id, course_id, subject, started_at, deadline, questions, total, pass_percent, edition)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, knowledge_assessment_edition($2))`,
       [
         id,
         course.id,
