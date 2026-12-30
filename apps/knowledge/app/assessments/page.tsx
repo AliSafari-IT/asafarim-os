@@ -40,6 +40,9 @@ export default async function AssessmentsPage() {
       <TopBar next="/assessments" />
       <main className="wide assessments-home">
         <header className="studio-head">
+          <p className="back-link">
+            <Link href={subject ? "/learning" : "/courses"}>← {subject ? "My learning" : "Courses"}</Link>
+          </p>
           <p className="eyebrow">Assessments</p>
           <h1>Test what you&apos;ve learned</h1>
           <p className="muted">

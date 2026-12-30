@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { canCreateCourse, canManageTaxonomy, seesAllCourses, type Actor } from "@/lib/policy";
 
-export type StudioSection = "articles" | "media" | "courses" | "assessments" | "taxonomy" | "insights";
+export type StudioSection = "articles" | "media" | "courses" | "paths" | "assessments" | "taxonomy" | "insights";
 
 export function StudioTabs({ actor, current }: { actor: Actor; current: StudioSection }) {
   const courses = canCreateCourse(actor) || seesAllCourses(actor);
@@ -13,6 +13,13 @@ export function StudioTabs({ actor, current }: { actor: Actor; current: StudioSe
     { key: "articles", href: "/studio", label: "Articles", testid: "articles-link", show: true },
     { key: "media", href: "/studio/media", label: "Media", testid: "media-link", show: true },
     { key: "courses", href: "/studio/courses", label: "Courses", testid: "courses-link", show: courses },
+    {
+      key: "paths",
+      href: "/studio/paths",
+      label: "Learning paths",
+      testid: "paths-link",
+      show: seesAllCourses(actor),
+    },
     {
       key: "assessments",
       href: "/studio/assessments",

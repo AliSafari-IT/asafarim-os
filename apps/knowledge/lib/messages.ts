@@ -94,6 +94,16 @@ export const ERRORS: Record<string, string> = {
   assessment_no_lessons: "The course has no lessons with text to write questions from. Add lessons first.",
   assessment_unauthenticated: "Sign in to take the assessment.",
   assessment_unavailable: "Assessments are unavailable right now. Try again in a moment.",
+  // Learning (#519)
+  learning_unauthenticated: "Sign in to keep your progress.",
+  learning_unavailable: "Your progress can't be saved right now. Try again in a moment.",
+  learning_goal: "Choose a goal of 1 to 20 lessons a week, or leave it empty for none.",
+  path_forbidden: "Only someone who manages every course can edit learning paths.",
+  path_not_found: "That learning path doesn't exist any more.",
+  path_invalid: "A path needs a title, an address, an outcome, a level and at most 8 courses.",
+  path_slug_taken: "Another path already uses that address.",
+  path_unknown_course: "One of those courses doesn't exist any more.",
+  path_no_courses: "Add at least one course before publishing the path.",
   // Courses (#358): the course actions redirect with course_<error>.
   course_forbidden: "You don't have permission to create courses.",
   course_not_found: "That course doesn't exist, or it isn't yours.",
@@ -154,6 +164,12 @@ export const ERRORS: Record<string, string> = {
 };
 
 export const DONE: Record<string, string> = {
+  lesson_completed: "Lesson completed. On to the next one.",
+  last_lesson: "Lesson completed. That was the last one in the course.",
+  lesson_reopened: "This lesson is no longer marked complete.",
+  goal_saved: "Your weekly goal is saved.",
+  path_saved: "Learning path saved.",
+  path_deleted: "Learning path deleted.",
   media_deleted: "The file was deleted.",
   created: "Draft created.",
   saved: "Draft saved as a new revision.",

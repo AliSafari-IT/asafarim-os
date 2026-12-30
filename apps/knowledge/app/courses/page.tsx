@@ -3,6 +3,9 @@ import { viewKey } from "@/lib/analytics/classify";
 import { recordPageView } from "@/lib/analytics/server";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PathList } from "@/components/Paths";
+import { getDashboard, publishedCatalog } from "@/lib/learning";
+import { listPaths } from "@/lib/paths";
 import { Pager } from "@/components/Pager";
 import { TopBar } from "@/components/TopBar";
 import { auth } from "@/lib/auth";
@@ -24,21 +27,36 @@ export default async function CoursesPage({ searchParams }: Props) {
   await recordPageView(viewKey.courses);
   // Authors get a way in from here; the studio checks the permission again, so this only decides what to show.
   const subject = (await auth())?.user?.id;
+  const catalog = after ? [] : await publishedCatalog(await db());
+  const paths = await listPaths(await db(), catalog);
+  const mine = subject && paths.length ? (await getDashboard(await db(), subject, catalog)).courses : [];
   const access = subject ? await describeAccess(subject) : null;
   const canCreate =
     !!subject && access?.state === "active" && canCreateCourse({ subject, permissions: access.permissions });
   return (
     <>
       <TopBar next="/courses" />
-      <main>
+      <main className="wide">
         <div className="page-head">
           <h1>Courses</h1>
+          <Link href="/assessments" className="button-link secondary-link" data-testid="assessments-nav">
+            Assessments
+          </Link>
           {canCreate ? (
             <Link href="/studio/courses" className="button-link" data-testid="new-course-link">
               New course
             </Link>
           ) : null}
         </div>
+        {paths.length ? (
+          <section aria-labelledby="paths-heading">
+            <h2 id="paths-heading" className="section-title">
+              Learning paths
+            </h2>
+            <PathList paths={paths} mine={mine} />
+            <h2 className="section-title">All courses</h2>
+          </section>
+        ) : null}
         {courses.length === 0 && !after ? (
           <p className="muted" data-testid="no-courses">
             No courses have been published yet.

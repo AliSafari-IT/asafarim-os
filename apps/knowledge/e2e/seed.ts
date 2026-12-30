@@ -16,6 +16,7 @@ import { COVER_SVG } from "./cover";
 import { NO_IMAGE } from "../lib/assessment-core";
 import { changeBank, saveQuestion, updateSettings } from "../lib/assessments";
 import { createCourse, editCourse, getPublishedCourse, publishCourse, type CourseEdit } from "../lib/courses";
+import { savePath } from "../lib/paths";
 import { parseDoc } from "../lib/doc";
 import { classify, createTag } from "../lib/taxonomy";
 import { migrate } from "../lib/migrations";
@@ -102,6 +103,25 @@ export default async function seed() {
       rev = ok(await editCourse(pool, author, { id: course.id, expectedRevisionId: rev, edit })).revisionId;
     }
     ok(await publishCourse(pool, author, { id: course.id, revisionId: rev, publication: 0 }));
+
+    ok(
+      await savePath(
+        pool,
+        { ...author, permissions: [...author.permissions, "knowledge.courses.manage.any"] },
+        {
+          id: null,
+          slug: "web-apps",
+          title: "Web apps, from the basics",
+          outcome: "Plan, build and ship a small web app.",
+          prerequisites: "",
+          level: "beginner",
+          kind: "guided",
+          position: 0,
+          published: true,
+          courseIds: [course.id],
+        },
+      ),
+    );
 
     // The course assessment: four approved questions, three asked per attempt (assessment.spec.ts).
     const lessons = (await getPublishedCourse(pool, "ship-a-web-app"))!.modules.flatMap((m) => m.lessons);

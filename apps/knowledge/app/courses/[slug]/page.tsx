@@ -11,19 +11,23 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CourseOutline, ModuleCards, courseShape } from "@/components/CourseOutline";
-import { CourseCallToAction, CourseProgressProvider, ProgressMeter } from "@/components/CourseProgress";
+import { CourseCallToAction, CourseProgressProvider, MilestoneNote, ProgressMeter } from "@/components/CourseProgress";
+import { Notices } from "@/components/Notices";
 import { CourseStats } from "@/components/StudyStats";
 import { TopBar } from "@/components/TopBar";
 import { assessmentTeaser } from "@/lib/assessments";
 import { coverSrc, getPublishedCards } from "@/lib/courses";
+import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { engagementEnabled } from "@/lib/engagement";
 import { courseCounts } from "@/lib/engagement-rollups";
+import { getCardMarks, getCourseProgress } from "@/lib/learning";
+import { one, type SearchParams } from "@/lib/params";
 import { isSlug } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
-type Props = { params: Promise<{ slug: string }> };
+type Props = { params: Promise<{ slug: string }>; searchParams: Promise<SearchParams> };
 
 async function load(slug: string) {
   return isSlug(slug) ? getPublishedCards(await db(), slug) : null;
@@ -40,14 +44,22 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
-export default async function CoursePage({ params }: Props) {
+export default async function CoursePage({ params, searchParams }: Props) {
   const { slug } = await params;
+  const sp = await searchParams;
   const found = await load(slug);
   if (!found) notFound();
   const { course, cards } = found;
   await recordPageView(viewKey.course(slug));
   const lessons = course.modules.reduce((n, m) => n + m.lessons.length, 0);
   const counts = engagementEnabled() ? await courseCounts(await db(), course) : undefined;
+  const subject = (await auth())?.user?.id;
+  const mine = subject
+    ? await Promise.all([
+        getCourseProgress(await db(), subject, course.id),
+        getCardMarks(await db(), subject, course.id),
+      ])
+    : null;
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const cover = coverSrc(course.cover);
   const assessment = await assessmentTeaser(await db(), slug);
@@ -58,7 +70,13 @@ export default async function CoursePage({ params }: Props) {
         <p className="back-link">
           <Link href="/courses">← All courses</Link>
         </p>
-        <CourseProgressProvider courseId={course.id} slug={slug} course={courseShape(course)}>
+        <Notices error={one(sp.error)} done={one(sp.done)} />
+        <CourseProgressProvider
+          courseId={course.id}
+          slug={slug}
+          course={courseShape(course)}
+          account={mine?.[0] ?? null}
+        >
           <header className={cover ? "course-hero has-cover" : "course-hero"}>
             <div className="course-hero-text">
               <p className="eyebrow">Course</p>
@@ -118,8 +136,9 @@ export default async function CoursePage({ params }: Props) {
           {lessons > 0 ? (
             <>
               <section className="course-progress-row" aria-label="Your progress">
-                <CourseStats courseId={course.id} cardIds={cards.map((k) => k.cardId)} />
+                <CourseStats courseId={course.id} cardIds={cards.map((k) => k.cardId)} marks={mine?.[1] ?? null} />
                 <ProgressMeter />
+                <MilestoneNote />
               </section>
 
               <section className="course-contents" aria-labelledby="modules-heading">

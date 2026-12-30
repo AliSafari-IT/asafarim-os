@@ -87,8 +87,8 @@ test("a guest likes a lesson, sees it counted on the course, and is asked to sig
   await page.goto("/courses/ship-a-web-app");
   await expect(page.getByTestId("course-engagement")).toContainText("♥ 1");
 
-  // The homepage article sees the lesson like. Undo there, then revisit the lesson.
-  await page.goto("/");
+  // The library's article sees the lesson like. Undo there, then revisit the lesson.
+  await page.goto("/library");
   await page.getByRole("link", { name: "Plan the app", exact: true }).click();
   await expect(like).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("comments-empty")).toBeVisible();
