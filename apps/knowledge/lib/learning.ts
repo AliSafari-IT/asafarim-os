@@ -25,6 +25,7 @@ import {
   type Achievement,
   type Bar,
 } from "./learning-core";
+import { inATopTen } from "./rankings";
 import { streakOf } from "./study-cards";
 
 type Pool = Pick<pg.Pool, "query">;
@@ -403,7 +404,7 @@ export async function getDashboard(
 ): Promise<Dashboard> {
   const settings = await getSettings(pool, subject);
   const today = dayIn(now, settings.timeZone);
-  const [progress, days, due, attempts, projects, open] = await Promise.all([
+  const [progress, days, due, attempts, projects, open, topTen] = await Promise.all([
     pool.query<{ course_id: string; lesson_id: string; completed_at: Date | null }>(
       `SELECT course_id, lesson_id, completed_at FROM lesson_progress WHERE subject = $1
        ORDER BY last_opened_at DESC, lesson_id`,
@@ -436,6 +437,7 @@ export async function getDashboard(
        WHERE p.published AND p.kind = 'project'`,
     ),
     listAvailableAssessments(pool),
+    inATopTen(pool, subject),
   ]);
 
   const dueBySlug = new Map(due.rows.map((r) => [r.slug, r.n]));
@@ -540,6 +542,7 @@ export async function getDashboard(
       longestStreak: longestStreak(days),
       bestScore: valid.length ? Math.max(...valid) : null,
       coursesMastered: mastered.length,
+      topTen,
       projectsMastered: mastered.filter((id) => projectIds.has(id)).length,
     }),
     completedItems,

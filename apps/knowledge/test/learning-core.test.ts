@@ -91,7 +91,14 @@ describe("where to go on, and what is said about it", () => {
 });
 
 it("earns milestones from facts only", () => {
-  const none = { lessonsCompleted: 0, longestStreak: 0, bestScore: null, coursesMastered: 0, projectsMastered: 0 };
+  const none = {
+    lessonsCompleted: 0,
+    longestStreak: 0,
+    bestScore: null,
+    coursesMastered: 0,
+    projectsMastered: 0,
+    topTen: false,
+  };
   expect(achievements(none).some((a) => a.earned)).toBe(false);
   const some = achievements({ ...none, lessonsCompleted: 9, bestScore: 90, longestStreak: 7 });
   expect(some.filter((a) => a.earned).map((a) => a.key)).toEqual(["first-step", "consistent", "high-achiever"]);

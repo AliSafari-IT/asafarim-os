@@ -96,6 +96,14 @@ Every action's outcome pops up as a toast from the shared `@asafarim/notify` pac
 - **Paths** (`learning_paths`, `learning_path_courses`): a path shows only its courses that are public now, and disappears when none is. Migration 19 creates the tables and seeds three paths when the courses they name are published (`lib/path-seed.ts`). Reading time is estimated from the lessons' text.
 - **Rolling back** to an older version is safe without undoing migration 19: it only adds tables the old code never reads.
 
+## Usernames and rankings (#519)
+
+- **Usernames** (`learner_profiles`, `lib/profile.ts`, set at `/account`) are optional and chosen by the learner: 3 to 24 letters, digits or underscores, unique whatever the case. They are never suggested or derived from an e-mail address, a name or an account id.
+- **Course rankings** (`/courses/:slug/rankings`, `lib/rankings.ts`) show learners who chose a username **and** joined that ranking (`board_optins`, off by default, with a preview first). Everyone else is left out inside the query, before ranking and counting, so there is no gap, count or anonymous row. Removing the username withdraws every consent; with `app-auth`, a disabled or deleted account is out at once. Pages are never cached. A query returns only rank, username, score and "this is you".
+- **What counts:** the best score of an attempt submitted in time on the same _edition_ of the assessment. The edition (`knowledge_assessment_edition`, stored on each attempt) is a fingerprint of the questions that can be asked now and how many are. Changing the questions, or withdrawing a lesson that has questions, starts the ranking again; changing the pass mark doesn't. Attempts from before migration 20 count only when nothing changed since they started.
+- **Account ids** no longer leave the server with comments: the engagement routes answer `mine` instead of `userId`, and an address stored as a name shows as "Anonymous".
+- **Rolling back** past migration 20 is safe: older code ignores the new tables and column. Attempts made meanwhile have no edition and stay out of rankings.
+
 ## Run and test
 
 ```bash

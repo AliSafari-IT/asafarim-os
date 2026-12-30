@@ -9,6 +9,7 @@ export function pageLabel(key: string): string {
     const kind = key.slice(0, colon);
     const rest = key.slice(colon + 1);
     if (kind === "topic") return `Topic: ${rest}`;
+    if (kind === "rankings") return `Rankings: ${rest}`;
     if (kind === "path") return `Learning path: ${rest}`;
     if (kind === "course") return `Course: ${rest}`;
     if (kind === "lesson") return `Lessons of ${rest}`;

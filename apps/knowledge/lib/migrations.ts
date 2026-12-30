@@ -737,6 +737,50 @@ CREATE TABLE learning_path_courses (
 );`,
     after: seedLearningPaths,
   },
+  {
+    version: 20,
+    name: "public usernames, opt-in per course ranking, and which edition of an assessment an attempt answered",
+    sql: `
+-- The name a learner chose to be shown under in rankings: never made for them, never derived from an email address or
+-- an account. No row = no public name, and then the person is in no ranking, count or chart at all.
+CREATE TABLE learner_profiles (
+  subject    text PRIMARY KEY CHECK (length(subject) BETWEEN 1 AND 255),
+  username   text NOT NULL CHECK (username ~ '^[A-Za-z0-9_]{3,24}$'),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX learner_profiles_username ON learner_profiles (lower(username));
+
+-- Consent to one course's public ranking. Off by default: only the learner's own click adds a row. It hangs on the
+-- profile, so removing the username withdraws every consent with it.
+CREATE TABLE board_optins (
+  course_id  text NOT NULL REFERENCES courses (id),
+  subject    text NOT NULL REFERENCES learner_profiles (subject) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (course_id, subject)
+);
+
+-- What makes two scores comparable: a fingerprint of the questions that can be asked now and how many are. (The
+-- assessment's version is a lock for the studio's forms and moves on every save, so it can't be used for this.)
+CREATE FUNCTION knowledge_assessment_edition(course text) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT md5(a.questions_per_attempt::text || ':' || coalesce((
+    SELECT string_agg(md5(jsonb_build_array(q.id, q.kind, q.prompt, q.options, q.image_url, q.image_svg, q.image_asset_id)::text),
+                      ',' ORDER BY q.id COLLATE "C")
+    FROM assessment_questions q
+    WHERE q.course_id = a.course_id AND q.status = 'active'
+      AND (q.lesson_id IS NULL OR EXISTS (
+        SELECT 1 FROM courses c JOIN course_lessons l ON l.revision_id = c.published_revision_id
+          JOIN content_items i ON i.id = l.item_id AND i.published_revision_id IS NOT NULL
+        WHERE c.id = a.course_id AND l.lesson_id = q.lesson_id))
+  ), ''))
+  FROM assessments a WHERE a.course_id = course
+$$;
+
+-- NULL = an attempt from before this column whose edition isn't known: it keeps its result and is in no ranking.
+ALTER TABLE assessment_attempts ADD COLUMN edition text;
+UPDATE assessment_attempts t SET edition = knowledge_assessment_edition(t.course_id)
+  FROM assessments a WHERE a.course_id = t.course_id AND t.started_at >= a.updated_at;`,
+  },
 ];
 
 /** Apply every migration not yet recorded, in one transaction under the advisory lock. Returns the versions applied. */

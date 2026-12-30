@@ -12,6 +12,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CourseOutline, ModuleCards, courseShape } from "@/components/CourseOutline";
 import { CourseCallToAction, CourseProgressProvider, MilestoneNote, ProgressMeter } from "@/components/CourseProgress";
+import { CourseTabs } from "@/components/CourseTabs";
 import { Notices } from "@/components/Notices";
 import { CourseStats } from "@/components/StudyStats";
 import { TopBar } from "@/components/TopBar";
@@ -70,6 +71,7 @@ export default async function CoursePage({ params, searchParams }: Props) {
         <p className="back-link">
           <Link href="/courses">← All courses</Link>
         </p>
+        {assessment ? <CourseTabs slug={slug} current="course" /> : null}
         <Notices error={one(sp.error)} done={one(sp.done)} />
         <CourseProgressProvider
           courseId={course.id}

@@ -130,6 +130,8 @@ export interface AchievementFacts {
   coursesMastered: number;
   /** Of those, courses that a published project path contains. */
   projectsMastered: number;
+  /** In the first ten ranks of a course ranking they joined, now. */
+  topTen: boolean;
 }
 
 export interface Achievement {
@@ -173,6 +175,7 @@ export function achievements(f: AchievementFacts): Achievement[] {
       f.projectsMastered,
       1,
     ),
+    counted("top", "🏆", "Top Learner", "Be in the top ten of a course ranking you joined", f.topTen ? 1 : 0, 1),
   ];
 }
 

@@ -44,7 +44,7 @@ const comment = (over: Partial<ClientComment> = {}): ClientComment => ({
   id: over.id ?? "c1",
   entityType: "lesson",
   entityId: "l1",
-  userId: "u1",
+  mine: false,
   author: { name: "Alice", avatarUrl: null, role: null },
   parentId: null,
   body: "Hello",
@@ -217,7 +217,7 @@ describe("CommentSection", () => {
       body: "Pinned note",
       author: { name: "Teacher", avatarUrl: null, role: "instructor" },
     }),
-    thread({ id: "a", body: "First", replies: [comment({ id: "r1", parentId: "a", body: "A reply", userId: "u2" })] }),
+    thread({ id: "a", body: "First", replies: [comment({ id: "r1", parentId: "a", body: "A reply" })] }),
   ];
 
   it("shows a guest the comments, pinned first, and a sign-in link instead of a form", async () => {
@@ -263,12 +263,12 @@ describe("CommentSection", () => {
   it("posts a comment and a reply, and deletes only after the inline confirmation", async () => {
     let n = 0;
     const { fn, calls } = fakeFetch((method, url, body) => {
-      if (method === "GET") return { body: { comments: [thread({ id: "a", userId: "me", body: "Mine" })], total: 1 } };
+      if (method === "GET") return { body: { comments: [thread({ id: "a", mine: true, body: "Mine" })], total: 1 } };
       if (method === "POST") {
         const b = body as { body: string; parentId: string | null };
         return {
           status: 201,
-          body: { comment: comment({ id: `new${++n}`, userId: "me", body: b.body, parentId: b.parentId }) },
+          body: { comment: comment({ id: `new${++n}`, mine: true, body: b.body, parentId: b.parentId }) },
         };
       }
       if (method === "DELETE") return { body: { removed: url.pathname.endsWith("/a") ? 2 : 1 } };
@@ -327,7 +327,7 @@ describe("CommentSection paging", () => {
     );
     const { fn, calls } = fakeFetch((method, url, body) => {
       if (method === "POST") {
-        const c = comment({ id: "mine", userId: "me", body: (body as { body: string }).body });
+        const c = comment({ id: "mine", mine: true, body: (body as { body: string }).body });
         server.push({ ...c, replies: [] });
         return { status: 201, body: { comment: c } };
       }
@@ -379,7 +379,7 @@ describe("CommentSection paging", () => {
 
   it("deleting a loaded comment doesn't make Show more skip the next one", async () => {
     const server: ClientThread[] = Array.from({ length: 52 }, (_, i) =>
-      thread({ id: `d${String(i + 1).padStart(2, "0")}`, userId: "me", body: `comment ${i + 1}` }),
+      thread({ id: `d${String(i + 1).padStart(2, "0")}`, mine: true, body: `comment ${i + 1}` }),
     );
     const { fn } = fakeFetch((method, url) => {
       if (method === "DELETE") {

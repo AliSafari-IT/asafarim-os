@@ -45,6 +45,8 @@ export default defineApp({
       "/library",
       "/paths/**",
       "/learning",
+      // The public username; signed out, the page only offers to sign in.
+      "/account",
       "/articles/**",
       "/courses",
       "/courses/**",
