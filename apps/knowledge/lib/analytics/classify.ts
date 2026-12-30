@@ -135,6 +135,8 @@ export function readerName(userAgent: string | null): string | null {
 /** The label under which a page's views are counted. The only place these are built, so they stay consistent. */
 export const viewKey = {
   home: "home",
+  library: "library",
+  path: (slug: string) => `path:${slug}`,
   courses: "courses",
   search: "search",
   article: (slug: string) => `article:${slug}`,

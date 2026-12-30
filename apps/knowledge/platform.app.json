@@ -27,6 +27,9 @@
     "client": "oidc",
     "publicPaths": [
       "/",
+      "/library",
+      "/paths/**",
+      "/learning",
       "/articles/**",
       "/courses",
       "/courses/**",
@@ -144,12 +147,20 @@
     "color": "#0e7490",
     "nav": [
       {
-        "label": "Articles",
+        "label": "Home",
         "href": "/"
+      },
+      {
+        "label": "Library",
+        "href": "/library"
       },
       {
         "label": "Courses",
         "href": "/courses"
+      },
+      {
+        "label": "My learning",
+        "href": "/learning"
       },
       {
         "label": "Assessments",

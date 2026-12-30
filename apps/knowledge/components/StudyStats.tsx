@@ -2,8 +2,8 @@
 
 /**
  * The learner's three tiles: study streak (days in a row with a card flipped, any course), cards mastered (marked
- * "I knew it") and course progress (lessons opened). Everything comes from this browser (lib/study-cards.ts,
- * lib/course-progress.ts); before it is read, and on the server, the tiles show a fresh start.
+ * "I knew it") and course progress (lessons opened). Signed in, they come from the account (lib/learning.ts); for
+ * a guest, from this browser (lib/study-cards.ts, lib/course-progress.ts), and before it is read they show a fresh start.
  */
 import { useEffect, useState } from "react";
 import { useCourseProgress } from "@/components/CourseProgress";
@@ -62,14 +62,23 @@ export function StudyStats({
 }
 
 /** The course page's tiles: inside a CourseProgressProvider, with the published course's card ids. */
-export function CourseStats({ courseId, cardIds }: { courseId: string; cardIds: string[] }) {
+export function CourseStats({
+  courseId,
+  cardIds,
+  marks,
+}: {
+  courseId: string;
+  cardIds: string[];
+  /** The signed-in learner's marks and study days; null for a guest. */
+  marks: { known: string[]; days: string[] } | null;
+}) {
   const { progress } = useCourseProgress();
   const [streak, setStreak] = useState(0);
   const [mastered, setMastered] = useState(0);
   useEffect(() => {
-    setStreak(streakOf(readStored(STREAK_KEY, parseDays), dayOf(new Date())));
-    setMastered(knownCount(cardIds, new Set(readStored(knownKey(courseId), parseKnown))));
-  }, [courseId, cardIds]);
+    setStreak(streakOf(marks?.days ?? readStored(STREAK_KEY, parseDays), dayOf(new Date())));
+    setMastered(knownCount(cardIds, new Set(marks?.known ?? readStored(knownKey(courseId), parseKnown))));
+  }, [courseId, cardIds, marks]);
   const pct = progress.total ? Math.round((progress.done.size / progress.total) * 100) : 0;
   return <StudyStats streak={streak} mastered={mastered} totalCards={cardIds.length} coursePct={pct} />;
 }

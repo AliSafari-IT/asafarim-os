@@ -1,114 +1,242 @@
 /**
- * The public home page: published articles only. Open to anyone (no permission on "/" at the gateway);
- * listPublished can only read the revision each item's published pointer names. Each card says who wrote the
- * article, when, and how long it takes to read; the newest one is featured. A card whose article has an image shows
- * the first one as a round thumbnail beside the text (lib/thumbnail.ts); one without keeps the full-width text.
+ * The home page. A guest is asked what they would like to learn: search, the beginner path, the project paths, courses,
+ * then the latest articles. A signed-in learner gets their next lesson, the week's goal and cards, their courses and
+ * activity (app/learning has the rest). Everything is read from the database; a section with nothing in it is left out.
  */
-import { ArticleTags } from "@/components/ArticleTags";
 import Link from "next/link";
-import { ArticleByline } from "@/components/ArticleByline";
-import { Pager } from "@/components/Pager";
+import { redirect } from "next/navigation";
+import { signInAction } from "@/app/actions";
+import { ArticleFeed } from "@/components/ArticleFeed";
+import {
+  ActivityChart,
+  ContinuePanel,
+  CourseCards,
+  GoalPanel,
+  OverviewTiles,
+  Recommendations,
+  RevisitList,
+} from "@/components/Learning";
+import { PathCard } from "@/components/Paths";
+import { RssLink } from "@/components/RssLink";
+import { SearchForm } from "@/components/SearchForm";
 import { TopBar } from "@/components/TopBar";
 import { viewKey } from "@/lib/analytics/classify";
 import { recordPageView } from "@/lib/analytics/server";
-import { listPublished, type Page, type PublishedArticle } from "@/lib/content";
+import { auth } from "@/lib/auth";
+import { listPublished, type PublishedArticle } from "@/lib/content";
 import { db } from "@/lib/db";
+import { getDashboard, lessonPlaces, publishedCatalog, type CatalogCourse, type Dashboard } from "@/lib/learning";
+import { encouragement } from "@/lib/learning-core";
+import { one, type SearchParams } from "@/lib/params";
+import { listPaths, type LearningPath } from "@/lib/paths";
+import { nextCourses, relatedArticles, type Recommendation } from "@/lib/recommend";
+import { signupLinkEnabled } from "@/lib/signup";
 
 export const dynamic = "force-dynamic";
 
-type Props = { searchParams: Promise<Record<string, string | undefined>> };
+interface HomeData {
+  latest: PublishedArticle[];
+  catalog: CatalogCourse[];
+  paths: LearningPath[];
+  mine: { dashboard: Dashboard; recommended: Recommendation[] } | null;
+}
 
-const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
-export default async function Home({ searchParams }: Props) {
-  const { after } = await searchParams;
-  await recordPageView(viewKey.home);
-  let page: Page<PublishedArticle> | null;
+async function load(subject: string | undefined): Promise<HomeData | null> {
   try {
-    page = await listPublished(await db(), { after });
+    const pool = await db();
+    const [latest, catalog] = await Promise.all([listPublished(pool, { limit: 4 }), publishedCatalog(pool)]);
+    const paths = await listPaths(pool, catalog);
+    if (!subject) return { latest: latest.items, catalog, paths, mine: null };
+    const dashboard = await getDashboard(pool, subject, catalog);
+    const recommended = [...nextCourses(paths, dashboard), ...(await relatedArticles(pool, dashboard.completedItems))];
+    return { latest: latest.items, catalog, paths, mine: { dashboard, recommended } };
   } catch {
-    page = null;
+    return null;
   }
-  const articles = page?.items ?? null;
+}
 
+export default async function Home({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  // The article list used to page here: an old link to a later page still finds it.
+  const after = one((await searchParams).after);
+  if (after) redirect(`/library?after=${encodeURIComponent(after)}`);
+  await recordPageView(viewKey.home);
+  const data = await load((await auth())?.user?.id);
   return (
     <>
       <TopBar />
-      <main className="home">
-        <header className="home-hero">
-          <p className="eyebrow">ASafariM Knowledge</p>
-          <h1>Articles</h1>
-          <p className="lead">Write, learn, and share technical knowledge.</p>
-          <p className="home-actions">
-            {/* A plain link, not next/link: the feed is a file, not a page. */}
-            <a className="chip rss" href="/feed.xml" data-testid="rss-link">
-              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false" fill="currentColor">
-                <circle cx="5" cy="19" r="2.4" />
-                <path d="M3 10.5v3.2a7.3 7.3 0 0 1 7.3 7.3h3.2A10.5 10.5 0 0 0 3 10.5Zm0-6.3v3.2A13.6 13.6 0 0 1 16.6 21h3.2A16.8 16.8 0 0 0 3 4.2Z" />
-              </svg>
-              RSS feed
-            </a>
-          </p>
-        </header>
-        {articles === null ? (
+      <main className="home landing">
+        {data === null ? (
           <div className="notice bad" role="alert" data-testid="unavailable">
-            Articles can&apos;t be loaded right now. Try again in a moment.
+            This page can&apos;t be loaded right now. Try again in a moment.
           </div>
-        ) : articles.length === 0 ? (
-          <p className="muted" data-testid="empty">
-            Nothing is published yet.
-          </p>
         ) : (
-          <ul className="article-list feed" data-testid="articles">
-            {articles.map((a, i) => {
-              const featured = i === 0 && !after;
-              const classes = ["card", "article-card", featured ? "featured" : "", a.thumbnail ? "has-thumb" : ""];
-              return (
-                <li key={a.slug} className={classes.filter(Boolean).join(" ")} data-testid="article-card">
-                  {a.thumbnail ? (
-                    // Decorative: the title link names the card, and the picture repeats what the article shows.
-                    // A plain <img>, like the article body: sources are /media/:id, another site, or a data: URL.
-                    <img
-                      className="article-thumb"
-                      src={a.thumbnail.src}
-                      alt=""
-                      loading={featured ? "eager" : "lazy"}
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      data-testid="article-thumb"
-                    />
-                  ) : null}
-                  <div className="article-card-body">
-                    {featured || a.topic || a.level ? (
-                      <p className="chips">
-                        {featured ? <span className="chip latest">Latest</span> : null}
-                        {a.topic ? (
-                          <Link href={`/topics/${a.topic.slug}`} className="chip">
-                            {a.topic.name}
-                          </Link>
-                        ) : null}
-                        {a.level ? <span className="chip level">{capitalise(a.level)}</span> : null}
-                      </p>
-                    ) : null}
-                    <h2>
-                      <Link href={`/articles/${a.slug}`}>{a.title}</Link>
-                    </h2>
-                    {a.summary ? <p className="article-summary">{a.summary}</p> : null}
-                    <ArticleTags tags={a.tags} />
-                    <ArticleByline
-                      authorName={a.authorName}
-                      publishedAt={a.publishedAt}
-                      readingMinutes={a.readingMinutes}
-                      compact
-                    />
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+          <>
+            {data.mine ? <LearnerHome {...data} mine={data.mine} /> : <GuestHome {...data} />}
+            <section className="home-section" aria-labelledby="latest-heading">
+              <div className="section-head">
+                <h2 id="latest-heading">Latest articles</h2>
+                <Link href="/library">Browse the library →</Link>
+              </div>
+              {data.latest.length ? (
+                <ArticleFeed articles={data.latest} places={lessonPlaces(data.catalog)} heading="h3" />
+              ) : (
+                <p className="muted" data-testid="empty">
+                  Nothing is published yet.
+                </p>
+              )}
+              <p className="home-actions">
+                <RssLink />
+              </p>
+            </section>
+          </>
         )}
-        <Pager after={after} next={page?.next ?? null} base="/" label="Older articles" />
       </main>
+    </>
+  );
+}
+
+function GuestHome({ catalog, paths }: HomeData) {
+  const featured = paths.find((p) => p.level === "beginner") ?? paths.find((p) => p.kind === "guided");
+  const others = paths.filter((p) => p !== featured);
+  return (
+    <>
+      <header className="landing-hero">
+        <p className="eyebrow">ASafariM Knowledge</p>
+        <h1>What would you like to learn?</h1>
+        <p className="lead">Guided courses, projects and articles on building software and working with AI.</p>
+        <SearchForm label="Search articles" />
+      </header>
+      {featured ? <PathCard path={featured} featured /> : null}
+      {others.length ? (
+        <section className="home-section" aria-labelledby="projects-heading">
+          <div className="section-head">
+            <h2 id="projects-heading">Learn by building</h2>
+          </div>
+          <div className="path-grid">
+            {others.map((p) => (
+              <PathCard key={p.slug} path={p} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+      {catalog.length ? (
+        <section className="home-section" aria-labelledby="courses-heading">
+          <div className="section-head">
+            <h2 id="courses-heading">Courses</h2>
+            <Link href="/courses">All courses →</Link>
+          </div>
+          <CourseChoice courses={catalog} />
+        </section>
+      ) : null}
+      <section className="card join-panel" data-testid="join">
+        <div>
+          <h2>Keep your place on every device</h2>
+          <p className="muted">
+            A free account saves the lessons you complete, brings study cards back when they are due and shows your
+            progress. Reading never needs one.
+          </p>
+        </div>
+        <form action={signInAction}>
+          <input type="hidden" name="next" value="/" />
+          <button type="submit">{signupLinkEnabled() ? "Create a free account" : "Sign in"}</button>
+        </form>
+      </section>
+    </>
+  );
+}
+
+function CourseChoice({ courses }: { courses: CatalogCourse[] }) {
+  return (
+    <ul className="recommendations" data-testid="course-choice">
+      {courses.slice(0, 4).map((c) => (
+        <li key={c.slug} className="card">
+          <h3>
+            <Link href={`/courses/${c.slug}`}>{c.title}</Link>
+          </h3>
+          {c.summary ? <p className="article-summary">{c.summary}</p> : null}
+          <p className="muted">
+            {c.lessons} {c.lessons === 1 ? "lesson" : "lessons"}
+          </p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function LearnerHome({ catalog, paths, mine }: HomeData & { mine: NonNullable<HomeData["mine"]> }) {
+  const { dashboard: d, recommended } = mine;
+  const current = d.courses.find((c) => c.next);
+  const started = d.courses.length > 0;
+  const beginner = paths.find((p) => p.level === "beginner");
+  const nextCourse = recommended.find((r) => r.kind === "course") ?? null;
+  return (
+    <>
+      <header className="learner-head">
+        <div>
+          <h1>{started ? "Welcome back" : "Welcome"}</h1>
+          <p className="lead" data-testid="encouragement">
+            {encouragement({
+              daysSinceStudy: d.daysSinceStudy,
+              streak: d.streak,
+              next: current ? { courseTitle: current.title, left: current.total - current.completed } : null,
+            })}
+          </p>
+        </div>
+        {d.streak > 0 ? (
+          <p className="streak" data-testid="streak">
+            <span aria-hidden="true">🔥</span> {d.streak}-day streak
+          </p>
+        ) : null}
+      </header>
+      {!started && beginner ? (
+        <PathCard path={beginner} featured />
+      ) : (
+        <div className="learner-top">
+          <ContinuePanel d={d} next={nextCourse} />
+          <GoalPanel d={d} />
+        </div>
+      )}
+      {!started && catalog.length ? (
+        <section className="home-section" aria-labelledby="choose-heading">
+          <div className="section-head">
+            <h2 id="choose-heading">Or choose a course</h2>
+            <Link href="/courses">All courses →</Link>
+          </div>
+          <CourseChoice courses={catalog} />
+        </section>
+      ) : null}
+      {started ? (
+        <>
+          <OverviewTiles d={d} />
+          <section className="home-section" aria-labelledby="my-courses-heading">
+            <div className="section-head">
+              <h2 id="my-courses-heading">My courses</h2>
+              <Link href="/learning">My learning →</Link>
+            </div>
+            <CourseCards courses={d.courses.slice(0, 3)} />
+          </section>
+          <div className="home-cols">
+            <section className="card" aria-labelledby="activity-heading">
+              <h2 id="activity-heading">Learning activity</h2>
+              <ActivityChart bars={d.week} unit="day" caption="This week" />
+            </section>
+            {d.revisit.length ? (
+              <section className="card" aria-labelledby="revisit-heading">
+                <h2 id="revisit-heading">Worth another look</h2>
+                <RevisitList items={d.revisit} />
+              </section>
+            ) : null}
+          </div>
+          {recommended.length ? (
+            <section className="home-section" aria-labelledby="recommended-heading">
+              <div className="section-head">
+                <h2 id="recommended-heading">Recommended for you</h2>
+              </div>
+              <Recommendations items={recommended} />
+            </section>
+          ) : null}
+        </>
+      ) : null}
     </>
   );
 }

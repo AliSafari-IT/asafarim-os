@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 const card = (page: Page, title: string) => page.getByTestId("article-card").filter({ hasText: title });
 
 test("a card whose article has an image shows it as a round thumbnail beside the text", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/library");
   const pictured = card(page, "Picture post");
   const thumb = pictured.getByTestId("article-thumb");
   await expect(thumb).toBeVisible();
@@ -33,7 +33,7 @@ test("a card whose article has an image shows it as a round thumbnail beside the
 });
 
 test("a card without an image keeps the full-width text and no placeholder", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/library");
   const plain = card(page, "Video demo");
   await expect(plain).toBeVisible();
   await expect(plain.getByTestId("article-thumb")).toHaveCount(0);
@@ -42,7 +42,7 @@ test("a card without an image keeps the full-width text and no placeholder", asy
 
 test("on a phone the thumbnail is smaller and nothing overflows", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
-  await page.goto("/");
+  await page.goto("/library");
   const box = (await card(page, "Picture post").getByTestId("article-thumb").boundingBox())!;
   expect(Math.round(box.width)).toBe(64);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

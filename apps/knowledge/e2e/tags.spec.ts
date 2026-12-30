@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-test("discover the same tag from the homepage, article and lesson", async ({ page }) => {
-  await page.goto("/");
+test("discover the same tag from the library, article and lesson", async ({ page }) => {
+  await page.goto("/library");
   const tag = page.getByRole("link", { name: "Planning", exact: true });
   await tag.click();
   await expect(page).toHaveURL(/\/tags\/planning$/);

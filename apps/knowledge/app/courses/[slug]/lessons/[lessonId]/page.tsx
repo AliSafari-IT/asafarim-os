@@ -13,7 +13,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CourseOutline, courseShape } from "@/components/CourseOutline";
-import { CourseProgressProvider, MarkLessonOpened, ProgressMeter } from "@/components/CourseProgress";
+import { signInAction } from "@/app/actions";
+import { completeLessonAction, reopenLessonAction } from "@/app/learning/actions";
+import { CourseProgressProvider, MarkLessonOpened, MilestoneNote, ProgressMeter } from "@/components/CourseProgress";
+import { Notices } from "@/components/Notices";
+import { TimeZoneField } from "@/components/TimeZoneField";
+import { auth } from "@/lib/auth";
+import { getCourseProgress } from "@/lib/learning";
+import { one, type SearchParams } from "@/lib/params";
 import { orderLessons } from "@/lib/course-progress";
 import { DocView } from "@/components/DocView";
 import { Markdown } from "@/components/Markdown";
@@ -29,7 +36,7 @@ import { isSlug } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
-type Props = { params: Promise<{ slug: string; lessonId: string }> };
+type Props = { params: Promise<{ slug: string; lessonId: string }>; searchParams: Promise<SearchParams> };
 
 async function load(slug: string, lessonId: string) {
   return isSlug(slug) && isUuid(lessonId) ? getPublishedLesson(await db(), slug, lessonId) : null;
@@ -47,7 +54,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     : {};
 }
 
-export default async function LessonPage({ params }: Props) {
+export default async function LessonPage({ params, searchParams }: Props) {
+  const sp = await searchParams;
   const { slug, lessonId } = await params;
   const lesson = await load(slug, lessonId);
   if (!lesson) notFound();
@@ -56,16 +64,26 @@ export default async function LessonPage({ params }: Props) {
   const doc = parsed?.ok ? parsed.doc : null;
   const href = (id: string) => `/courses/${slug}/lessons/${id}`;
   const counts = engagementEnabled() ? await courseCounts(await db(), lesson.course) : undefined;
+  const subject = (await auth())?.user?.id;
+  const account = subject ? await getCourseProgress(await db(), subject, lesson.course.id) : null;
+  const completed = account?.completed.includes(lessonId) ?? false;
   const shape = courseShape(lesson.course);
   const ordered = orderLessons(shape);
   const place = ordered.find((l) => l.lessonId === lessonId)!;
   return (
     <>
       <TopBar next={href(lessonId)} />
-      <CourseProgressProvider courseId={lesson.course.id} slug={slug} course={shape} current={lessonId}>
+      <CourseProgressProvider
+        courseId={lesson.course.id}
+        slug={slug}
+        course={shape}
+        current={lessonId}
+        account={account}
+      >
         <MarkLessonOpened lessonId={lessonId} />
         <main className="lesson-layout">
           <div>
+            <Notices error={one(sp.error)} done={one(sp.done)} />
             <nav className="lesson-context" aria-label="Breadcrumb" data-testid="lesson-context">
               <Link href={`/courses/${slug}`}>{lesson.course.title}</Link>
               <span aria-hidden="true">›</span>
@@ -82,6 +100,46 @@ export default async function LessonPage({ params }: Props) {
               <ArticleTags tags={lesson.tags} />
               {lesson.format === "tiptap" && doc ? <DocView doc={doc} /> : <Markdown markdown={lesson.body} />}
             </article>
+            {lesson.course.cards > 0 ? (
+              <p className="practice" data-testid="practice">
+                <strong>Practise.</strong> Say the key idea of this lesson in your own words, then{" "}
+                <Link href={`/courses/${slug}/cards`}>try the course&apos;s study cards</Link>.
+              </p>
+            ) : null}
+            {subject ? (
+              <form
+                action={completed ? reopenLessonAction : completeLessonAction}
+                className={completed ? "complete-lesson is-complete" : "complete-lesson"}
+                data-testid="complete-lesson"
+              >
+                <input type="hidden" name="slug" value={slug} />
+                <input type="hidden" name="lesson" value={lessonId} />
+                <TimeZoneField />
+                {completed ? (
+                  <>
+                    <p>
+                      <span aria-hidden="true">✓</span> You completed this lesson.
+                    </p>
+                    <button type="submit" className="secondary" data-testid="reopen">
+                      Mark as not complete
+                    </button>
+                  </>
+                ) : (
+                  <button type="submit" className="button-large" data-testid="complete">
+                    {lesson.next ? "Mark complete and continue" : "Mark complete and finish"}{" "}
+                    <span aria-hidden="true">→</span>
+                  </button>
+                )}
+              </form>
+            ) : (
+              <form action={signInAction} className="complete-lesson" data-testid="complete-sign-in">
+                <input type="hidden" name="next" value={href(lessonId)} />
+                <p>Sign in to mark lessons complete and pick up on any device.</p>
+                <button type="submit" className="secondary">
+                  Sign in
+                </button>
+              </form>
+            )}
             <nav className="lesson-nav" aria-label="Lessons" data-testid="lesson-nav">
               {lesson.prev ? (
                 <Link className="lesson-nav-prev" href={href(lesson.prev.lessonId)} rel="prev" data-testid="prev">
@@ -119,7 +177,11 @@ export default async function LessonPage({ params }: Props) {
               <Link href={`/courses/${slug}`}>{lesson.course.title}</Link>
             </p>
             <ProgressMeter />
-            <CourseOutline course={lesson.course} current={lessonId} compact />
+            <MilestoneNote />
+            <details className="outline-toggle" open>
+              <summary>Course outline</summary>
+              <CourseOutline course={lesson.course} current={lessonId} compact />
+            </details>
           </aside>
         </main>
       </CourseProgressProvider>

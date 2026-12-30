@@ -14,6 +14,7 @@ import { LocalTime } from "@/components/LocalTime";
 import { Notices } from "@/components/Notices";
 import { TopBar } from "@/components/TopBar";
 import { RETAKE_DAYS } from "@/lib/assessment-core";
+import { scoreChange } from "@/lib/learning-core";
 import { getLearnerAssessment } from "@/lib/assessments";
 import { auth } from "@/lib/auth";
 import { getPublishedCourse } from "@/lib/courses";
@@ -151,6 +152,11 @@ export default async function CourseAssessmentPage({ params, searchParams }: Pro
                 <span className="stat-label">{attempts.length === 1 ? "attempt" : "attempts"}</span>
               </div>
             </section>
+            {attempts.length > 1 ? (
+              <p className="milestone" data-testid="score-change">
+                {scoreChange([...attempts].reverse().map((a) => a.score ?? 0))}
+              </p>
+            ) : null}
             <AssessmentInsightsView insights={insights} slug={slug} passPercent={passPercent} />
             <section className="card" aria-labelledby="attempts-heading">
               <h2 id="attempts-heading">Your attempts</h2>

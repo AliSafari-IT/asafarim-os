@@ -3,13 +3,16 @@
 /**
  * A course's study cards, one at a time: tap (or Space / Enter) to flip, Previous / Next (or ← / →, or a swipe) to
  * move, and after flipping, "Still learning" or "I knew it" to mark the card and go on. Marks are kept in this
- * browser (lib/study-cards.ts), so "Review the cards to learn" can go through only the ones not known yet. Shuffle
+ * browser (lib/study-cards.ts) for a guest, and with the account when signed in, where each card also gets a day it is
+ * due again (lib/learning.ts), so "Review the cards to learn" can go through only the ones not known yet. Shuffle
  * reorders the round. Before the browser's marks are read (and on the server) nothing is marked known.
  *
  * Above the deck, three tiles: the study streak (days in a row with a card flipped, any course), cards mastered
  * (marked "I knew it") and course progress (lessons opened, the same numbers as the course page).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { notify } from "@asafarim/notify/react";
+import { resetCardsAction, reviewCardAction } from "@/app/learning/actions";
 import { StudyStats, readStored } from "@/components/StudyStats";
 import type { StudyCard } from "@/lib/courses";
 import { parseOpened, progressKey } from "@/lib/course-progress";
@@ -43,20 +46,32 @@ export function StudyDeck({
   courseId,
   cards,
   lessonIds,
+  account,
 }: {
   courseId: string;
   cards: StudyCard[];
   /** The course's visible lessons, for the progress tile. */
   lessonIds: string[];
+  /** The signed-in learner's marks, and the round to start with; null for a guest. */
+  account: {
+    slug: string;
+    known: string[];
+    due: string[];
+    days: string[];
+    completed: string[];
+    startDue: boolean;
+  } | null;
 }) {
   const key = knownKey(courseId);
   const ids = useMemo(() => cards.map((c) => c.cardId), [cards]);
   const byId = useMemo(() => new Map(cards.map((c) => [c.cardId, c])), [cards]);
-  const [known, setKnown] = useState<string[]>([]);
+  const [known, setKnown] = useState<string[]>(account?.known ?? []);
+  const [due, setDue] = useState<string[]>(account?.due ?? []);
+  const startDue = Boolean(account?.startDue && ids.some((id) => account.due.includes(id)));
   const knownSet = useMemo(() => new Set(known), [known]);
-  const [mode, setMode] = useState<DeckMode>("all");
+  const [mode, setMode] = useState<DeckMode>(startDue ? "due" : "all");
   const [shuffle, setShuffle] = useState(false);
-  const [order, setOrder] = useState<string[]>(ids);
+  const [order, setOrder] = useState<string[]>(() => (startDue ? ids.filter((id) => account!.due.includes(id)) : ids));
   const [pos, setPos] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [finished, setFinished] = useState(false);
@@ -67,14 +82,17 @@ export function StudyDeck({
   const swipeFrom = useRef<{ x: number; y: number } | null>(null);
   const swiped = useRef(false);
 
-  const [days, setDays] = useState<string[]>([]);
+  const [days, setDays] = useState<string[]>(account?.days ?? []);
   const [today, setToday] = useState("");
-  const [opened, setOpened] = useState<string[]>([]);
+  const [opened, setOpened] = useState<string[]>(account?.completed ?? []);
+  const signedIn = account !== null;
 
   useEffect(() => {
+    setToday(dayOf(new Date()));
+    // An account's marks never mix with what this browser, perhaps shared, remembers.
+    if (signedIn) return;
     setKnown(readKnown(key));
     setDays(readStored(STREAK_KEY, parseDays));
-    setToday(dayOf(new Date()));
     setOpened(readStored(progressKey(courseId), parseOpened));
     // Marks made in another tab show up here too.
     const onStorage = (e: StorageEvent) => {
@@ -82,29 +100,40 @@ export function StudyDeck({
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [key, courseId]);
+  }, [key, courseId, signedIn]);
 
-  // Flipping a card counts as studying today.
+  // Flipping a card counts as studying today for a guest; for an account, marking one does (lib/learning.ts).
   useEffect(() => {
-    if (!flipped) return;
+    if (!flipped || signedIn) return;
     const day = dayOf(new Date());
     const next = withDay(readStored(STREAK_KEY, parseDays), day);
     store(STREAK_KEY, next);
     setDays(next);
     setToday(day);
-  }, [flipped]);
+  }, [flipped, signedIn]);
 
   const save = useCallback(
     (next: string[]) => {
-      store(key, next);
+      if (!signedIn) store(key, next);
       setKnown(next);
     },
-    [key],
+    [key, signedIn],
   );
 
   /** Mark one card, on top of the marks stored now (another tab may have added some), or this tab's when blocked. */
   const markCard = useCallback(
     (cardId: string, isKnown: boolean) => {
+      if (account) {
+        const failed = () => notify.error("That card's mark wasn't saved. Check your connection and mark it again.");
+        reviewCardAction(account.slug, cardId, isKnown, Intl.DateTimeFormat().resolvedOptions().timeZone).then(
+          (ok) => (ok ? undefined : failed()),
+          failed,
+        );
+        setKnown(withKnown(known, cardId, isKnown));
+        setDue((d) => (isKnown ? d.filter((id) => id !== cardId) : [...new Set([...d, cardId])]));
+        setDays((d) => withDay(d, dayOf(new Date())));
+        return;
+      }
       let base = known;
       try {
         base = parseKnown(window.localStorage.getItem(key));
@@ -113,7 +142,7 @@ export function StudyDeck({
       }
       save(withKnown(base, cardId, isKnown));
     },
-    [key, known, save],
+    [key, known, save, account],
   );
 
   /** Remember whether the keyboard was in the deck, before a click or key replaces the focused control. */
@@ -126,20 +155,21 @@ export function StudyDeck({
     (nextMode: DeckMode, nextShuffle: boolean, marks: ReadonlySet<string> = knownSet) => {
       setMode(nextMode);
       setShuffle(nextShuffle);
-      const nextOrder = deckOrder(ids, { mode: nextMode, known: marks, shuffle: nextShuffle });
+      const nextOrder = deckOrder(ids, { mode: nextMode, known: marks, due: new Set(due), shuffle: nextShuffle });
       setOrder(nextOrder);
       setPos(0);
       setFlipped(false);
       // A round with no cards (every card known) is over before it starts.
       setFinished(nextOrder.length === 0);
     },
-    [ids, knownSet],
+    [ids, knownSet, due],
   );
 
   const total = order.length;
   const card = byId.get(order[pos] ?? "");
   const knownNow = knownCount(ids, knownSet);
   const toLearn = ids.length - knownNow;
+  const dueNow = ids.filter((id) => due.includes(id)).length;
   const streak = today ? streakOf(days, today) : 0;
   const lessonSet = new Set(lessonIds);
   const openedCount = new Set(opened.filter((id) => lessonSet.has(id))).size;
@@ -242,6 +272,18 @@ export function StudyDeck({
           >
             To learn <span className="study-chip-count">{toLearn}</span>
           </button>
+          {account ? (
+            <button
+              type="button"
+              className={mode === "due" ? "study-chip active" : "study-chip"}
+              aria-pressed={mode === "due"}
+              onClick={() => startRound("due", shuffle)}
+              disabled={dueNow === 0}
+              data-testid="mode-due"
+            >
+              Due today <span className="study-chip-count">{dueNow}</span>
+            </button>
+          ) : null}
         </div>
         <button
           type="button"
@@ -299,6 +341,12 @@ export function StudyDeck({
                 className="secondary"
                 onClick={() => {
                   save([]);
+                  setDue([]);
+                  if (account)
+                    resetCardsAction(account.slug).then(
+                      (ok) => (ok ? undefined : notify.error("Your marks weren't cleared. Try again.")),
+                      () => notify.error("Your marks weren't cleared. Try again."),
+                    );
                   startRound("all", shuffle, new Set());
                 }}
                 data-testid="reset-marks"

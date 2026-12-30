@@ -87,6 +87,15 @@ Every course can have an assessment (`lib/assessments.ts`, pure rules in `lib/as
 
 Every action's outcome pops up as a toast from the shared `@asafarim/notify` package (`packages/notify`): top right on a wide screen, along the bottom of a phone, in the OS colours for light and dark. `<Toaster />` sits once in `app/layout.tsx`. Server actions still redirect with `?done=<code>` or `?error=<code>`; `components/Notices.tsx` looks the code up in `lib/messages.ts` and renders `<FlashToast />`, which shows it once and takes the code out of the address (the `#section` hash stays), so a reload or a shared link doesn't repeat it. Errors also stay inline at the top of the page. Success toasts close after 5 seconds (paused on hover or focus); errors and warnings stay until closed. Client code can raise one directly with `notify.success("...")`.
 
+## Learning: home, progress, goals and paths (#519)
+
+- **Pages.** `/` asks a guest what they want to learn (search, the beginner path, project paths, courses, then the latest articles) and shows a signed-in learner the exact next lesson, the weekly goal, cards due, their courses, activity and recommendations. `/library` is the full article list (an old `/?after=…` link redirects there). `/learning` is the learner's own page, `/paths/:slug` one learning path, `/studio/paths` edits them (`knowledge.courses.manage.any`).
+- **Three different things.** _Opened_: the learner's place (`lesson_progress.last_opened_at`). _Completed_: only by the "Mark complete" button (`completed_at`, the first one counts). _Assessed_: server-graded attempts. A visit never completes a lesson. Progress is counted out of the lessons public now; the history of a withdrawn one is kept.
+- **Guests** keep the browser-only progress they had. It is never copied to an account: a shared computer's history may be someone else's.
+- **Rules** are pure and unit-tested in `lib/learning-core.ts` (card intervals of 1, 3, 7, 14 and 30 days, streaks and weeks in the learner's own time zone, milestones, achievements). Nothing earned is stored: achievements are worked out from the rows. `lib/learning.ts` holds the SQL; every function takes the session's subject and touches only its rows.
+- **Paths** (`learning_paths`, `learning_path_courses`): a path shows only its courses that are public now, and disappears when none is. Migration 19 creates the tables and seeds three paths when the courses they name are published (`lib/path-seed.ts`). Reading time is estimated from the lessons' text.
+- **Rolling back** to an older version is safe without undoing migration 19: it only adds tables the old code never reads.
+
 ## Run and test
 
 ```bash

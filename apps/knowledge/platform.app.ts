@@ -41,6 +41,10 @@ export default defineApp({
     // Published courses and their lessons too (#358): only published course revisions, only public articles.
     publicPaths: [
       "/",
+      // The article list, learning paths and My learning (#519). A guest at /learning is asked to sign in by the page.
+      "/library",
+      "/paths/**",
+      "/learning",
       "/articles/**",
       "/courses",
       "/courses/**",
@@ -148,8 +152,10 @@ export default defineApp({
     glyph: "KN",
     color: "#0e7490",
     nav: [
-      { label: "Articles", href: "/" },
+      { label: "Home", href: "/" },
+      { label: "Library", href: "/library" },
       { label: "Courses", href: "/courses" },
+      { label: "My learning", href: "/learning" },
       { label: "Assessments", href: "/assessments" },
       { label: "Studio", href: "/studio" },
     ],

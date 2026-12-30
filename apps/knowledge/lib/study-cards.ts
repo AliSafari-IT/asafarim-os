@@ -29,8 +29,8 @@ export function withKnown(known: readonly string[], cardId: string, isKnown: boo
   return (isKnown ? [...rest, cardId] : rest).slice(-MAX_KNOWN);
 }
 
-/** "all": every card; "review": only the cards not marked known. */
-export type DeckMode = "all" | "review";
+/** "all": every card; "review": only the cards not marked known; "due": an account's cards to review today. */
+export type DeckMode = "all" | "review" | "due";
 
 /**
  * The card ids to go through, in course order or shuffled. `random` returns a number in [0, 1) (Math.random in the
@@ -38,9 +38,17 @@ export type DeckMode = "all" | "review";
  */
 export function deckOrder(
   cardIds: readonly string[],
-  opts: { mode: DeckMode; known: ReadonlySet<string>; shuffle: boolean; random?: () => number },
+  opts: {
+    mode: DeckMode;
+    known: ReadonlySet<string>;
+    due?: ReadonlySet<string>;
+    shuffle: boolean;
+    random?: () => number;
+  },
 ): string[] {
-  const ids = opts.mode === "review" ? cardIds.filter((id) => !opts.known.has(id)) : [...cardIds];
+  const ids = cardIds.filter((id) =>
+    opts.mode === "review" ? !opts.known.has(id) : opts.mode === "due" ? opts.due?.has(id) : true,
+  );
   if (!opts.shuffle) return ids;
   const random = opts.random ?? Math.random;
   for (let i = ids.length - 1; i > 0; i--) {

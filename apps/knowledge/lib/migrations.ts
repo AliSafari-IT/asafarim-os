@@ -5,6 +5,7 @@
  * transaction, after its SQL) when the data it needs is built in code, like the search projection.
  */
 import { OUTBOX_SQL } from "@asafarim/app-sdk/events";
+import { seedLearningPaths } from "./path-seed";
 import { refreshSearchDocument } from "./search-index";
 
 interface Queryable {
@@ -669,6 +670,72 @@ CREATE TABLE assessment_audit_events (
 ALTER TABLE ai_jobs DROP CONSTRAINT ai_jobs_operation_check;
 ALTER TABLE ai_jobs ADD CONSTRAINT ai_jobs_operation_check
   CHECK (operation IN ('outline', 'improve', 'summary', 'mermaid', 'assessment'));`,
+  },
+  {
+    version: 19,
+    name: "learning: lesson progress, card reviews and goals per account, and learning paths",
+    sql: `
+-- One row per learner and lesson. Opening a lesson only records where the learner is (last_opened_at); completed_at is
+-- set by an explicit "Mark complete" and by nothing else. course_id and lesson_id are stable across course revisions.
+-- subject is the account's id: it is never shown to anyone, and only that account's own rows are ever read for it.
+CREATE TABLE lesson_progress (
+  subject        text NOT NULL CHECK (length(subject) BETWEEN 1 AND 255),
+  course_id      text NOT NULL REFERENCES courses (id),
+  lesson_id      text NOT NULL CHECK (length(lesson_id) BETWEEN 1 AND 100),
+  last_opened_at timestamptz NOT NULL DEFAULT now(),
+  completed_at   timestamptz,
+  PRIMARY KEY (subject, course_id, lesson_id)
+);
+CREATE INDEX lesson_progress_completed ON lesson_progress (subject, completed_at) WHERE completed_at IS NOT NULL;
+
+-- A learner's study cards: how often in a row it was known (box) and the day it is due again (lib/learning-core.ts).
+CREATE TABLE card_reviews (
+  subject     text NOT NULL CHECK (length(subject) BETWEEN 1 AND 255),
+  course_id   text NOT NULL REFERENCES courses (id),
+  card_id     text NOT NULL CHECK (length(card_id) BETWEEN 1 AND 100),
+  box         integer NOT NULL DEFAULT 0 CHECK (box BETWEEN 0 AND 5),
+  known       boolean NOT NULL,
+  due_on      date NOT NULL,
+  reviewed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (subject, course_id, card_id)
+);
+
+-- The days a learner studied (a lesson completed, a card reviewed, an assessment submitted), in their own time zone.
+CREATE TABLE study_days (
+  subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 255),
+  day     date NOT NULL,
+  PRIMARY KEY (subject, day)
+);
+
+CREATE TABLE learner_settings (
+  subject     text PRIMARY KEY CHECK (length(subject) BETWEEN 1 AND 255),
+  -- Lessons to complete a week; NULL = the learner hasn't chosen a goal.
+  weekly_goal integer CHECK (weekly_goal BETWEEN 1 AND 20),
+  timezone    text NOT NULL DEFAULT 'UTC' CHECK (length(timezone) BETWEEN 1 AND 64)
+);
+
+-- Suggested sequences of courses, edited in the Studio. Guests see a published path with at least one public course.
+CREATE TABLE learning_paths (
+  id            text PRIMARY KEY,
+  slug          text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$' AND length(slug) <= 96),
+  title         text NOT NULL CHECK (length(title) BETWEEN 1 AND 200),
+  outcome       text NOT NULL CHECK (length(outcome) BETWEEN 1 AND 500),
+  prerequisites text NOT NULL DEFAULT '' CHECK (length(prerequisites) <= 300),
+  level         text NOT NULL CHECK (level IN ('beginner', 'intermediate', 'advanced')),
+  kind          text NOT NULL DEFAULT 'guided' CHECK (kind IN ('guided', 'project')),
+  position      integer NOT NULL DEFAULT 0,
+  published     boolean NOT NULL DEFAULT false,
+  updated_by    text NOT NULL,
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE learning_path_courses (
+  path_id   text NOT NULL REFERENCES learning_paths (id) ON DELETE CASCADE,
+  course_id text NOT NULL REFERENCES courses (id),
+  position  integer NOT NULL CHECK (position >= 0),
+  PRIMARY KEY (path_id, course_id),
+  UNIQUE (path_id, position)
+);`,
+    after: seedLearningPaths,
   },
 ];
 
