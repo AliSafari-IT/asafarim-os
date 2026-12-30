@@ -22,7 +22,7 @@ import { TopBar } from "@/components/TopBar";
 import { viewKey } from "@/lib/analytics/classify";
 import { recordPageView } from "@/lib/analytics/server";
 import { LessonPlaceNote } from "@/components/ArticleFeed";
-import { lessonPlaces, publishedCatalog } from "@/lib/learning";
+import { lessonPlaces } from "@/lib/learning";
 import { getPublishedArticle, resolveSlugRedirect } from "@/lib/content";
 import { parseDoc } from "@/lib/doc";
 import { feedAlternates } from "@/lib/feed";
@@ -78,7 +78,7 @@ export default async function ArticlePage({ params }: Props) {
   const doc = parsed?.ok ? parsed.doc : null;
   const url = articleUrl(article.slug);
   const counts = engagementEnabled() ? countsOf(await articleCounts(await db(), [article.id]), article.id) : null;
-  const place = lessonPlaces(await publishedCatalog(await db())).get(article.id);
+  const place = (await lessonPlaces(await db(), [article.id])).get(article.id);
   return (
     <>
       <TopBar next={`/articles/${slug}`} />

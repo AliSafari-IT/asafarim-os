@@ -79,6 +79,19 @@ export async function listStudioPaths(pool: Pick<Pool, "query">, actor: Actor): 
   return rows.map(({ course_ids, ...r }) => ({ ...r, courseIds: course_ids }));
 }
 
+/** Every course, for the path form: a course missing from its list would drop out of the path on the next save. */
+export async function listPathCourses(
+  pool: Pick<Pool, "query">,
+  actor: Actor,
+): Promise<{ id: string; title: string; public: boolean }[]> {
+  if (!seesAllCourses(actor)) return [];
+  const { rows } = await pool.query<{ id: string; title: string; public: boolean }>(
+    `SELECT c.id, r.title, c.published_revision_id IS NOT NULL AS public FROM courses c
+     JOIN course_revisions r ON r.id = c.draft_revision_id ORDER BY lower(r.title), c.id`,
+  );
+  return rows;
+}
+
 export interface PathInput {
   /** Null creates one. */
   id: string | null;
@@ -157,6 +170,9 @@ export async function savePath(
     return { ok: true, id };
   } catch (err) {
     await client.query("ROLLBACK").catch(() => undefined);
+    // The unique index decides when two editors pick the same address at once.
+    const e = err as { code?: string; constraint?: string };
+    if (e.code === "23505" && e.constraint?.includes("slug")) return { ok: false, error: "slug_taken" };
     throw err;
   } finally {
     client.release();

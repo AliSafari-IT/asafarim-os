@@ -66,6 +66,9 @@ export function CourseProgressProvider({
   const lessons = useMemo(() => orderLessons(course), [course]);
   const [opened, setOpened] = useState<string[]>([]);
 
+  /** The lesson opened on this page, once saved: newer than what the server rendered. */
+  const [openedNow, setOpenedNow] = useState<string | null>(null);
+
   const signedIn = account !== null;
 
   useEffect(() => {
@@ -88,7 +91,10 @@ export function CourseProgressProvider({
     (lessonId: string) => {
       if (signedIn) {
         // Only where they are: completing is the learner's own click. A failure loses nothing but the place.
-        openLessonAction(slug, lessonId).catch(() => undefined);
+        openLessonAction(slug, lessonId).then(
+          (saved) => (saved ? setOpenedNow(lessonId) : undefined),
+          () => undefined,
+        );
         return;
       }
       const next = withOpened(read(key), lessonId);
@@ -107,13 +113,14 @@ export function CourseProgressProvider({
     if (!account) return progressOf(lessons, opened);
     const ids = new Set(lessons.map((l) => l.lessonId));
     const done = new Set(account.completed.filter((id) => ids.has(id)));
+    const lastOpened = openedNow ?? account.lastOpened;
     return {
       done,
-      next: resumeAt(lessons, done, account.lastOpened),
-      started: account.lastOpened !== null,
+      next: resumeAt(lessons, done, lastOpened),
+      started: lastOpened !== null,
       total: lessons.length,
     };
-  }, [lessons, opened, account]);
+  }, [lessons, opened, account, openedNow]);
   const value = useMemo(
     () => ({ slug, lessons, progress, current, account: signedIn, course, markOpened }),
     [slug, lessons, progress, current, signedIn, course, markOpened],

@@ -12,6 +12,7 @@ import {
   requestToJoin,
   setOnClassBoard,
 } from "../lib/classes";
+import { getStudioCourse, withdrawCourse } from "../lib/courses";
 import { removeUsername, setUsername } from "../lib/profile";
 import { getBoard, joinBoard } from "../lib/rankings";
 import {
@@ -138,6 +139,31 @@ describe.skipIf(!ADMIN_URL)("classes on PostgreSQL", () => {
     await removeUsername(pool, id("cyd"));
     ok(await setUsername(pool, id("cyd"), "cyd"));
     expect((await board("ann")).participants).toBe(0);
+  });
+
+  it("leaves no consent behind when joining and giving up the username cross", async () => {
+    ok(await setUsername(pool, id("cyd"), "cyd"));
+    const c = await pool.connect();
+    try {
+      // The opt-in as setOnClassBoard makes it, held open while the username goes.
+      await c.query("BEGIN");
+      expect(await setOnClassBoard(c as unknown as pg.Pool, id("cyd"), classId, true)).toBe(true);
+      const removed = removeUsername(pool, id("cyd"));
+      await new Promise((r) => setTimeout(r, 200));
+      await c.query("COMMIT");
+      await removed;
+    } finally {
+      c.release();
+    }
+    const { rows } = await pool.query("SELECT on_board FROM class_members WHERE subject = $1", [id("cyd")]);
+    expect(rows).toEqual([{ on_board: false }]);
+  });
+
+  it("opens for the instructor, and nobody else, while the course isn't published", async () => {
+    const { publication } = (await getStudioCourse(pool, alice, course.id))!;
+    ok(await withdrawCourse(pool, alice, { id: course.id, publication }));
+    expect(await getClass(pool, alice, classId)).toMatchObject({ course: { public: false }, instructor: true });
+    expect(await getClass(pool, as("ann"), classId)).toBeNull();
   });
 
   it("stops an old code, and closes an archived class", async () => {

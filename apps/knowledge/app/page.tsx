@@ -26,7 +26,14 @@ import { recordPageView } from "@/lib/analytics/server";
 import { auth } from "@/lib/auth";
 import { listPublished, type PublishedArticle } from "@/lib/content";
 import { db } from "@/lib/db";
-import { getDashboard, lessonPlaces, publishedCatalog, type CatalogCourse, type Dashboard } from "@/lib/learning";
+import {
+  getDashboard,
+  lessonPlaces,
+  publishedCatalog,
+  type CatalogCourse,
+  type Dashboard,
+  type LessonPlace,
+} from "@/lib/learning";
 import { encouragement } from "@/lib/learning-core";
 import { one, type SearchParams } from "@/lib/params";
 import { listPaths, type LearningPath } from "@/lib/paths";
@@ -38,6 +45,7 @@ export const dynamic = "force-dynamic";
 
 interface HomeData {
   latest: PublishedArticle[];
+  places: Map<string, LessonPlace>;
   catalog: CatalogCourse[];
   paths: LearningPath[];
   /** The first ranking somebody takes part in, the learner's own courses first. */
@@ -49,15 +57,21 @@ async function load(subject: string | undefined): Promise<HomeData | null> {
   try {
     const pool = await db();
     const [latest, catalog] = await Promise.all([listPublished(pool, { limit: 4 }), publishedCatalog(pool)]);
-    const paths = await listPaths(pool, catalog);
+    const [paths, places] = await Promise.all([
+      listPaths(pool, catalog),
+      lessonPlaces(
+        pool,
+        latest.items.map((a) => a.id),
+      ),
+    ]);
     const suggested = [...new Set([...paths.flatMap((p) => p.courses), ...catalog])];
     if (!subject)
-      return { latest: latest.items, catalog, paths, top: await firstBoard(pool, suggested, null), mine: null };
+      return { latest: latest.items, places, catalog, paths, top: await firstBoard(pool, suggested, null), mine: null };
     const dashboard = await getDashboard(pool, subject, catalog);
     const recommended = [...nextCourses(paths, dashboard), ...(await relatedArticles(pool, dashboard.completedItems))];
     const own = dashboard.courses.flatMap((c) => catalog.find((x) => x.slug === c.slug) ?? []);
     const top = await firstBoard(pool, [...new Set([...own, ...suggested])], subject);
-    return { latest: latest.items, catalog, paths, top, mine: { dashboard, recommended } };
+    return { latest: latest.items, places, catalog, paths, top, mine: { dashboard, recommended } };
   } catch {
     return null;
   }
@@ -86,7 +100,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
                 <Link href="/library">Browse the library →</Link>
               </div>
               {data.latest.length ? (
-                <ArticleFeed articles={data.latest} places={lessonPlaces(data.catalog)} heading="h3" />
+                <ArticleFeed articles={data.latest} places={data.places} heading="h3" />
               ) : (
                 <p className="muted" data-testid="empty">
                   Nothing is published yet.
@@ -198,7 +212,10 @@ function LearnerHome({ catalog, paths, top, mine }: HomeData & { mine: NonNullab
         ) : null}
       </header>
       {!started && beginner ? (
-        <PathCard path={beginner} featured />
+        <>
+          <PathCard path={beginner} featured />
+          {d.cardsDue || d.goal ? <GoalPanel d={d} /> : null}
+        </>
       ) : (
         <div className="learner-top">
           <ContinuePanel d={d} next={nextCourse} />

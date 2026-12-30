@@ -73,18 +73,21 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           <UsernameForm username={username} back="/account" />
           {username ? (
             <>
-              <h3>Your rankings</h3>
+              <h3>Your course rankings</h3>
               {boards.length ? (
                 <ul data-testid="joined-boards">
                   {boards.map((b) => (
                     <li key={b.slug}>
-                      <Link href={`/courses/${b.slug}/rankings`}>{b.title}</Link>
+                      {b.open ? <Link href={`/courses/${b.slug}/rankings`}>{b.title}</Link> : `${b.title} (closed now)`}
                     </li>
                   ))}
                 </ul>
               ) : (
-                <p className="muted">You are in no ranking. Join one from a course&apos;s Rankings tab.</p>
+                <p className="muted">You are in no course ranking. Join one from a course&apos;s Rankings tab.</p>
               )}
+              <p className="muted">
+                Class rankings are on each class&apos;s page, under <Link href="/learning#classes">My learning</Link>.
+              </p>
               <form action={removeUsernameAction}>
                 <button type="submit" className="secondary danger" data-testid="remove-username">
                   Remove username and leave every ranking

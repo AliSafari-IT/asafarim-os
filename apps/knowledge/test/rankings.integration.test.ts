@@ -5,6 +5,8 @@
 import type pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { changeBank, getStudioAssessment, startAttempt, submitAttempt, updateSettings } from "../lib/assessments";
+import { withdrawArticle } from "../lib/content";
+import { MIGRATIONS } from "../lib/migrations";
 import { checkUsername, getUsername, joinedBoards, removeUsername, setUsername } from "../lib/profile";
 import { firstBoard, getBoard, hasBoard, inATopTen, joinBoard, leaveBoard, myScore } from "../lib/rankings";
 import {
@@ -192,6 +194,22 @@ describe.skipIf(!ADMIN_URL)("rankings on PostgreSQL", () => {
     expect(await names()).toEqual([[1, "Bea", 56]]);
   });
 
+  it("gives an earlier attempt no edition once a lesson it asked about is withdrawn", async () => {
+    const old = await publishTestCourse(pool, "earlier", [["One", "Two"]]);
+    await openTestAssessment(pool, old);
+    await take(pool, "before", old.slug, 9);
+    const [, backfill] = MIGRATIONS.find((m) => m.version === 20)!.sql.split("ADD COLUMN edition text;");
+    const editions = async () => {
+      await pool.query("UPDATE assessment_attempts SET edition = NULL WHERE course_id = $1", [old.id]);
+      await pool.query(backfill!);
+      return (await pool.query("SELECT edition FROM assessment_attempts WHERE course_id = $1", [old.id])).rows[0]
+        .edition;
+    };
+    expect(await editions()).toMatch(/^[0-9a-f]{32}$/);
+    ok(await withdrawArticle(pool, alice, { id: old.articles[1]! }));
+    expect(await editions()).toBeNull();
+  });
+
   it("closes with the assessment", async () => {
     const version = (await getStudioAssessment(pool, alice, course.id))!.settings.version;
     ok(
@@ -204,6 +222,7 @@ describe.skipIf(!ADMIN_URL)("rankings on PostgreSQL", () => {
       }),
     );
     expect(await hasBoard(pool, course.id)).toBe(false);
+    expect(await joinedBoards(pool, id("bea"))).toMatchObject([{ slug: "ranked", open: false }]);
     expect(await firstBoard(pool, [course], null)).toBeNull();
   });
 });

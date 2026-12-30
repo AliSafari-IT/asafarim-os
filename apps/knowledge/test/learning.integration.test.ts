@@ -134,6 +134,45 @@ describe.skipIf(!ADMIN_URL)("learning on PostgreSQL", () => {
     expect((await dashboard("carl", new Date(now.getTime() + DAY))).cardsDue).toBe(2);
   });
 
+  it("offers the review also when no lesson was opened", async () => {
+    const d = await dashboard("carl", new Date(now.getTime() + DAY));
+    expect(d.courses).toEqual([]);
+    expect(d.review).toEqual({ slug: course.slug, title: "Course basics" });
+  });
+
+  it("takes marks of one card one after the other", async () => {
+    const card = (await getPublishedCards(pool, course.slug))!.cards[0]!.cardId;
+    const mark = (known: boolean, at = now) => reviewCard(pool, "fast", { slug: course.slug, cardId: card, known }, at);
+    for (const days of [0, 1, 4]) await mark(true, new Date(now.getTime() + days * DAY));
+    const later = new Date(now.getTime() + 11 * DAY);
+    await Promise.all([mark(true, later), mark(false, later), mark(true, later)]);
+    // Whatever the order, a "still learning" among them leaves the first box or none: never the old, later one.
+    const { rows } = await pool.query("SELECT box FROM card_reviews WHERE subject = 'fast'");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].box).toBeLessThanOrEqual(1);
+  });
+
+  it("saves a completion and its study day together or not at all", async () => {
+    await pool.query("ALTER TABLE study_days ADD CONSTRAINT broken CHECK (subject <> 'unlucky')");
+    await expect(complete("unlucky", 0)).rejects.toThrow();
+    await pool.query("ALTER TABLE study_days DROP CONSTRAINT broken");
+    expect((await getCourseProgress(pool, "unlucky", course.id)).completed).toEqual([]);
+    expect(await complete("unlucky", 0)).toMatchObject({ ok: true, first: true });
+    expect((await dashboard("unlucky")).streak).toBe(1);
+  });
+
+  it("follows the newest attempts, however many there are", async () => {
+    await pool.query(
+      `INSERT INTO assessment_attempts (id, course_id, subject, started_at, deadline, questions, total, pass_percent, submitted_at, answers, points, correct, score)
+       SELECT 'many-' || g, $1, 'many', t, t, '[]', 10, 70, t, '{}', 0, 0, CASE WHEN g = 201 THEN 100 ELSE 10 END
+       FROM generate_series(1, 201) g, LATERAL (SELECT timestamptz '2025-01-01' + g * interval '3 days' AS t) x`,
+      [course.id],
+    );
+    const [s] = (await dashboard("many")).scores;
+    expect(s).toMatchObject({ best: 100, passed: true });
+    expect(s!.scores.at(-1)!.score).toBe(100);
+  });
+
   it("keeps a goal the learner chose, and only a sensible one", async () => {
     expect(await setWeeklyGoal(pool, "goal", 5)).toBe(true);
     for (const bad of [0, 21, 1.5, NaN]) expect(await setWeeklyGoal(pool, "goal", bad)).toBe(false);
@@ -161,6 +200,15 @@ describe.skipIf(!ADMIN_URL)("learning on PostgreSQL", () => {
       courseIds: [course.id, second.id],
       ...over,
     });
+    it("gives one of two editors the address", async () => {
+      const both = await Promise.all(
+        [1, 2].map(() => savePath(pool, erin, input({ slug: "raced", courseIds: [course.id] }))),
+      );
+      expect(both.filter((r) => r.ok)).toHaveLength(1);
+      expect(both.find((r) => !r.ok)).toEqual({ ok: false, error: "slug_taken" });
+      ok(await deletePath(pool, erin, ok(both.find((r) => r.ok)!).id).then((d) => ({ ok: d })));
+    });
+
     it("only whoever manages every course edits them", async () => {
       expect(await savePath(pool, alice, input())).toEqual({ ok: false, error: "forbidden" });
       expect(await listStudioPaths(pool, alice)).toEqual([]);
@@ -202,7 +250,7 @@ describe.skipIf(!ADMIN_URL)("learning on PostgreSQL", () => {
   });
 
   it("says where an article stands in its course", async () => {
-    const place = lessonPlaces(await publishedCatalog(pool)).get(course.articles[2]!);
+    const place = (await lessonPlaces(pool, [course.articles[2]!, "unknown"])).get(course.articles[2]!);
     expect(place).toMatchObject({ number: 3, total: 3, courseSlug: "basics" });
     expect(place!.startHref).toBe(`/courses/basics/lessons/${course.lessons[0]}`);
   });

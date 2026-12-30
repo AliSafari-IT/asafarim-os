@@ -24,11 +24,11 @@ const field = (f: FormData, name: string) => {
   return typeof v === "string" ? v : "";
 };
 
-/** Called by the lesson page when it opens. */
-export async function openLessonAction(slug: string, lessonId: string): Promise<void> {
+/** Called by the lesson page when it opens. False when the place wasn't saved. */
+export async function openLessonAction(slug: string, lessonId: string): Promise<boolean> {
   const g = await learnerGate();
-  if (!g.ok || !isSlug(String(slug)) || !isUuid(String(lessonId))) return;
-  await openLesson(await db(), g.subject, slug, lessonId);
+  if (!g.ok || !isSlug(String(slug)) || !isUuid(String(lessonId))) return false;
+  return openLesson(await db(), g.subject, slug, lessonId);
 }
 
 /** "Mark complete and continue": on to the next lesson, or back to the course after the last one. */

@@ -27,8 +27,10 @@ import {
 } from "./learning-core";
 import { inATopTen } from "./rankings";
 import { streakOf } from "./study-cards";
+import { inTransaction } from "./tx";
 
 type Pool = Pick<pg.Pool, "query">;
+type TxPool = Pick<pg.Pool, "query" | "connect">;
 
 // ---------------------------------------------------------------------------------------------------------------
 // The catalogue: every published course with the lessons a guest may open now
@@ -124,24 +126,43 @@ export interface LessonPlace {
   lessonHref: string;
 }
 
-/** Where each article stands in the course it belongs to (the first, when it is in several), by article id. */
-export function lessonPlaces(catalog: readonly CatalogCourse[]): Map<string, LessonPlace> {
-  const places = new Map<string, LessonPlace>();
-  for (const c of catalog) {
-    const lessons = c.modules.flatMap((m) => m.lessons);
-    lessons.forEach((l, i) => {
-      if (places.has(l.itemId)) return;
-      places.set(l.itemId, {
-        courseSlug: c.slug,
-        courseTitle: c.title,
-        number: i + 1,
-        total: lessons.length,
-        startHref: lessonHref(c.slug, lessons[0]!.lessonId),
-        lessonHref: lessonHref(c.slug, l.lessonId),
-      });
-    });
-  }
-  return places;
+/** Where each of these articles stands in the course it belongs to (the newest, when it is in several), by article id. */
+export async function lessonPlaces(pool: Pool, itemIds: readonly string[]): Promise<Map<string, LessonPlace>> {
+  if (!itemIds.length) return new Map();
+  const { rows } = await pool.query<{
+    item_id: string;
+    slug: string;
+    title: string;
+    lesson_id: string;
+    first_lesson: string;
+    number: number;
+    total: number;
+  }>(
+    `SELECT DISTINCT ON (item_id) * FROM (
+       SELECT l.item_id, l.lesson_id, c.id, c.slug, c.published_at, r.title,
+              (row_number() OVER w)::int AS number, first_value(l.lesson_id) OVER w AS first_lesson,
+              (count(*) OVER (PARTITION BY c.id))::int AS total
+       FROM courses c JOIN course_revisions r ON r.id = c.published_revision_id
+       JOIN course_lessons l ON l.revision_id = r.id
+       JOIN content_items i ON i.id = l.item_id AND i.published_revision_id IS NOT NULL
+       WHERE EXISTS (SELECT 1 FROM course_lessons x WHERE x.revision_id = r.id AND x.item_id = ANY($1::text[]))
+       WINDOW w AS (PARTITION BY c.id ORDER BY l.module_position, l.position)
+     ) places WHERE item_id = ANY($1::text[]) ORDER BY item_id, published_at DESC, id, number`,
+    [itemIds],
+  );
+  return new Map(
+    rows.map((r) => [
+      r.item_id,
+      {
+        courseSlug: r.slug,
+        courseTitle: r.title,
+        number: r.number,
+        total: r.total,
+        startHref: lessonHref(r.slug, r.first_lesson),
+        lessonHref: lessonHref(r.slug, r.lesson_id),
+      },
+    ]),
+  );
 }
 
 export const lessonHref = (slug: string, lessonId: string) => `/courses/${slug}/lessons/${lessonId}`;
@@ -186,21 +207,25 @@ export async function openLesson(pool: Pool, subject: string, slug: string, less
 
 /** Mark a lesson complete. Doing it again changes nothing: the first completion's moment is kept. */
 export async function completeLesson(
-  pool: Pool,
+  pool: TxPool,
   subject: string,
   input: { slug: string; lessonId: string; timeZone?: unknown },
   now = new Date(),
 ): Promise<{ ok: true; first: boolean; next: OrderedLesson | null } | { ok: false }> {
   const found = await visibleLesson(pool, input.slug, input.lessonId);
   if (!found) return { ok: false };
-  const { rowCount } = await pool.query(
-    `INSERT INTO lesson_progress (subject, course_id, lesson_id, last_opened_at, completed_at) VALUES ($1, $2, $3, $4, $4)
-     ON CONFLICT (subject, course_id, lesson_id) DO UPDATE SET completed_at = EXCLUDED.completed_at
-     WHERE lesson_progress.completed_at IS NULL`,
-    [subject, found.course.id, input.lessonId, now],
-  );
-  const first = rowCount === 1;
-  if (first) await recordStudy(pool, subject, input.timeZone, now);
+  const first = await inTransaction(pool, async (c) => {
+    const { rowCount } = await c.query(
+      `INSERT INTO lesson_progress (subject, course_id, lesson_id, last_opened_at, completed_at) VALUES ($1, $2, $3, $4, $4)
+       ON CONFLICT (subject, course_id, lesson_id) DO UPDATE SET completed_at = EXCLUDED.completed_at
+       WHERE lesson_progress.completed_at IS NULL`,
+      [subject, found.course.id, input.lessonId, now],
+    );
+    if (rowCount !== 1) return false;
+    // With the completion or not at all: a retry sees the lesson completed and wouldn't add the day.
+    await recordStudy(c, subject, input.timeZone, now);
+    return true;
+  });
   return { ok: true, first, next: found.next };
 }
 
@@ -304,7 +329,7 @@ const studyDays = async (pool: Pool, subject: string): Promise<string[]> =>
 
 /** One card of a published course, marked known or still learning. False when the course doesn't show that card. */
 export async function reviewCard(
-  pool: Pool,
+  pool: TxPool,
   subject: string,
   input: { slug: string; cardId: string; known: boolean; timeZone?: unknown },
   now = new Date(),
@@ -317,22 +342,30 @@ export async function reviewCard(
     )
   ).rows[0];
   if (!card) return false;
-  const today = await recordStudy(pool, subject, input.timeZone, now);
-  const before = (
-    await pool.query<{ box: number; due_on: string }>(
-      `SELECT box, to_char(due_on, 'YYYY-MM-DD') AS due_on FROM card_reviews
-       WHERE subject = $1 AND course_id = $2 AND card_id = $3`,
-      [subject, card.course_id, input.cardId],
-    )
-  ).rows[0];
-  const next = nextReview(before ? { box: before.box, dueOn: before.due_on } : null, input.known, today);
-  await pool.query(
-    `INSERT INTO card_reviews (subject, course_id, card_id, box, known, due_on, reviewed_at)
-     VALUES ($1, $2, $3, $4, $5, $6::date, $7)
-     ON CONFLICT (subject, course_id, card_id) DO UPDATE
-       SET box = EXCLUDED.box, known = EXCLUDED.known, due_on = EXCLUDED.due_on, reviewed_at = EXCLUDED.reviewed_at`,
-    [subject, card.course_id, input.cardId, next.box, input.known, next.dueOn, now],
-  );
+  await inTransaction(pool, async (c) => {
+    // One learner's marks of one card one at a time (also its first): the next box follows from the one before.
+    await c.query("SELECT pg_advisory_xact_lock(hashtext('knowledge.card:' || $1 || ':' || $2 || ':' || $3))", [
+      subject,
+      card.course_id,
+      input.cardId,
+    ]);
+    const today = await recordStudy(c, subject, input.timeZone, now);
+    const before = (
+      await c.query<{ box: number; due_on: string }>(
+        `SELECT box, to_char(due_on, 'YYYY-MM-DD') AS due_on FROM card_reviews
+         WHERE subject = $1 AND course_id = $2 AND card_id = $3`,
+        [subject, card.course_id, input.cardId],
+      )
+    ).rows[0];
+    const next = nextReview(before ? { box: before.box, dueOn: before.due_on } : null, input.known, today);
+    await c.query(
+      `INSERT INTO card_reviews (subject, course_id, card_id, box, known, due_on, reviewed_at)
+       VALUES ($1, $2, $3, $4, $5, $6::date, $7)
+       ON CONFLICT (subject, course_id, card_id) DO UPDATE
+         SET box = EXCLUDED.box, known = EXCLUDED.known, due_on = EXCLUDED.due_on, reviewed_at = EXCLUDED.reviewed_at`,
+      [subject, card.course_id, input.cardId, next.box, input.known, next.dueOn, now],
+    );
+  });
   return true;
 }
 
@@ -356,7 +389,6 @@ export interface MyCourse {
   percent: number;
   /** Null when every lesson is complete. */
   next: { href: string; title: string; summary: string; number: number } | null;
-  cardsDue: number;
 }
 
 export interface Revisit {
@@ -387,6 +419,8 @@ export interface Dashboard {
   week: Bar[];
   weeks: Bar[];
   cardsDue: number;
+  /** The course with the most cards due, whether or not a lesson of it was opened. */
+  review: { slug: string; title: string } | null;
   revisit: Revisit[];
   scores: MyScore[];
   /** Open assessments of completed courses the learner may start now and hasn't passed. */
@@ -412,10 +446,11 @@ export async function getDashboard(
     ),
     studyDays(pool, subject),
     // Due cards the published courses still show.
-    pool.query<{ slug: string; n: number }>(
-      `SELECT c.slug, count(*)::int AS n FROM card_reviews v JOIN courses c ON c.id = v.course_id
+    pool.query<{ slug: string; title: string; n: number }>(
+      `SELECT c.slug, r.title, count(*)::int AS n FROM card_reviews v JOIN courses c ON c.id = v.course_id
+       JOIN course_revisions r ON r.id = c.published_revision_id
        JOIN course_cards k ON k.revision_id = c.published_revision_id AND k.card_id = v.card_id
-       WHERE v.subject = $1 AND v.due_on <= $2::date GROUP BY c.slug`,
+       WHERE v.subject = $1 AND v.due_on <= $2::date GROUP BY c.slug, r.title ORDER BY n DESC, c.slug`,
       [subject, today],
     ),
     pool.query<{
@@ -428,8 +463,10 @@ export async function getDashboard(
       questions: GradedAttempt["questions"];
       answers: GradedAttempt["answers"] | null;
     }>(
-      `SELECT id, course_id, submitted_at, score, pass_percent, expired, questions, answers FROM assessment_attempts
-       WHERE subject = $1 AND submitted_at IS NOT NULL ORDER BY submitted_at LIMIT 200`,
+      `SELECT * FROM (
+         SELECT id, course_id, submitted_at, score, pass_percent, expired, questions, answers FROM assessment_attempts
+         WHERE subject = $1 AND submitted_at IS NOT NULL ORDER BY submitted_at DESC LIMIT 200) recent
+       ORDER BY submitted_at`,
       [subject],
     ),
     pool.query<{ course_id: string }>(
@@ -440,7 +477,6 @@ export async function getDashboard(
     inATopTen(pool, subject),
   ]);
 
-  const dueBySlug = new Map(due.rows.map((r) => [r.slug, r.n]));
   const byId = new Map(catalog.map((c) => [c.id, c]));
   const rowsByCourse = new Map<string, typeof progress.rows>();
   for (const r of progress.rows) rowsByCourse.set(r.course_id, [...(rowsByCourse.get(r.course_id) ?? []), r]);
@@ -473,7 +509,6 @@ export async function getDashboard(
             number: next.number,
           }
         : null,
-      cardsDue: dueBySlug.get(c.slug) ?? 0,
     });
   }
 
@@ -528,6 +563,7 @@ export async function getDashboard(
     week: thisWeek(completedOn, today),
     weeks: weekly(completedOn, today),
     cardsDue: due.rows.reduce((n, r) => n + r.n, 0),
+    review: due.rows[0] ? { slug: due.rows[0].slug, title: due.rows[0].title } : null,
     revisit: revisit.slice(0, 4),
     scores,
     readyToAssess: open

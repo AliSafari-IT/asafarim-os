@@ -65,7 +65,10 @@ export function StudyDeck({
   const key = knownKey(courseId);
   const ids = useMemo(() => cards.map((c) => c.cardId), [cards]);
   const byId = useMemo(() => new Map(cards.map((c) => [c.cardId, c])), [cards]);
-  const [known, setKnown] = useState<string[]>(account?.known ?? []);
+  const [known, setKnown] = useState<string[]>(() =>
+    // Marks of cards since taken out of the deck stay with the account; they don't count here.
+    (account?.known ?? []).filter((id) => cards.some((c) => c.cardId === id)),
+  );
   const [due, setDue] = useState<string[]>(account?.due ?? []);
   const startDue = Boolean(account?.startDue && ids.some((id) => account.due.includes(id)));
   const knownSet = useMemo(() => new Set(known), [known]);
@@ -79,6 +82,8 @@ export function StudyDeck({
   const deckRef = useRef<HTMLDivElement>(null);
   /** Set when a control inside the deck had focus just before the change that replaces it. */
   const keepFocus = useRef(false);
+  /** The latest mark of each card, so a failed save undoes only itself. */
+  const marks = useRef(new Map<string, number>());
   const swipeFrom = useRef<{ x: number; y: number } | null>(null);
   const swiped = useRef(false);
 
@@ -124,14 +129,27 @@ export function StudyDeck({
   const markCard = useCallback(
     (cardId: string, isKnown: boolean) => {
       if (account) {
-        const failed = () => notify.error("That card's mark wasn't saved. Check your connection and mark it again.");
+        const turn = (marks.current.get(cardId) ?? 0) + 1;
+        marks.current.set(cardId, turn);
+        const wasKnown = known.includes(cardId);
+        const wasDue = due.includes(cardId);
+        const failed = () => {
+          notify.error("That card's mark wasn't saved. Check your connection and mark it again.");
+          if (marks.current.get(cardId) !== turn) return;
+          setKnown((k) => withKnown(k, cardId, wasKnown));
+          setDue((d) => (wasDue ? [...new Set([...d, cardId])] : d.filter((id) => id !== cardId)));
+        };
+        const studied = () => {
+          const day = dayOf(new Date());
+          setDays((d) => withDay(d, day));
+          setToday(day);
+        };
         reviewCardAction(account.slug, cardId, isKnown, Intl.DateTimeFormat().resolvedOptions().timeZone).then(
-          (ok) => (ok ? undefined : failed()),
+          (ok) => (ok ? studied() : failed()),
           failed,
         );
-        setKnown(withKnown(known, cardId, isKnown));
+        setKnown((k) => withKnown(k, cardId, isKnown));
         setDue((d) => (isKnown ? d.filter((id) => id !== cardId) : [...new Set([...d, cardId])]));
-        setDays((d) => withDay(d, dayOf(new Date())));
         return;
       }
       let base = known;
@@ -142,7 +160,7 @@ export function StudyDeck({
       }
       save(withKnown(base, cardId, isKnown));
     },
-    [key, known, save, account],
+    [key, known, due, save, account],
   );
 
   /** Remember whether the keyboard was in the deck, before a click or key replaces the focused control. */
@@ -340,14 +358,14 @@ export function StudyDeck({
                 type="button"
                 className="secondary"
                 onClick={() => {
-                  save([]);
-                  setDue([]);
-                  if (account)
-                    resetCardsAction(account.slug).then(
-                      (ok) => (ok ? undefined : notify.error("Your marks weren't cleared. Try again.")),
-                      () => notify.error("Your marks weren't cleared. Try again."),
-                    );
-                  startRound("all", shuffle, new Set());
+                  const cleared = () => {
+                    save([]);
+                    setDue([]);
+                    startRound("all", shuffle, new Set());
+                  };
+                  if (!account) return cleared();
+                  const failed = () => notify.error("Your marks weren't cleared. Try again.");
+                  resetCardsAction(account.slug).then((ok) => (ok ? cleared() : failed()), failed);
                 }}
                 data-testid="reset-marks"
               >

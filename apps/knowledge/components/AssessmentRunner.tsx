@@ -62,7 +62,8 @@ export function AssessmentRunner(props: {
     if (submitted.current) return;
     submitted.current = true;
     startTransition(async () => {
-      const r = await submitAttemptAction(props.slug, props.attemptId, answers);
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const r = await submitAttemptAction(props.slug, props.attemptId, answers, tz);
       // Only a failure comes back: success navigates to the result.
       submitted.current = false;
       if (r && !r.ok) setError(ERRORS[r.error] ?? "The attempt couldn't be submitted. Try again.");

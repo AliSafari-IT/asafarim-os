@@ -29,6 +29,7 @@ export async function submitAttemptAction(
   slug: string,
   attemptId: string,
   answers: Record<string, string[]>,
+  tz?: string,
 ): Promise<SubmitResult> {
   if (!isSlug(String(slug)) || !isUuid(String(attemptId))) return { ok: false, error: "assessment_attempt_closed" };
   const g = await learnerGate();
@@ -36,6 +37,6 @@ export async function submitAttemptAction(
   const r = await submitAttempt(await db(), g.subject, attemptId, answers);
   if (!r.ok && r.error !== "attempt_closed") return { ok: false, error: `assessment_${r.error}` };
   // An assessment submitted counts as a day studied; its result never depends on that being saved.
-  if (r.ok) await recordStudy(await db(), g.subject, null).catch(() => undefined);
+  if (r.ok) await recordStudy(await db(), g.subject, tz).catch(() => undefined);
   redirect(`/courses/${slug}/assessment/attempts/${attemptId}?submitted=1`);
 }

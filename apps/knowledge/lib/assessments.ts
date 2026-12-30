@@ -43,6 +43,7 @@ import {
 import { getPublishedCourse, type PublishedCourse } from "./courses";
 import { checkCoverSvg, checkImageUrl, isAssetId } from "./media/validate";
 import { canCreateCourse, canManageCourse, seesAll, seesAllCourses, type Actor } from "./policy";
+import { inTransaction } from "./tx";
 
 type Pool = Pick<pg.Pool, "connect" | "query">;
 type Client = Pick<pg.PoolClient, "query">;
@@ -129,21 +130,6 @@ const toSettings = (r: SettingsRow | undefined): AssessmentSettings =>
         version: r.version,
       }
     : DEFAULT_SETTINGS;
-
-async function inTransaction<T>(pool: Pool, fn: (c: Client) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await fn(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw err;
-  } finally {
-    client.release();
-  }
-}
 
 const audit = (c: Client, actor: string, action: string, courseId: string, questionId: string | null, detail = "") =>
   c.query(
@@ -698,6 +684,28 @@ export async function getLearnerAssessment(
   };
 }
 
+/**
+ * The open assessment with the edition its questions belong to (migration 20). Read again when an instructor saved a
+ * question in between, so an attempt never carries the edition of questions it didn't ask; null if it keeps moving.
+ */
+async function openEdition(pool: Pool, slug: string) {
+  const edition = async () =>
+    (
+      await pool.query<{ e: string | null }>(
+        "SELECT knowledge_assessment_edition(id) AS e FROM courses WHERE slug = $1",
+        [slug],
+      )
+    ).rows[0]?.e ?? null;
+  let before = await edition();
+  for (let i = 0; ; i++) {
+    const found = await openAssessment(pool, slug);
+    const after = await edition();
+    if (before === after) return { found, edition: after };
+    if (i === 2) return { found, edition: null };
+    before = after;
+  }
+}
+
 /** Start (or resume) an attempt. */
 export async function startAttempt(
   pool: Pool,
@@ -706,7 +714,7 @@ export async function startAttempt(
   now = new Date(),
   random: () => number = Math.random,
 ): Promise<AssessmentResult<{ id: string; resumed: boolean }>> {
-  const found = await openAssessment(pool, slug);
+  const { found, edition } = await openEdition(pool, slug);
   if (!found?.settings) return { ok: false, error: "not_open" };
   const { course, settings, bank } = found;
   return inTransaction(pool, async (c) => {
@@ -761,7 +769,7 @@ export async function startAttempt(
     const id = randomUUID();
     await c.query(
       `INSERT INTO assessment_attempts (id, course_id, subject, started_at, deadline, questions, total, pass_percent, edition)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, knowledge_assessment_edition($2))`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [
         id,
         course.id,
@@ -771,6 +779,7 @@ export async function startAttempt(
         JSON.stringify(asked),
         asked.length,
         settings.passPercent,
+        edition,
       ],
     );
     return { ok: true, id, resumed: false } as const;

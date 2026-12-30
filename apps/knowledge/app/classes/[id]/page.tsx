@@ -62,7 +62,11 @@ export default async function ClassPage({ params, searchParams }: Props) {
         <p className="eyebrow">Class</p>
         <h1>{found.name}</h1>
         <p>
-          <Link href={`/courses/${course.slug}`}>{course.title}</Link>
+          {course.public ? (
+            <Link href={`/courses/${course.slug}`}>{course.title}</Link>
+          ) : (
+            `${course.title} (not published)`
+          )}
         </p>
         <Notices error={one(sp.error)} done={one(sp.done)} />
         <section className="card" aria-labelledby="class-ranking-heading">

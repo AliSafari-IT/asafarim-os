@@ -3,6 +3,8 @@
  * an account id. Without one a learner is in no ranking at all (lib/rankings.ts).
  */
 import type pg from "pg";
+import { assessmentTeaser } from "./assessments";
+import { inTransaction } from "./tx";
 
 type Pool = Pick<pg.Pool, "query">;
 
@@ -73,21 +75,25 @@ export async function setUsername(
 }
 
 /** No public name any more; every consent to be ranked goes with it: classes here, courses by ON DELETE CASCADE. */
-export async function removeUsername(pool: Pool, subject: string): Promise<void> {
-  await pool.query(
-    `WITH classes AS (UPDATE class_members SET on_board = false WHERE subject = $1 AND on_board)
-     DELETE FROM learner_profiles WHERE subject = $1`,
-    [subject],
-  );
+export async function removeUsername(pool: Pick<pg.Pool, "connect">, subject: string): Promise<void> {
+  await inTransaction(pool, async (c) => {
+    // The profile first: a class opt-in under way holds it (setOnClassBoard), so its consent is seen and cleared here.
+    await c.query("SELECT 1 FROM learner_profiles WHERE subject = $1 FOR UPDATE", [subject]);
+    await c.query("UPDATE class_members SET on_board = false WHERE subject = $1 AND on_board", [subject]);
+    await c.query("DELETE FROM learner_profiles WHERE subject = $1", [subject]);
+  });
 }
 
-/** The courses whose ranking the learner is in now. */
-export async function joinedBoards(pool: Pool, subject: string): Promise<{ slug: string; title: string }[]> {
+/** The public course rankings the learner joined; `open` is false while the course's assessment is closed. */
+export async function joinedBoards(
+  pool: Pool,
+  subject: string,
+): Promise<{ slug: string; title: string; open: boolean }[]> {
   const { rows } = await pool.query<{ slug: string; title: string }>(
     `SELECT c.slug, r.title FROM board_optins o JOIN courses c ON c.id = o.course_id
      JOIN course_revisions r ON r.id = coalesce(c.published_revision_id, c.draft_revision_id)
      WHERE o.subject = $1 AND c.published_revision_id IS NOT NULL ORDER BY r.title, c.slug`,
     [subject],
   );
-  return rows;
+  return Promise.all(rows.map(async (r) => ({ ...r, open: Boolean(await assessmentTeaser(pool, r.slug)) })));
 }

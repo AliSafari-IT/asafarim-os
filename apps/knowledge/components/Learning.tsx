@@ -98,7 +98,6 @@ export function ContinuePanel({ d, next }: { d: Dashboard; next: Recommendation 
 
 export function GoalPanel({ d }: { d: Dashboard }) {
   const done = d.week.reduce((sum, b) => sum + b.count, 0);
-  const due = d.courses.filter((c) => c.cardsDue > 0).sort((a, b) => b.cardsDue - a.cardsDue)[0];
   const share = d.goal ? Math.min(1, done / d.goal) : 0;
   const r = 40;
   const length = 2 * Math.PI * r;
@@ -143,13 +142,13 @@ export function GoalPanel({ d }: { d: Dashboard }) {
           <span className="muted">No study cards due today.</span>
         )}
       </p>
-      {due ? (
+      {d.review ? (
         <Link
           className="button-link secondary-link"
-          href={`/courses/${due.slug}/cards?due=1`}
+          href={`/courses/${d.review.slug}/cards?due=1`}
           data-testid="review-cards"
         >
-          Review {due.title}
+          Review {d.review.title}
         </Link>
       ) : null}
     </section>

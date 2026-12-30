@@ -180,12 +180,15 @@ export async function leaveClass(pool: Pool, subject: string, classId: string): 
   ]);
 }
 
-/** The member's own choice to be in this class's ranking. False when they aren't an active member with a username. */
+/**
+ * The member's own choice to be in this class's ranking. False when they aren't an active member with a username. The
+ * username is locked meanwhile, so giving it up at the same moment can't leave this consent behind (removeUsername).
+ */
 export async function setOnClassBoard(pool: Pool, subject: string, classId: string, on: boolean): Promise<boolean> {
   const { rowCount } = await pool.query(
     `UPDATE class_members m SET on_board = $3 FROM classes c
      WHERE c.id = m.class_id AND c.archived_at IS NULL AND m.class_id = $1 AND m.subject = $2 AND m.status = 'active'
-       AND (NOT $3 OR EXISTS (SELECT 1 FROM learner_profiles p WHERE p.subject = m.subject))`,
+       AND (NOT $3 OR EXISTS (SELECT 1 FROM learner_profiles p WHERE p.subject = m.subject FOR KEY SHARE))`,
     [classId, subject, on],
   );
   return Boolean(rowCount);
@@ -194,7 +197,8 @@ export async function setOnClassBoard(pool: Pool, subject: string, classId: stri
 export interface ClassView {
   id: string;
   name: string;
-  course: { id: string; slug: string; title: string };
+  /** `public` is false for an instructor's class on a course that isn't published. */
+  course: { id: string; slug: string; title: string; public: boolean };
   /** The viewer runs the course; they see the ranking and are not on it by that alone. */
   instructor: boolean;
   member: { onBoard: boolean } | null;
@@ -214,12 +218,14 @@ export async function getClass(
       course_id: string;
       slug: string;
       title: string;
+      public: boolean;
       owner_subject: string;
       status: MemberStatus | null;
       on_board: boolean | null;
     }>(
-      `SELECT c.name, c.course_id, co.slug, r.title, co.owner_subject, m.status, m.on_board
-       FROM classes c JOIN courses co ON co.id = c.course_id JOIN course_revisions r ON r.id = co.published_revision_id
+      `SELECT c.name, c.course_id, co.slug, r.title, co.published_revision_id IS NOT NULL AS public, co.owner_subject, m.status, m.on_board
+       FROM classes c JOIN courses co ON co.id = c.course_id
+       JOIN course_revisions r ON r.id = coalesce(co.published_revision_id, co.draft_revision_id)
        LEFT JOIN class_members m ON m.class_id = c.id AND m.subject = $2
        WHERE c.id = $1 AND c.archived_at IS NULL`,
       [classId, viewer.subject],
@@ -227,7 +233,7 @@ export async function getClass(
   ).rows[0];
   if (!row) return null;
   const instructor = canManageCourse(viewer, { ownerSubject: row.owner_subject });
-  const member = row.status === "active" ? { onBoard: Boolean(row.on_board) } : null;
+  const member = row.public && row.status === "active" ? { onBoard: Boolean(row.on_board) } : null;
   if (!instructor && !member) return null;
   const { rows } = await pool.query<RankedRow>(
     rankSql(`SELECT p.subject, p.username, s.score FROM (${BEST_SCORES}) s
@@ -239,7 +245,7 @@ export async function getClass(
   return {
     id: classId,
     name: row.name,
-    course: { id: row.course_id, slug: row.slug, title: row.title },
+    course: { id: row.course_id, slug: row.slug, title: row.title, public: row.public },
     instructor,
     member,
     board: toBoard(rows),

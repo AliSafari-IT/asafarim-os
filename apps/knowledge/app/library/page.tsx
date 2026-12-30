@@ -10,7 +10,7 @@ import { viewKey } from "@/lib/analytics/classify";
 import { recordPageView } from "@/lib/analytics/server";
 import { listPublished } from "@/lib/content";
 import { db } from "@/lib/db";
-import { lessonPlaces, publishedCatalog } from "@/lib/learning";
+import { lessonPlaces } from "@/lib/learning";
 import { one, type SearchParams } from "@/lib/params";
 import { listTopics } from "@/lib/taxonomy";
 
@@ -20,14 +20,23 @@ export const metadata: Metadata = {
   description: "Every article on ASafariM Knowledge, newest first.",
 };
 
+async function load(after: string | undefined) {
+  try {
+    const pool = await db();
+    const [page, topics] = await Promise.all([listPublished(pool, { after }), listTopics(pool)]);
+    const places = await lessonPlaces(
+      pool,
+      page.items.map((a) => a.id),
+    );
+    return { page, topics, places };
+  } catch {
+    return null;
+  }
+}
+
 export default async function LibraryPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const after = one((await searchParams).after);
-  const pool = await db();
-  const [page, catalog, topics] = await Promise.all([
-    listPublished(pool, { after }),
-    publishedCatalog(pool),
-    listTopics(pool),
-  ]);
+  const data = await load(after);
   await recordPageView(viewKey.library);
   return (
     <>
@@ -39,7 +48,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
           <p className="lead">Everything published here, newest first.</p>
           <SearchForm label="Search the library" />
           <p className="home-actions chips">
-            {topics
+            {(data?.topics ?? [])
               .filter((t) => !t.parentId)
               .map((t) => (
                 <Link key={t.id} className="chip" href={`/topics/${t.slug}`}>
@@ -49,14 +58,18 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
             <RssLink />
           </p>
         </header>
-        {page.items.length === 0 ? (
+        {data === null ? (
+          <div className="notice bad" role="alert" data-testid="unavailable">
+            Articles can&apos;t be loaded right now. Try again in a moment.
+          </div>
+        ) : data.page.items.length === 0 ? (
           <p className="muted" data-testid="empty">
             Nothing is published yet.
           </p>
         ) : (
-          <ArticleFeed articles={page.items} places={lessonPlaces(catalog)} featureFirst={!after} />
+          <ArticleFeed articles={data.page.items} places={data.places} featureFirst={!after} />
         )}
-        <Pager after={after} next={page.next} base="/library" label="Older articles" />
+        <Pager after={after} next={data?.page.next ?? null} base="/library" label="Older articles" />
       </main>
     </>
   );

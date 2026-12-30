@@ -779,7 +779,15 @@ $$;
 -- NULL = an attempt from before this column whose edition isn't known: it keeps its result and is in no ranking.
 ALTER TABLE assessment_attempts ADD COLUMN edition text;
 UPDATE assessment_attempts t SET edition = knowledge_assessment_edition(t.course_id)
-  FROM assessments a WHERE a.course_id = t.course_id AND t.started_at >= a.updated_at;`,
+  FROM assessments a WHERE a.course_id = t.course_id AND t.started_at >= a.updated_at
+    -- A lesson withdrawn since takes its questions with it, without touching the assessment.
+    AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(t.questions) asked WHERE NOT EXISTS (
+        SELECT 1 FROM assessment_questions q WHERE q.id = asked->>'id' AND q.status = 'active'
+          AND (q.lesson_id IS NULL OR EXISTS (
+            SELECT 1 FROM courses c JOIN course_lessons l ON l.revision_id = c.published_revision_id
+              JOIN content_items i ON i.id = l.item_id AND i.published_revision_id IS NOT NULL
+            WHERE c.id = a.course_id AND l.lesson_id = q.lesson_id))));`,
   },
   {
     version: 21,

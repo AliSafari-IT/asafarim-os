@@ -4,10 +4,9 @@ import { Notices } from "@/components/Notices";
 import { StudioTabs } from "@/components/StudioTabs";
 import { TopBar } from "@/components/TopBar";
 import { deletePathAction, savePathAction } from "@/app/studio/path-actions";
-import { listStudioCourses } from "@/lib/courses";
 import { db } from "@/lib/db";
 import { one, type SearchParams } from "@/lib/params";
-import { listStudioPaths, PATH_KINDS, PATH_LEVELS, PATH_LIMITS, type StudioPath } from "@/lib/paths";
+import { listPathCourses, listStudioPaths, PATH_KINDS, PATH_LEVELS, PATH_LIMITS, type StudioPath } from "@/lib/paths";
 import { seesAllCourses } from "@/lib/policy";
 import { requireStudio } from "@/lib/studio";
 
@@ -20,7 +19,7 @@ function PathForm({
   courses,
 }: {
   path: StudioPath | null;
-  courses: { id: string; title: string; status: string }[];
+  courses: { id: string; title: string; public: boolean }[];
 }) {
   return (
     <form action={savePathAction} data-testid={path ? "edit-path" : "new-path"}>
@@ -77,7 +76,7 @@ function PathForm({
               {courses.map((c) => (
                 <option key={c.id} value={c.id}>
                   {i + 1}. {c.title}
-                  {c.status === "published" ? "" : ` (${c.status})`}
+                  {c.public ? "" : " (not public)"}
                 </option>
               ))}
             </select>
@@ -106,10 +105,7 @@ export default async function StudioPathsPage({ searchParams }: { searchParams: 
     );
   if (!seesAllCourses(g.actor)) forbidden();
   const pool = await db();
-  const [paths, courses] = await Promise.all([
-    listStudioPaths(pool, g.actor),
-    listStudioCourses(pool, g.actor, { limit: 200 }),
-  ]);
+  const [paths, courses] = await Promise.all([listStudioPaths(pool, g.actor), listPathCourses(pool, g.actor)]);
   return (
     <>
       <TopBar next="/studio/paths" />
@@ -131,7 +127,7 @@ export default async function StudioPathsPage({ searchParams }: { searchParams: 
                 {p.published ? "published" : "draft"}
               </span>
             </summary>
-            <PathForm path={p} courses={courses.items} />
+            <PathForm path={p} courses={courses} />
             <details className="confirm">
               <summary>Delete this path</summary>
               <form action={deletePathAction}>
@@ -146,7 +142,7 @@ export default async function StudioPathsPage({ searchParams }: { searchParams: 
         ))}
         <section className="card" aria-labelledby="new-path-heading">
           <h2 id="new-path-heading">New path</h2>
-          <PathForm path={null} courses={courses.items} />
+          <PathForm path={null} courses={courses} />
         </section>
       </main>
     </>
