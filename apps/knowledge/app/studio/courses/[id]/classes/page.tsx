@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { changeClassAction, createClassAction, decideMemberAction } from "../../../class-actions";
 import { LocalTime } from "@/components/LocalTime";
+import { LearnerAvatar } from "@/components/Avatar";
 import { Notices } from "@/components/Notices";
 import { TopBar } from "@/components/TopBar";
 import { CLASS_LIMITS, listStudioClasses, type StudioClass } from "@/lib/classes";
@@ -101,7 +102,16 @@ export default async function StudioClassesPage({ params, searchParams }: Props)
                 <tbody>
                   {c.members.map((m) => (
                     <tr key={m.id}>
-                      <th scope="row">{m.username ?? <span className="muted">No username now</span>}</th>
+                      <th scope="row">
+                        {m.username ? (
+                          <span className="learner-name">
+                            <LearnerAvatar avatar={m.avatar} username={m.username} />
+                            <span>{m.username}</span>
+                          </span>
+                        ) : (
+                          <span className="muted">No username now</span>
+                        )}
+                      </th>
                       <td>{STATUS[m.status]}</td>
                       <td>
                         <LocalTime iso={m.requestedAt} withTime={false} />

@@ -2,7 +2,7 @@
  * A course's ranking: each learner's best server-graded score, on the assessment as it is now. Only learners who chose
  * a username AND joined this ranking exist here: everyone else is left out in the query, before ranking, counting and
  * limiting, so there is no gap, no count and no "anonymous" row that would give them away. What leaves this module is
- * a rank, a username, a score and whether the row is the viewer's own: never an account id or an email address.
+ * a rank, a username with its avatar, a score and whether the row is the viewer's own: never an account id or an email address.
  */
 import type pg from "pg";
 import { authMode } from "./auth-mode";
@@ -14,6 +14,8 @@ export const TOP_RANKS = 10;
 export interface BoardRow {
   rank: number;
   username: string;
+  /** One of lib/avatars.ts, or null. */
+  avatar: string | null;
   score: number;
   me: boolean;
 }
@@ -29,7 +31,7 @@ export interface Board {
 export type RankedRow = BoardRow & { participants: number };
 
 export const toBoard = (rows: RankedRow[]): Board => {
-  const clean = rows.map(({ rank, username, score, me }) => ({ rank, username, score, me }));
+  const clean = rows.map(({ rank, username, avatar, score, me }) => ({ rank, username, avatar, score, me }));
   return {
     top: clean.filter((r) => r.rank <= TOP_RANKS),
     mine: clean.find((r) => r.me && r.rank > TOP_RANKS) ?? null,
@@ -49,14 +51,14 @@ export const accountIsLive = (alias: string) =>
     ? `EXISTS (SELECT 1 FROM app_auth_users u WHERE u.id::text = ${alias}.subject AND u.disabled_at IS NULL)`
     : "TRUE";
 
-/** Rank the learners `eligible` selects (as `subject, username, score`). $2 = the viewer, $3 = the number of ranks. */
+/** Rank the learners `eligible` selects (as `subject, username, avatar, score`). $2 = the viewer, $3 = the number of ranks. */
 export const rankSql = (eligible: string) => `WITH eligible AS (${eligible}),
   ranked AS (
-    SELECT rank() OVER (ORDER BY score DESC)::int AS rank, username, score,
+    SELECT rank() OVER (ORDER BY score DESC)::int AS rank, username, avatar, score,
            coalesce(subject = $2::text, false) AS me, (count(*) OVER ())::int AS participants
     FROM eligible
   )
-  SELECT rank, username, score, me, participants FROM ranked WHERE rank <= $3 OR me
+  SELECT rank, username, avatar, score, me, participants FROM ranked WHERE rank <= $3 OR me
   ORDER BY rank, lower(username) COLLATE "C"`;
 
 /** Is there a ranking for this course: published, with an assessment learners can take. */
@@ -80,7 +82,7 @@ export async function getBoard(
   { preview = false }: { preview?: boolean } = {},
 ): Promise<Board> {
   const { rows } = await pool.query<RankedRow>(
-    rankSql(`SELECT p.subject, p.username, s.score FROM (${BEST_SCORES}) s
+    rankSql(`SELECT p.subject, p.username, p.avatar, s.score FROM (${BEST_SCORES}) s
       JOIN learner_profiles p ON p.subject = s.subject
       WHERE (EXISTS (SELECT 1 FROM board_optins o WHERE o.course_id = $1 AND o.subject = p.subject)
              ${preview ? "OR p.subject = $2" : ""})

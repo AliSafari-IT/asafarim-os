@@ -8,11 +8,22 @@ import { signIn } from "./session";
 const RANKING = "/courses/ship-a-web-app/rankings";
 const PRIVATE = /@example|e2e-(ghost|quiet|nora|omar|racer)|quiet_one/;
 
+/** What each row says, without the decorative avatar. */
 const rows = (page: Page) =>
   page
     .getByTestId("ranking")
     .locator("tbody tr")
-    .evaluateAll((trs) => trs.map((tr) => [...tr.children].map((c) => c.textContent!.trim()).join("|")));
+    .evaluateAll((trs) =>
+      trs.map((tr) =>
+        [...tr.children]
+          .map((cell) => {
+            const copy = cell.cloneNode(true) as HTMLElement;
+            for (const hidden of copy.querySelectorAll("[aria-hidden]")) hidden.remove();
+            return copy.textContent!.trim();
+          })
+          .join("|"),
+      ),
+    );
 
 test("a guest sees only those who take part, with no gap, count or trace of anyone else", async ({ page }) => {
   const response = await page.goto(RANKING);
@@ -86,6 +97,26 @@ test("a course without an assessment has no ranking page, and a ranking fits a p
     await page.goto(RANKING);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   }
+});
+
+test("a learner picks an avatar with the keyboard, and the ranking shows it", async ({ page }) => {
+  await signIn(page, "e2e-nora@example.test");
+  await page.goto("/account");
+  const form = page.getByTestId("avatar-form");
+  await form.getByRole("radio", { name: "First letter of your username" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(form.getByRole("radio", { name: "Fox" })).toBeChecked();
+  await form.getByRole("radio", { name: "Coral" }).check();
+  await form.getByRole("button", { name: "Save avatar" }).click();
+  await expect(page.locator(".current-avatar").getByTestId("learner-avatar")).toHaveAttribute(
+    "data-avatar",
+    "fox-coral",
+  );
+  await page.goto(RANKING);
+  await expect(page.getByTestId("ranking-me").getByTestId("learner-avatar")).toHaveAttribute(
+    "data-avatar",
+    "fox-coral",
+  );
 });
 
 test("a class is closed to guests and to people who only asked to join", async ({ page }) => {

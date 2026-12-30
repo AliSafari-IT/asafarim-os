@@ -6,13 +6,15 @@ import { signInAction } from "@/app/actions";
 import { removeUsernameAction } from "@/app/account/profile-actions";
 import { Notices } from "@/components/Notices";
 import { TopBar } from "@/components/TopBar";
+import { LearnerAvatar } from "@/components/Avatar";
+import { AvatarForm } from "@/components/AvatarForm";
 import { UsernameForm } from "@/components/UsernameForm";
 import { auth } from "@/lib/auth";
 import { authMode } from "@/lib/auth-mode";
 import { db } from "@/lib/db";
 import { describeAccess } from "@/lib/gate";
 import { one, type SearchParams } from "@/lib/params";
-import { getUsername, joinedBoards } from "@/lib/profile";
+import { getProfile, joinedBoards } from "@/lib/profile";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Account", robots: { index: false, follow: false } };
@@ -43,11 +45,12 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   }
   const subject = session.user.id;
   const pool = await db();
-  const [access, username, boards] = await Promise.all([
+  const [access, profile, boards] = await Promise.all([
     ownAccounts ? describeAccess(subject) : null,
-    getUsername(pool, subject),
+    getProfile(pool, subject),
     joinedBoards(pool, subject),
   ]);
+  const username = profile?.username ?? null;
   return (
     <>
       <TopBar next="/account" />
@@ -71,8 +74,14 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
             else on the site changes.
           </p>
           <UsernameForm username={username} back="/account" />
-          {username ? (
+          {profile ? (
             <>
+              <h3 id="avatar">Your avatar</h3>
+              <p className="current-avatar">
+                <LearnerAvatar {...profile} /> <strong>{profile.username}</strong>
+              </p>
+              <p className="muted">It is shown beside your username, in the same places and nowhere else.</p>
+              <AvatarForm avatar={profile.avatar} />
               <h3>Your course rankings</h3>
               {boards.length ? (
                 <ul data-testid="joined-boards">

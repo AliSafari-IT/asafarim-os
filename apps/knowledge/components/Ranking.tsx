@@ -3,6 +3,7 @@
  * own (the number is beside it). It only ever receives what everyone may see.
  */
 import Link from "next/link";
+import { LearnerAvatar } from "@/components/Avatar";
 import type { Board, BoardRow } from "@/lib/rankings";
 
 function Row({ row }: { row: BoardRow }) {
@@ -10,8 +11,11 @@ function Row({ row }: { row: BoardRow }) {
     <tr className={row.me ? "is-me" : undefined} data-testid={row.me ? "ranking-me" : "ranking-row"}>
       <td className="ranking-rank">{row.rank}</td>
       <th scope="row">
-        {row.username}
-        {row.me ? <span className="chip level">You</span> : null}
+        <span className="learner-name">
+          <LearnerAvatar avatar={row.avatar} username={row.username} />
+          <span>{row.username}</span>
+          {row.me ? <span className="chip level">You</span> : null}
+        </span>
       </th>
       <td>
         <span className="ranking-score">
@@ -77,7 +81,10 @@ export function BoardPreview({ row, username }: { row: BoardRow | null; username
       </div>
       <div>
         <dt>Learner</dt>
-        <dd>{row.username}</dd>
+        <dd className="learner-name">
+          <LearnerAvatar avatar={row.avatar} username={row.username} />
+          <span>{row.username}</span>
+        </dd>
       </div>
       <div>
         <dt>Best score</dt>

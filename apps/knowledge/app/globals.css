@@ -4047,6 +4047,136 @@ main.landing {
   flex-basis: 100%;
 }
 
+/* Avatars beside usernames (#519, lib/avatars.ts): a drawing on the colour the learner picked, the same in both themes. */
+.learner-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.learner-avatar svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.learner-avatar[data-colour="blue"],
+.avatar-form:has([value="blue"]:checked) [data-tinted] {
+  background: #a9cdf0;
+}
+.learner-avatar[data-colour="teal"],
+.avatar-form:has([value="teal"]:checked) [data-tinted] {
+  background: #8fd3cc;
+}
+.learner-avatar[data-colour="green"],
+.avatar-form:has([value="green"]:checked) [data-tinted] {
+  background: #bfdc9c;
+}
+.learner-avatar[data-colour="yellow"],
+.avatar-form:has([value="yellow"]:checked) [data-tinted] {
+  background: #f6dd8b;
+}
+.learner-avatar[data-colour="coral"],
+.avatar-form:has([value="coral"]:checked) [data-tinted] {
+  background: #f5b7a6;
+}
+.learner-avatar[data-colour="violet"],
+.avatar-form:has([value="violet"]:checked) [data-tinted] {
+  background: #c9bdf0;
+}
+.learner-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.learner-name > span:nth-child(2) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ranking th .learner-name .chip {
+  margin-left: 0;
+}
+.learner-name .chip {
+  flex: none;
+}
+/* On a phone the name needs the room: the score stays as a number. */
+@media (max-width: 520px) {
+  .ranking-rank {
+    width: 2.75rem;
+  }
+  .ranking tr > :last-child {
+    width: 4.5rem;
+  }
+  .ranking-bar {
+    display: none;
+  }
+  .ranking-score {
+    justify-content: flex-end;
+  }
+}
+.current-avatar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.current-avatar .learner-avatar {
+  width: 56px;
+  height: 56px;
+  font-size: 1.4rem;
+}
+.avatar-form fieldset {
+  border: 0;
+  margin: 0 0 16px;
+  padding: 0;
+}
+.avatar-form legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.avatar-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.avatar-choice {
+  position: relative;
+  display: block;
+  margin: 0;
+  cursor: pointer;
+}
+.avatar-choice input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.avatar-choice .learner-avatar {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  font-size: 1.2rem;
+  border: 3px solid var(--card);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.avatar-choice input:checked + .learner-avatar {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+.avatar-choice input:focus-visible + .learner-avatar {
+  outline: 3px solid var(--ink);
+  outline-offset: 4px;
+}
+
 .roster {
   width: 100%;
   border-collapse: collapse;

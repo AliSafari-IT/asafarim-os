@@ -109,6 +109,12 @@ Every action's outcome pops up as a toast from the shared `@asafarim/notify` pac
 - **Account ids** no longer leave the server with comments: the engagement routes answer `mine` instead of `userId`, and an address stored as a name shows as "Anonymous".
 - **Rolling back** past migration 20 is safe: older code ignores the new tables and column. Attempts made meanwhile have no edition and stay out of rankings.
 
+## Avatars
+
+- A learner with a username can pick an avatar at `/account`: one of the drawings and colours in `lib/avatars.ts` (`learner_profiles.avatar`, migration 22). Without one, the username's first letter is shown. It appears only where the username does: rankings, class rankings and rosters.
+- There is no upload, so there is nothing to moderate and no photo or address to leak. Comments keep showing the account's name without this avatar: the same drawing on both would tell who is behind a username.
+- **Rolling back** past migration 22 is safe: older code ignores the column.
+
 ## Classes (#519)
 
 - A class (`classes`, `class_members`, migration 21, `lib/classes.ts`) belongs to one course. Whoever manages the course runs its classes at `/studio/courses/:id/classes`: create one, share its ten-character code, approve or remove learners, replace the code, archive the class.

@@ -43,7 +43,7 @@ export interface StudioClass {
   id: string;
   name: string;
   joinCode: string;
-  members: { id: string; username: string | null; status: MemberStatus; requestedAt: string }[];
+  members: { id: string; username: string | null; avatar: string | null; status: MemberStatus; requestedAt: string }[];
 }
 
 /** A course's open classes with their rosters; null when the person doesn't manage the course. */
@@ -54,8 +54,15 @@ export async function listStudioClasses(pool: Pool, actor: Actor, courseId: stri
       "SELECT id, name, join_code FROM classes WHERE course_id = $1 AND archived_at IS NULL ORDER BY created_at DESC, id",
       [courseId],
     ),
-    pool.query<{ id: string; class_id: string; username: string | null; status: MemberStatus; requested_at: Date }>(
-      `SELECT m.id, m.class_id, p.username, m.status, m.requested_at
+    pool.query<{
+      id: string;
+      class_id: string;
+      username: string | null;
+      avatar: string | null;
+      status: MemberStatus;
+      requested_at: Date;
+    }>(
+      `SELECT m.id, m.class_id, p.username, p.avatar, m.status, m.requested_at
        FROM class_members m JOIN classes c ON c.id = m.class_id LEFT JOIN learner_profiles p ON p.subject = m.subject
        WHERE c.course_id = $1 AND c.archived_at IS NULL
        ORDER BY CASE m.status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, lower(p.username), m.id`,
@@ -68,7 +75,13 @@ export async function listStudioClasses(pool: Pool, actor: Actor, courseId: stri
     joinCode: c.join_code,
     members: members.rows
       .filter((m) => m.class_id === c.id)
-      .map((m) => ({ id: m.id, username: m.username, status: m.status, requestedAt: m.requested_at.toISOString() })),
+      .map((m) => ({
+        id: m.id,
+        username: m.username,
+        avatar: m.avatar,
+        status: m.status,
+        requestedAt: m.requested_at.toISOString(),
+      })),
   }));
 }
 
@@ -236,7 +249,7 @@ export async function getClass(
   const member = row.public && row.status === "active" ? { onBoard: Boolean(row.on_board) } : null;
   if (!instructor && !member) return null;
   const { rows } = await pool.query<RankedRow>(
-    rankSql(`SELECT p.subject, p.username, s.score FROM (${BEST_SCORES}) s
+    rankSql(`SELECT p.subject, p.username, p.avatar, s.score FROM (${BEST_SCORES}) s
       JOIN learner_profiles p ON p.subject = s.subject
       JOIN class_members m ON m.subject = p.subject AND m.class_id = $4 AND m.status = 'active'
       WHERE (m.on_board ${preview ? "OR p.subject = $2" : ""}) AND ${accountIsLive("p")}`),

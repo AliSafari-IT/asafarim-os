@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { getPublishedCourse } from "@/lib/courses";
 import { db } from "@/lib/db";
 import { learnerGate } from "@/lib/learner";
-import { removeUsername, setUsername } from "@/lib/profile";
+import { removeUsername, setAvatar, setUsername } from "@/lib/profile";
 import { joinBoard, leaveBoard } from "@/lib/rankings";
 import { createLimiter, type Limiter } from "@/lib/rate-limit";
 import { isSlug } from "@/lib/validation";
@@ -31,6 +31,14 @@ export async function saveUsernameAction(formData: FormData) {
   if (!limiter.take(gate.subject).ok) redirect(`${back}?error=username_busy`);
   const r = await setUsername(await db(), gate.subject, field(formData, "username"));
   redirect(r.ok ? `${back}?done=username_saved` : `${back}?error=${r.error}`);
+}
+
+export async function saveAvatarAction(formData: FormData) {
+  const gate = await learnerGate();
+  if (!gate.ok) redirect(`/account?error=learning_${gate.error}`);
+  const picture = field(formData, "picture");
+  const saved = await setAvatar(await db(), gate.subject, picture ? `${picture}-${field(formData, "colour")}` : null);
+  redirect(saved ? "/account?done=avatar_saved#avatar" : "/account?error=avatar_invalid#avatar");
 }
 
 export async function removeUsernameAction() {

@@ -7,7 +7,15 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { changeBank, getStudioAssessment, startAttempt, submitAttempt, updateSettings } from "../lib/assessments";
 import { withdrawArticle } from "../lib/content";
 import { MIGRATIONS } from "../lib/migrations";
-import { checkUsername, getUsername, joinedBoards, removeUsername, setUsername } from "../lib/profile";
+import {
+  checkUsername,
+  getProfile,
+  getUsername,
+  joinedBoards,
+  removeUsername,
+  setAvatar,
+  setUsername,
+} from "../lib/profile";
 import { firstBoard, getBoard, hasBoard, inATopTen, joinBoard, leaveBoard, myScore } from "../lib/rankings";
 import {
   ADMIN_URL,
@@ -78,9 +86,9 @@ describe.skipIf(!ADMIN_URL)("rankings on PostgreSQL", () => {
     // Ranks start at 1 with no gap for those left out; ties share a rank and are ordered by name.
     expect(board).toEqual({
       top: [
-        { rank: 1, username: "Abe", score: 90, me: false },
-        { rank: 1, username: "bea", score: 90, me: false },
-        { rank: 3, username: "cas", score: 70, me: false },
+        { rank: 1, username: "Abe", avatar: null, score: 90, me: false },
+        { rank: 1, username: "bea", avatar: null, score: 90, me: false },
+        { rank: 3, username: "cas", avatar: null, score: 70, me: false },
       ],
       mine: null,
       participants: 3,
@@ -95,7 +103,8 @@ describe.skipIf(!ADMIN_URL)("rankings on PostgreSQL", () => {
     for (const viewer of [null, id("bea")]) {
       const board = await getBoard(pool, course.id, viewer);
       expect(JSON.stringify(board)).not.toMatch(/@|example|private|subject|ghost/);
-      for (const row of board.top) expect(Object.keys(row).sort()).toEqual(["me", "rank", "score", "username"]);
+      for (const row of board.top)
+        expect(Object.keys(row).sort()).toEqual(["avatar", "me", "rank", "score", "username"]);
     }
     expect((await getBoard(pool, course.id, id("bea"))).top.filter((r) => r.me).map((r) => r.username)).toEqual([
       "bea",
@@ -104,7 +113,7 @@ describe.skipIf(!ADMIN_URL)("rankings on PostgreSQL", () => {
 
   it("previews the learner's place to them alone", async () => {
     const preview = await getBoard(pool, course.id, id("private"), { preview: true });
-    expect(preview.top[0]).toEqual({ rank: 1, username: "private", score: 100, me: true });
+    expect(preview.top[0]).toEqual({ rank: 1, username: "private", avatar: null, score: 100, me: true });
     expect((await names()).map((r) => r[1])).not.toContain("private");
   });
 
@@ -150,11 +159,37 @@ describe.skipIf(!ADMIN_URL)("rankings on PostgreSQL", () => {
     const board = await getBoard(pool, course.id, id("last"));
     expect(board.top).toHaveLength(15);
     expect(board.top.at(-1)).toMatchObject({ rank: 4, username: "tie_11" });
-    expect(board.mine).toEqual({ rank: 16, username: "last", score: 50, me: true });
+    expect(board.mine).toEqual({ rank: 16, username: "last", avatar: null, score: 50, me: true });
     expect(board.participants).toBe(16);
     expect((await getBoard(pool, course.id, null)).mine).toBeNull();
     expect(await inATopTen(pool, id("bea"))).toBe(true);
     expect(await inATopTen(pool, id("last"))).toBe(false);
+  });
+
+  it("shows only an avatar from the set, and forgets it with the username", async () => {
+    const avatar = async () => (await getBoard(pool, course.id, id("Abe"))).top.find((r) => r.me)?.avatar;
+    expect(await setAvatar(pool, id("Abe"), "fox-teal")).toBe(true);
+    expect(await avatar()).toBe("fox-teal");
+    for (const bad of [
+      "",
+      "fox",
+      "fox-",
+      "fox-pink",
+      "wolf-teal",
+      "fox-teal-x",
+      "constructor-teal",
+      "https://x.example/me.png",
+    ])
+      expect(await setAvatar(pool, id("Abe"), bad), bad).toBe(false);
+    expect(await avatar()).toBe("fox-teal");
+    expect(await setAvatar(pool, id("Abe"), null)).toBe(true);
+    expect(await avatar()).toBeNull();
+    expect(await setAvatar(pool, "no-profile", "fox-teal")).toBe(false);
+    await setUsername(pool, "temporary", "temporary");
+    await setAvatar(pool, "temporary", "owl-blue");
+    await removeUsername(pool, "temporary");
+    await setUsername(pool, "temporary", "temporary");
+    expect(await getProfile(pool, "temporary")).toEqual({ username: "temporary", avatar: null });
   });
 
   it("forgets a learner at once when they leave or remove their username", async () => {
