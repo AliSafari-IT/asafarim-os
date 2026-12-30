@@ -72,9 +72,13 @@ export async function setUsername(
   }
 }
 
-/** No public name any more; every consent to be ranked goes with it (ON DELETE CASCADE). */
+/** No public name any more; every consent to be ranked goes with it: classes here, courses by ON DELETE CASCADE. */
 export async function removeUsername(pool: Pool, subject: string): Promise<void> {
-  await pool.query("DELETE FROM learner_profiles WHERE subject = $1", [subject]);
+  await pool.query(
+    `WITH classes AS (UPDATE class_members SET on_board = false WHERE subject = $1 AND on_board)
+     DELETE FROM learner_profiles WHERE subject = $1`,
+    [subject],
+  );
 }
 
 /** The courses whose ranking the learner is in now. */

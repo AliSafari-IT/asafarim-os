@@ -45,6 +45,8 @@ export default defineApp({
       "/library",
       "/paths/**",
       "/learning",
+      // A class page answers 404 to anyone but its members and instructors; the app checks on every request.
+      "/classes/**",
       // The public username; signed out, the page only offers to sign in.
       "/account",
       "/articles/**",

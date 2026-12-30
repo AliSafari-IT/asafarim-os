@@ -104,6 +104,13 @@ Every action's outcome pops up as a toast from the shared `@asafarim/notify` pac
 - **Account ids** no longer leave the server with comments: the engagement routes answer `mine` instead of `userId`, and an address stored as a name shows as "Anonymous".
 - **Rolling back** past migration 20 is safe: older code ignores the new tables and column. Attempts made meanwhile have no edition and stay out of rankings.
 
+## Classes (#519)
+
+- A class (`classes`, `class_members`, migration 21, `lib/classes.ts`) belongs to one course. Whoever manages the course runs its classes at `/studio/courses/:id/classes`: create one, share its ten-character code, approve or remove learners, replace the code, archive the class.
+- A learner enters the code under My learning and is in the class only once approved. A username is needed to ask, so the instructor knows who it is. The roster shows usernames and membership ids, never an account id or an address, and membership is never inferred from an address.
+- `/classes/:id` is for active members and the course's instructors; it is a 404 to anyone else. Its ranking has the course ranking's rules (`rankSql`) plus active membership and the member's own consent for this class, separate from the public ranking. Removal, leaving, archiving or giving up the username ends it at once.
+- **Rolling back** past migration 21 is safe: older code ignores the tables.
+
 ## Run and test
 
 ```bash

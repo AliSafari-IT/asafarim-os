@@ -5,6 +5,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { signInAction } from "@/app/actions";
+import { joinClassAction, leaveClassAction } from "@/app/classes/actions";
 import { setGoalAction } from "@/app/learning/actions";
 import {
   AchievementList,
@@ -19,6 +20,7 @@ import { Notices } from "@/components/Notices";
 import { TopBar } from "@/components/TopBar";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { myClasses } from "@/lib/classes";
 import { getDashboard, publishedCatalog } from "@/lib/learning";
 import { GOAL } from "@/lib/learning-core";
 import { one, type SearchParams } from "@/lib/params";
@@ -52,7 +54,11 @@ export default async function LearningPage({ searchParams }: { searchParams: Pro
     );
   const pool = await db();
   const catalog = await publishedCatalog(pool);
-  const [d, paths] = await Promise.all([getDashboard(pool, subject, catalog), listPaths(pool, catalog)]);
+  const [d, paths, classes] = await Promise.all([
+    getDashboard(pool, subject, catalog),
+    listPaths(pool, catalog),
+    myClasses(pool, subject),
+  ]);
   return (
     <>
       <TopBar next="/learning" />
@@ -120,6 +126,49 @@ export default async function LearningPage({ searchParams }: { searchParams: Pro
             ) : null}
           </div>
         ) : null}
+
+        <section className="card" id="classes" aria-labelledby="classes-heading" data-testid="my-classes">
+          <h2 id="classes-heading">Classes</h2>
+          {classes.length ? (
+            <ul className="plain-list">
+              {classes.map((c) => (
+                <li key={c.id}>
+                  {c.status === "active" ? <Link href={`/classes/${c.id}`}>{c.name}</Link> : <strong>{c.name}</strong>}
+                  <span className="muted">
+                    {c.courseTitle}
+                    {c.status === "pending" ? " · waiting for the instructor" : ""}
+                  </span>
+                  {c.status === "pending" ? (
+                    <form action={leaveClassAction} className="inline">
+                      <input type="hidden" name="class" value={c.id} />
+                      <button type="submit" className="secondary">
+                        Take back the request
+                      </button>
+                    </form>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">Is your instructor using a class here? Enter the code they gave you.</p>
+          )}
+          <form action={joinClassAction} className="inline-form" data-testid="join-class">
+            <label>
+              Class code
+              <input
+                name="code"
+                maxLength={20}
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                required
+              />
+            </label>
+            <button type="submit" className="secondary">
+              Ask to join
+            </button>
+          </form>
+        </section>
 
         <section className="home-section" aria-labelledby="milestones-heading">
           <h2 id="milestones-heading">Milestones</h2>

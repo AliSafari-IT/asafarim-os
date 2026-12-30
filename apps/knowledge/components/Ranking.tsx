@@ -67,6 +67,30 @@ export function ScoringNote() {
   );
 }
 
+/** Exactly what others will see, before anyone agrees to it. */
+export function BoardPreview({ row, username }: { row: BoardRow | null; username: string }) {
+  return row ? (
+    <dl className="ranking-preview" data-testid="ranking-preview">
+      <div>
+        <dt>Rank</dt>
+        <dd>{row.rank}</dd>
+      </div>
+      <div>
+        <dt>Learner</dt>
+        <dd>{row.username}</dd>
+      </div>
+      <div>
+        <dt>Best score</dt>
+        <dd>{row.score}%</dd>
+      </div>
+    </dl>
+  ) : (
+    <p data-testid="ranking-preview">
+      <strong>{username}</strong>, with your rank and best score once you have one.
+    </p>
+  );
+}
+
 export function TopLearners({ course, board }: { course: { slug: string; title: string }; board: Board }) {
   return (
     <section className="card" aria-labelledby="top-learners-heading" data-testid="top-learners">

@@ -26,7 +26,9 @@ export interface Board {
   participants: number;
 }
 
-const split = (rows: (BoardRow & { participants: number })[]): Board => {
+export type RankedRow = BoardRow & { participants: number };
+
+export const toBoard = (rows: RankedRow[]): Board => {
   const clean = rows.map(({ rank, username, score, me }) => ({ rank, username, score, me }));
   return {
     top: clean.filter((r) => r.rank <= TOP_RANKS),
@@ -77,7 +79,7 @@ export async function getBoard(
   viewer: string | null,
   { preview = false }: { preview?: boolean } = {},
 ): Promise<Board> {
-  const { rows } = await pool.query<BoardRow & { participants: number }>(
+  const { rows } = await pool.query<RankedRow>(
     rankSql(`SELECT p.subject, p.username, s.score FROM (${BEST_SCORES}) s
       JOIN learner_profiles p ON p.subject = s.subject
       WHERE (EXISTS (SELECT 1 FROM board_optins o WHERE o.course_id = $1 AND o.subject = p.subject)
@@ -85,7 +87,7 @@ export async function getBoard(
         AND ${accountIsLive("p")}`),
     [courseId, viewer, TOP_RANKS],
   );
-  return split(rows);
+  return toBoard(rows);
 }
 
 export async function isJoined(pool: Pool, courseId: string, subject: string): Promise<boolean> {
