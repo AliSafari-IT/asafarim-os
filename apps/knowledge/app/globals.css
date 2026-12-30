@@ -3404,7 +3404,7 @@ main.studio .badge.withdrawn-quiet {
 .nav-menu a:focus-visible {
   background: var(--card-2);
 }
-@media (max-width: 640px) {
+@media (max-width: 860px) {
   .tools > .nav-link {
     display: none;
   }

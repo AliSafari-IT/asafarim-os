@@ -9,7 +9,7 @@ import { defineApp } from "@asafarim/app-manifest";
 export default defineApp({
   id: "knowledge",
   name: "ASafariM Knowledge",
-  version: "0.10.3",
+  version: "1.0.0",
   platform: ">=0.1 <1",
   owner: "ASafariM Digital",
   // Live since #361. The dev gateway is generated from this; production routes it through
@@ -165,7 +165,8 @@ export default defineApp({
     ],
     status: "active",
     launcher: {
-      description: "Technical articles and learning from ASafariM: read what has been published, write in the studio.",
+      description:
+        "Guided courses, projects and articles from ASafariM: learn at your own pace and keep your progress.",
       meta: "asafarim.dev",
       // Public: published articles are for everyone, so every signed-in person sees the tile. The studio
       // still needs knowledge.author or knowledge.editor.

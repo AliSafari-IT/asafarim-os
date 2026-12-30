@@ -1,15 +1,20 @@
 # apps/knowledge
 
-**ASafariM Knowledge** (`knowledge`): technical publishing and learning on ASafariM OS. This is **Phase 0** (#354), one working slice: authors write an article draft in the studio, publish a specific revision, anyone reads it, and the author can withdraw it. The design is in asafarim-docs, `ventures/asafarim-os/specs/ai-publishing-learning-platform.md`.
+**ASafariM Knowledge** (`knowledge`): a personal learning platform and library on ASafariM OS (#354, #519). Authors publish courses, learning paths, assessments and articles; learners follow them, keep their progress and, if they want to, compare best scores. The design is in asafarim-docs, `ventures/asafarim-os/specs/ai-publishing-learning-platform.md` and `ventures/asafarim-os/specs/knowledge-learning.md`.
 
-| Path                           | Who                                        | What                                                            |
-| ------------------------------ | ------------------------------------------ | --------------------------------------------------------------- |
-| `/`                            | anyone                                     | published articles, newest first                                |
-| `/articles/<slug>`             | anyone                                     | one published article; anything else is a 404                   |
-| `/studio`                      | `knowledge.content.create` (gateway + app) | your articles (every article for an editor), create             |
-| `/studio/content/<id>`         | the owner, or an editor                    | edit and save the draft, publish a revision, withdraw           |
-| `/studio/content/<id>/preview` | the owner, or an editor                    | the draft head (or `?rev=<n>`) as the public page would show it |
-| `/studio/content/<id>/compare` | the owner, or an editor                    | `?from=&to=`: two revision numbers, `head`, or `autosave`       |
+| Path                                            | Who                                        | What                                                             |
+| ----------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------- |
+| `/`                                             | anyone                                     | featured path, topics and new lessons; signed in: your next step |
+| `/library`, `/courses`, `/paths/<slug>`         | anyone                                     | articles and videos, courses, one learning path                  |
+| `/learning`, `/account`                         | signed in                                  | progress, goals, study cards, classes; username and rankings     |
+| `/courses/<slug>/rankings`                      | anyone                                     | best scores of learners who opted in                             |
+| `/classes/<id>`                                 | members and the course's instructors       | one class and its ranking                                        |
+| `/studio/paths`, `/studio/courses/<id>/classes` | editors; the course's managers             | learning paths; class rosters                                    |
+| `/articles/<slug>`                              | anyone                                     | one published article; anything else is a 404                    |
+| `/studio`                                       | `knowledge.content.create` (gateway + app) | your articles (every article for an editor), create              |
+| `/studio/content/<id>`                          | the owner, or an editor                    | edit and save the draft, publish a revision, withdraw            |
+| `/studio/content/<id>/preview`                  | the owner, or an editor                    | the draft head (or `?rev=<n>`) as the public page would show it  |
+| `/studio/content/<id>/compare`                  | the owner, or an editor                    | `?from=&to=`: two revision numbers, `head`, or `autosave`        |
 
 ## Permissions and roles
 
