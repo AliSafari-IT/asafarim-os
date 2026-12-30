@@ -17,14 +17,17 @@ export async function register() {
   const { scheduleMediaCleanup } = await import("./lib/media/schedule");
   scheduleMediaCleanup();
   if (process.env.DATABASE_URL) {
-    // Started before the database (a server reboot): wait for it. A register() that throws is a 500 on every request (#517).
-    const [{ waitForDatabase }, { db }] = await Promise.all([import("./lib/db-wait"), import("./lib/db")]);
-    await waitForDatabase(db);
+    const { db } = await import("./lib/db");
     // Knowledge's own accounts (#481): the package's tables, in this database, before the first sign-in.
     const { authMode } = await import("./lib/auth-mode");
     if (authMode() === "app-auth") {
-      const { migrate } = await import("@asafarim/app-auth/migrations");
-      const applied = await migrate(await db());
+      const [{ migrate }, { waitForDatabase }] = await Promise.all([
+        import("@asafarim/app-auth/migrations"),
+        import("./lib/db-wait"),
+      ]);
+      // Started before the database (a server reboot): wait for it. A register() that throws is a 500 on every
+      // request (#517).
+      const applied = await migrate(await waitForDatabase(db));
       if (applied.length) console.log(`app-auth migrations applied: ${applied.join(", ")}`);
       const { knowledgeAppAuth } = await import("./lib/app-auth");
       knowledgeAppAuth(); // validates the app-auth settings now: a wrong config refuses to start
