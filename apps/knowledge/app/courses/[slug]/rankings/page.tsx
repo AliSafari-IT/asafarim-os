@@ -9,7 +9,7 @@ import { signInAction } from "@/app/actions";
 import { joinRankingAction, leaveRankingAction } from "@/app/account/profile-actions";
 import { CourseTabs } from "@/components/CourseTabs";
 import { Notices } from "@/components/Notices";
-import { RankingTable, ScoringNote } from "@/components/Ranking";
+import { BoardPreview, RankingTable, ScoringNote } from "@/components/Ranking";
 import { TopBar } from "@/components/TopBar";
 import { UsernameForm } from "@/components/UsernameForm";
 import { viewKey } from "@/lib/analytics/classify";
@@ -124,29 +124,8 @@ async function Participation({ slug, courseId, subject }: { slug: string; course
       ) : (
         <>
           <p>If you join, everyone, signed in or not, will see exactly this, and it will follow your best score:</p>
-          {row ? (
-            <dl className="ranking-preview" data-testid="ranking-preview">
-              <div>
-                <dt>Rank</dt>
-                <dd>{row.rank}</dd>
-              </div>
-              <div>
-                <dt>Learner</dt>
-                <dd>{row.username}</dd>
-              </div>
-              <div>
-                <dt>Best score</dt>
-                <dd>{row.score}%</dd>
-              </div>
-            </dl>
-          ) : (
-            <>
-              <p data-testid="ranking-preview">
-                <strong>{username}</strong>, with your rank and best score once you have one.
-              </p>
-              {takeIt}
-            </>
-          )}
+          <BoardPreview row={row ?? null} username={username} />
+          {row ? null : takeIt}
         </>
       )}
       <form action={joined ? leaveRankingAction : joinRankingAction}>

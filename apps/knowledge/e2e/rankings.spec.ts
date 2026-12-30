@@ -87,3 +87,24 @@ test("a course without an assessment has no ranking page, and a ranking fits a p
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   }
 });
+
+test("a class is closed to guests and to people who only asked to join", async ({ page }) => {
+  await signIn(page, "e2e-nora@example.test");
+  await page.goto("/learning#classes");
+  await page.getByTestId("my-classes").getByRole("link", { name: "Evening group" }).click();
+  await expect(page.getByTestId("ranking-me")).toContainText("Nora");
+  expect(await page.content()).not.toMatch(/@example|omar_k/);
+  const url = page.url();
+
+  await page.context().clearCookies();
+  await page.goto(url);
+  await expect(page.getByTestId("class-sign-in")).toBeVisible();
+  expect(await page.content()).not.toContain("Evening group");
+
+  await signIn(page, "e2e-omar@example.test");
+  await page.goto("/learning");
+  await page.getByTestId("join-class").getByRole("textbox").fill("evening-234");
+  await page.getByTestId("join-class").getByRole("button").click();
+  await expect(page.getByTestId("my-classes")).toContainText("waiting for the instructor");
+  expect((await page.goto(url))?.status()).toBe(404);
+});

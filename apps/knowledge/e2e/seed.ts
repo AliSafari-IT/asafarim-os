@@ -18,6 +18,7 @@ import { changeBank, saveQuestion, startAttempt, submitAttempt, updateSettings }
 import { createCourse, editCourse, getPublishedCourse, publishCourse, type CourseEdit } from "../lib/courses";
 import { setUsername } from "../lib/profile";
 import { joinBoard } from "../lib/rankings";
+import { createClass, decideMember, listStudioClasses, requestToJoin, setOnClassBoard } from "../lib/classes";
 import { savePath } from "../lib/paths";
 import { parseDoc } from "../lib/doc";
 import { classify, createTag } from "../lib/taxonomy";
@@ -215,6 +216,14 @@ export default async function seed() {
       if (username) ok(await setUsername(pool, subject, username));
       if (joins) await joinBoard(pool, subject, course.id);
     }
+
+    // A class with one approved member; its ranking is for them and the author alone (rankings.spec.ts).
+    const group = ok(await createClass(pool, author, course.id, "Evening group"));
+    await pool.query("UPDATE classes SET join_code = 'EVENING234' WHERE id = $1", [group.id]);
+    ok(await requestToJoin(pool, "e2e-nora@example.test", "EVENING234"));
+    const [seeded] = (await listStudioClasses(pool, author, course.id))!;
+    await decideMember(pool, author, seeded!.members[0]!.id, "active");
+    await setOnClassBoard(pool, "e2e-nora@example.test", group.id, true);
 
     // A second course, still a draft and without an assessment: the Studio's Assessments list offers to start one.
     ok(await createCourse(pool, author, { slug: "testing-in-practice", title: "Testing in practice" }));

@@ -4046,3 +4046,33 @@ main.landing {
 #username-help {
   flex-basis: 100%;
 }
+
+.roster {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0 16px;
+}
+.roster th,
+.roster td {
+  padding: 8px 8px 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.roster td.actions {
+  text-align: right;
+}
+@media (max-width: 520px) {
+  .roster tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+  }
+  .roster thead,
+  .roster td:nth-child(3) {
+    display: none;
+  }
+  .roster td.actions {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+}

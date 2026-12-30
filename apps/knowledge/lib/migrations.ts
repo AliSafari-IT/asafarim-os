@@ -781,6 +781,39 @@ ALTER TABLE assessment_attempts ADD COLUMN edition text;
 UPDATE assessment_attempts t SET edition = knowledge_assessment_edition(t.course_id)
   FROM assessments a WHERE a.course_id = t.course_id AND t.started_at >= a.updated_at;`,
   },
+  {
+    version: 21,
+    name: "classes: an instructor's roster for one course, and its members' own consent to the class ranking",
+    sql: `
+-- A class belongs to one course and is run by whoever manages that course. Learners ask to join with its code (random,
+-- replaceable); nobody is in it before the instructor approves them, and nothing is ever inferred from an address.
+CREATE TABLE classes (
+  id          text PRIMARY KEY,
+  course_id   text NOT NULL REFERENCES courses (id),
+  name        text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  join_code   text NOT NULL UNIQUE CHECK (join_code ~ '^[A-Z2-9]{10}$'),
+  created_by  text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  archived_at timestamptz
+);
+CREATE INDEX classes_course ON classes (course_id, created_at DESC);
+
+-- id names a membership in the instructor's forms, so an account's id never reaches a page.
+CREATE TABLE class_members (
+  id           text PRIMARY KEY,
+  class_id     text NOT NULL REFERENCES classes (id),
+  subject      text NOT NULL CHECK (length(subject) BETWEEN 1 AND 255),
+  status       text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'removed')),
+  -- The member's own consent to this class's ranking; separate from the public one (board_optins) and off by default.
+  on_board     boolean NOT NULL DEFAULT false,
+  requested_at timestamptz NOT NULL DEFAULT now(),
+  decided_at   timestamptz,
+  decided_by   text,
+  UNIQUE (class_id, subject),
+  CHECK (NOT on_board OR status = 'active')
+);
+CREATE INDEX class_members_subject ON class_members (subject);`,
+  },
 ];
 
 /** Apply every migration not yet recorded, in one transaction under the advisory lock. Returns the versions applied. */
