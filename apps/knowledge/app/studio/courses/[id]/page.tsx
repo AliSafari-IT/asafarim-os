@@ -350,6 +350,14 @@ export default async function StudioCoursePage({ params, searchParams }: Props) 
           ) : null}
         </section>
 
+        <section className="card" data-testid="studio-classes-link">
+          <h2>Classes</h2>
+          <p className="muted">Give a group of learners their own roster and ranking. You approve who is in it.</p>
+          <Link className="button-link secondary-link" href={`/studio/courses/${course.id}/classes`}>
+            Manage classes
+          </Link>
+        </section>
+
         <section className="card" id="assessment" data-testid="studio-assessment-link">
           <h2>Assessment</h2>
           <p className="muted">

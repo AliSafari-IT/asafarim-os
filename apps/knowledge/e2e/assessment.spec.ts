@@ -1,68 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createHash } from "node:crypto";
-import { Redis } from "ioredis";
-import { createRedisStore } from "@asafarim/auth-runtime/stores/redis";
-import { createSessionRuntime } from "@asafarim/auth-runtime/session";
-import { createOidcClient } from "@asafarim/auth-runtime/oidc";
-import { centralSessionCookieName } from "@asafarim/auth-runtime/authjs-central";
-import { encode } from "next-auth/jwt";
+import { signIn } from "./session";
 
 /**
  * A signed-in learner takes a course's assessment: a guest is asked to sign in; the learner answers three questions
  * (radio and checkboxes, a palette, review), submits, sees the graded result with explanations and per-lesson
- * scores, and the 3-day lock with the insights on the assessment page. Seeded by e2e/seed.ts. The session is a
- * signed Auth.js cookie linked to an encrypted Redis session and the UI-only Identity fixture. Real SSO is tested in Flow’s OS suite. With KNOWLEDGE_E2E_SCREENSHOTS set to a folder, it saves the
+ * scores, and the 3-day lock with the insights on the assessment page. Seeded by e2e/seed.ts. With KNOWLEDGE_E2E_SCREENSHOTS set to a folder, it saves the
  * runner, the result and the insights in light and dark, desktop and phone.
  */
-const COOKIE = centralSessionCookieName("knowledge");
-
-async function signIn(page: Page, subject: string) {
-  const secret = "knowledge-e2e-only-not-a-secret";
-  const redis = new Redis(process.env.KNOWLEDGE_E2E_REDIS_URL ?? "redis://localhost:6379/10");
-  const store = createRedisStore({
-    redis,
-    secret: createHash("sha256").update(secret).digest(),
-    prefix: "central-auth:knowledge",
-  });
-  let centralSessionId: string;
-  try {
-    const issuer = "http://localhost:4198";
-    const runtime = createSessionRuntime({
-      origin: "http://localhost:4141",
-      store,
-      flows: store,
-      bounds: { absoluteMs: 43200000, idleMs: null, freshMs: 300000, revalidateMs: 1 },
-      oidc: createOidcClient({
-        issuer,
-        clientId: "knowledge",
-        redirectUri: "http://localhost:4141/api/auth/callback/asafarim",
-        allowInsecureHttp: true,
-      }),
-    });
-    centralSessionId = (
-      await runtime.adopt({
-        identityKey: { iss: issuer, sub: subject },
-        authTime: Math.floor(Date.now() / 1000),
-        issuedAt: Math.floor(Date.now() / 1000),
-        accessToken: subject,
-        expiresIn: 3600,
-      })
-    ).sessionId;
-  } finally {
-    await redis.quit();
-  }
-  const value = await encode({
-    token: { centralSessionId, sub: subject, name: "Lena Learner", signedInAt: Math.floor(Date.now() / 1000) },
-    secret: "knowledge-e2e-only-not-a-secret",
-    salt: COOKIE,
-  });
-  await page
-    .context()
-    .addCookies([
-      { name: COOKIE, value, domain: "localhost", path: "/", httpOnly: true, secure: true, sameSite: "Lax" },
-    ]);
-}
-
 const shots = process.env.KNOWLEDGE_E2E_SCREENSHOTS;
 async function capture(page: Page, name: string) {
   if (!shots) return;
@@ -116,8 +60,8 @@ test("a learner takes a course assessment and sees where to study more", async (
   await capture(page, "insights");
 });
 
-test("Assessments in the top bar lists what can be taken, and where the learner stands", async ({ page }) => {
-  await page.goto("/");
+test("Assessments, from the courses page, lists what can be taken, and where the learner stands", async ({ page }) => {
+  await page.goto("/courses");
   await page.getByTestId("assessments-nav").click();
   await expect(page).toHaveURL(/\/assessments$/);
   const card = page.getByTestId("available-assessment").filter({ hasText: "Ship a web app" });

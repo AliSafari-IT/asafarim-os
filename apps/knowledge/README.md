@@ -1,15 +1,20 @@
 # apps/knowledge
 
-**ASafariM Knowledge** (`knowledge`): technical publishing and learning on ASafariM OS. This is **Phase 0** (#354), one working slice: authors write an article draft in the studio, publish a specific revision, anyone reads it, and the author can withdraw it. The design is in asafarim-docs, `ventures/asafarim-os/specs/ai-publishing-learning-platform.md`.
+**ASafariM Knowledge** (`knowledge`): a personal learning platform and library on ASafariM OS (#354, #519). Authors publish courses, learning paths, assessments and articles; learners follow them, keep their progress and, if they want to, compare best scores. The design is in asafarim-docs, `ventures/asafarim-os/specs/ai-publishing-learning-platform.md` and `ventures/asafarim-os/specs/knowledge-learning.md`.
 
-| Path                           | Who                                        | What                                                            |
-| ------------------------------ | ------------------------------------------ | --------------------------------------------------------------- |
-| `/`                            | anyone                                     | published articles, newest first                                |
-| `/articles/<slug>`             | anyone                                     | one published article; anything else is a 404                   |
-| `/studio`                      | `knowledge.content.create` (gateway + app) | your articles (every article for an editor), create             |
-| `/studio/content/<id>`         | the owner, or an editor                    | edit and save the draft, publish a revision, withdraw           |
-| `/studio/content/<id>/preview` | the owner, or an editor                    | the draft head (or `?rev=<n>`) as the public page would show it |
-| `/studio/content/<id>/compare` | the owner, or an editor                    | `?from=&to=`: two revision numbers, `head`, or `autosave`       |
+| Path                                            | Who                                        | What                                                             |
+| ----------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------- |
+| `/`                                             | anyone                                     | featured path, topics and new lessons; signed in: your next step |
+| `/library`, `/courses`, `/paths/<slug>`         | anyone                                     | articles and videos, courses, one learning path                  |
+| `/learning`, `/account`                         | signed in                                  | progress, goals, study cards, classes; username and rankings     |
+| `/courses/<slug>/rankings`                      | anyone                                     | best scores of learners who opted in                             |
+| `/classes/<id>`                                 | members and the course's instructors       | one class and its ranking                                        |
+| `/studio/paths`, `/studio/courses/<id>/classes` | editors; the course's managers             | learning paths; class rosters                                    |
+| `/articles/<slug>`                              | anyone                                     | one published article; anything else is a 404                    |
+| `/studio`                                       | `knowledge.content.create` (gateway + app) | your articles (every article for an editor), create              |
+| `/studio/content/<id>`                          | the owner, or an editor                    | edit and save the draft, publish a revision, withdraw            |
+| `/studio/content/<id>/preview`                  | the owner, or an editor                    | the draft head (or `?rev=<n>`) as the public page would show it  |
+| `/studio/content/<id>/compare`                  | the owner, or an editor                    | `?from=&to=`: two revision numbers, `head`, or `autosave`        |
 
 ## Permissions and roles
 
@@ -86,6 +91,30 @@ Every course can have an assessment (`lib/assessments.ts`, pure rules in `lib/as
 ## Notifications (v0.7.4)
 
 Every action's outcome pops up as a toast from the shared `@asafarim/notify` package (`packages/notify`): top right on a wide screen, along the bottom of a phone, in the OS colours for light and dark. `<Toaster />` sits once in `app/layout.tsx`. Server actions still redirect with `?done=<code>` or `?error=<code>`; `components/Notices.tsx` looks the code up in `lib/messages.ts` and renders `<FlashToast />`, which shows it once and takes the code out of the address (the `#section` hash stays), so a reload or a shared link doesn't repeat it. Errors also stay inline at the top of the page. Success toasts close after 5 seconds (paused on hover or focus); errors and warnings stay until closed. Client code can raise one directly with `notify.success("...")`.
+
+## Learning: home, progress, goals and paths (#519)
+
+- **Pages.** `/` asks a guest what they want to learn (search, the beginner path, project paths, courses, then the latest articles) and shows a signed-in learner the exact next lesson, the weekly goal, cards due, their courses, activity and recommendations. `/library` is the full article list (an old `/?after=…` link redirects there). `/learning` is the learner's own page, `/paths/:slug` one learning path, `/studio/paths` edits them (`knowledge.courses.manage.any`).
+- **Three different things.** _Opened_: the learner's place (`lesson_progress.last_opened_at`). _Completed_: only by the "Mark complete" button (`completed_at`, the first one counts). _Assessed_: server-graded attempts. A visit never completes a lesson. Progress is counted out of the lessons public now; the history of a withdrawn one is kept.
+- **Guests** keep the browser-only progress they had. It is never copied to an account: a shared computer's history may be someone else's.
+- **Rules** are pure and unit-tested in `lib/learning-core.ts` (card intervals of 1, 3, 7, 14 and 30 days, streaks and weeks in the learner's own time zone, milestones, achievements). Nothing earned is stored: achievements are worked out from the rows. `lib/learning.ts` holds the SQL; every function takes the session's subject and touches only its rows.
+- **Paths** (`learning_paths`, `learning_path_courses`): a path shows only its courses that are public now, and disappears when none is. Migration 19 creates the tables and seeds three paths when the courses they name are published (`lib/path-seed.ts`). Reading time is estimated from the lessons' text.
+- **Rolling back** to an older version is safe without undoing migration 19: it only adds tables the old code never reads.
+
+## Usernames and rankings (#519)
+
+- **Usernames** (`learner_profiles`, `lib/profile.ts`, set at `/account`) are optional and chosen by the learner: 3 to 24 letters, digits or underscores, unique whatever the case. They are never suggested or derived from an e-mail address, a name or an account id.
+- **Course rankings** (`/courses/:slug/rankings`, `lib/rankings.ts`) show learners who chose a username **and** joined that ranking (`board_optins`, off by default, with a preview first). Everyone else is left out inside the query, before ranking and counting, so there is no gap, count or anonymous row. Removing the username withdraws every consent; with `app-auth`, a disabled or deleted account is out at once. Pages are never cached. A query returns only rank, username, score and "this is you".
+- **What counts:** the best score of an attempt submitted in time on the same _edition_ of the assessment. The edition (`knowledge_assessment_edition`, stored on each attempt) is a fingerprint of the questions that can be asked now and how many are. Changing the questions, or withdrawing a lesson that has questions, starts the ranking again; changing the pass mark doesn't. Attempts from before migration 20 count only when nothing changed since they started.
+- **Account ids** no longer leave the server with comments: the engagement routes answer `mine` instead of `userId`, and an address stored as a name shows as "Anonymous".
+- **Rolling back** past migration 20 is safe: older code ignores the new tables and column. Attempts made meanwhile have no edition and stay out of rankings.
+
+## Classes (#519)
+
+- A class (`classes`, `class_members`, migration 21, `lib/classes.ts`) belongs to one course. Whoever manages the course runs its classes at `/studio/courses/:id/classes`: create one, share its ten-character code, approve or remove learners, replace the code, archive the class.
+- A learner enters the code under My learning and is in the class only once approved. A username is needed to ask, so the instructor knows who it is. The roster shows usernames and membership ids, never an account id or an address, and membership is never inferred from an address.
+- `/classes/:id` is for active members and the course's instructors; it is a 404 to anyone else. Its ranking has the course ranking's rules (`rankSql`) plus active membership and the member's own consent for this class, separate from the public ranking. Removal, leaving, archiving or giving up the username ends it at once.
+- **Rolling back** past migration 21 is safe: older code ignores the tables.
 
 ## Run and test
 

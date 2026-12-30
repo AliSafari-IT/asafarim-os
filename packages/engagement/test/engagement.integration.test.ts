@@ -692,6 +692,29 @@ describe.skipIf(!DATABASE_URL)("engagement (Postgres)", () => {
       expect((await counts()).c1.c).toBe(0);
     });
 
+    it("never sends an account id or an address stored as a name, only whether a comment is the reader's own", async () => {
+      const h = build();
+      const created = await call(h, "POST", "/api/engagement/comments", {
+        body: { ...lesson, body: "private?" },
+        user: "alice",
+      });
+      expect(await created.json()).toMatchObject({ comment: { mine: true } });
+      await pool.query(`UPDATE engagement_comments SET author_snapshot = '{"name":"alice@example.test"}'`);
+      const list = (user?: string) =>
+        call(h, "GET", "/api/engagement/comments?entityType=lesson&entityId=l1", user ? { user } : {}).then((r) =>
+          r.text(),
+        );
+      for (const [reader, mine] of [
+        ["alice", true],
+        ["bob", false],
+        [undefined, false],
+      ] as const) {
+        const text = await list(reader);
+        expect(text).not.toMatch(/user-alice|userId|@/);
+        expect(JSON.parse(text).comments[0]).toMatchObject({ mine, author: { name: "Anonymous" } });
+      }
+    });
+
     it("an author whose comment permission was taken away can't edit, but can still delete their own", async () => {
       let allowed = true;
       const h = createEngagementHandlers({

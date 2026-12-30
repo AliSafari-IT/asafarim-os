@@ -1,5 +1,6 @@
 /**
- * The OS top bar on every page: the brand, Courses, Assessments and Search (one Menu button on a phone), the theme toggle and, for a signed-in person, the app
+ * The OS top bar on every page: the brand, Home, Library, Courses, My learning and Search (one Menu button on a phone,
+ * which lists Assessments too), the theme toggle and, for a signed-in person, the app
  * switcher and account menu. Guests get a sign-in button and nothing that needs core-api. The Studio
  * link is shown only to someone who holds knowledge.content.create (the studio re-checks it anyway).
  */
@@ -41,11 +42,17 @@ export async function TopBar({ next = "/" }: { next?: string }) {
       <div className="topbar-inner">
         <AppBrand name={APP_NAME} glyph="KN" icon={<KnowledgeMark />} />
         <nav className="tools" aria-label="Account" data-testid="who">
+          <Link href="/" className="nav-link" data-testid="home-link">
+            Home
+          </Link>
+          <Link href="/library" className="nav-link" data-testid="library-link">
+            Library
+          </Link>
           <Link href="/courses" className="nav-link" data-testid="courses-link">
             Courses
           </Link>
-          <Link href="/assessments" className="nav-link" data-testid="assessments-nav">
-            Assessments
+          <Link href="/learning" className="nav-link" data-testid="learning-link">
+            My learning
           </Link>
           <Link href="/search" className="nav-link" data-testid="search-link">
             Search
@@ -57,7 +64,10 @@ export async function TopBar({ next = "/" }: { next?: string }) {
           ) : null}
           <NavMenu
             links={[
+              { href: "/", label: "Home" },
+              { href: "/library", label: "Library" },
               { href: "/courses", label: "Courses" },
+              { href: "/learning", label: "My learning" },
               { href: "/assessments", label: "Assessments" },
               { href: "/search", label: "Search" },
               ...(isAuthor ? [{ href: "/studio", label: "Studio" }] : []),

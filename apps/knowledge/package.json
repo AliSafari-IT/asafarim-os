@@ -1,8 +1,8 @@
 {
   "name": "@asafarim/knowledge",
-  "version": "0.10.3",
+  "version": "1.0.0",
   "private": true,
-  "description": "ASafariM Knowledge: technical publishing and learning on ASafariM OS (#354). Phase 0: drafts, revisions, publish, public read and withdraw.",
+  "description": "ASafariM Knowledge: technical publishing and a personal learning platform on ASafariM OS (#354, #519).",
   "scripts": {
     "dev:telemetry": "pnpm --filter @asafarim/telemetry dev",
     "dev": "next dev --port 4140",

@@ -9,7 +9,7 @@ import { defineApp } from "@asafarim/app-manifest";
 export default defineApp({
   id: "knowledge",
   name: "ASafariM Knowledge",
-  version: "0.10.3",
+  version: "1.0.0",
   platform: ">=0.1 <1",
   owner: "ASafariM Digital",
   // Live since #361. The dev gateway is generated from this; production routes it through
@@ -41,6 +41,14 @@ export default defineApp({
     // Published courses and their lessons too (#358): only published course revisions, only public articles.
     publicPaths: [
       "/",
+      // The article list, learning paths and My learning (#519). A guest at /learning is asked to sign in by the page.
+      "/library",
+      "/paths/**",
+      "/learning",
+      // A class page answers 404 to anyone but its members and instructors; the app checks on every request.
+      "/classes/**",
+      // The public username; signed out, the page only offers to sign in.
+      "/account",
       "/articles/**",
       "/courses",
       "/courses/**",
@@ -148,14 +156,17 @@ export default defineApp({
     glyph: "KN",
     color: "#0e7490",
     nav: [
-      { label: "Articles", href: "/" },
+      { label: "Home", href: "/" },
+      { label: "Library", href: "/library" },
       { label: "Courses", href: "/courses" },
+      { label: "My learning", href: "/learning" },
       { label: "Assessments", href: "/assessments" },
       { label: "Studio", href: "/studio" },
     ],
     status: "active",
     launcher: {
-      description: "Technical articles and learning from ASafariM: read what has been published, write in the studio.",
+      description:
+        "Guided courses, projects and articles from ASafariM: learn at your own pace and keep your progress.",
       meta: "asafarim.dev",
       // Public: published articles are for everyone, so every signed-in person sees the tile. The studio
       // still needs knowledge.author or knowledge.editor.

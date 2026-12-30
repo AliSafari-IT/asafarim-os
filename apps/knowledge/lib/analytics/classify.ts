@@ -135,10 +135,13 @@ export function readerName(userAgent: string | null): string | null {
 /** The label under which a page's views are counted. The only place these are built, so they stay consistent. */
 export const viewKey = {
   home: "home",
+  library: "library",
+  path: (slug: string) => `path:${slug}`,
   courses: "courses",
   search: "search",
   article: (slug: string) => `article:${slug}`,
   topic: (slug: string) => `topic:${slug}`,
+  rankings: (slug: string) => `rankings:${slug}`,
   course: (slug: string) => `course:${slug}`,
   /** Views of a course's lessons, by course, not by lesson: how much a course is read, without one row per lesson. */
   lesson: (courseSlug: string) => `lesson:${courseSlug}`,

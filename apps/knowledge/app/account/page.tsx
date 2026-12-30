@@ -1,39 +1,112 @@
 import { Passkeys, SignOut } from "@asafarim/app-auth/react";
 import type { Metadata } from "next";
-import { notFound, redirect } from "next/navigation";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { signInAction } from "@/app/actions";
+import { removeUsernameAction } from "@/app/account/profile-actions";
+import { Notices } from "@/components/Notices";
 import { TopBar } from "@/components/TopBar";
+import { UsernameForm } from "@/components/UsernameForm";
 import { auth } from "@/lib/auth";
 import { authMode } from "@/lib/auth-mode";
+import { db } from "@/lib/db";
 import { describeAccess } from "@/lib/gate";
+import { one, type SearchParams } from "@/lib/params";
+import { getUsername, joinedBoards } from "@/lib/profile";
 
+export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Account", robots: { index: false, follow: false } };
 
-/** The signed-in person's Knowledge account (#481, app-auth only): roles, passkeys, sign out here or everywhere. */
-export default async function AccountPage() {
-  if (authMode() !== "app-auth") notFound();
+/**
+ * The signed-in person's Knowledge account: their public username (#519) and, when the accounts are Knowledge's own
+ * (#481, app-auth), roles, passkeys, sign out here or everywhere.
+ */
+export default async function AccountPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const sp = await searchParams;
+  const ownAccounts = authMode() === "app-auth";
   const session = await auth();
-  if (!session) redirect("/login?next=%2Faccount");
-  const access = await describeAccess(session.user.id);
+  if (!session?.user?.id) {
+    if (ownAccounts) redirect("/login?next=%2Faccount");
+    return (
+      <>
+        <TopBar next="/account" />
+        <main data-testid="account-sign-in">
+          <h1>Account</h1>
+          <form action={signInAction} className="card">
+            <input type="hidden" name="next" value="/account" />
+            <p>Sign in to see your account.</p>
+            <button type="submit">Sign in</button>
+          </form>
+        </main>
+      </>
+    );
+  }
+  const subject = session.user.id;
+  const pool = await db();
+  const [access, username, boards] = await Promise.all([
+    ownAccounts ? describeAccess(subject) : null,
+    getUsername(pool, subject),
+    joinedBoards(pool, subject),
+  ]);
   return (
     <>
       <TopBar next="/account" />
       <main data-testid="account">
         <h1>Account</h1>
-        <section className="card">
+        <Notices error={one(sp.error)} done={one(sp.done)} />
+        {access ? (
+          <section className="card">
+            <p>
+              Signed in as <strong>{session.user.email}</strong>
+            </p>
+            <p className="muted" data-testid="account-roles">
+              {access.roles.length ? `Roles: ${access.roles.join(", ")}` : "No author or editor role yet."}
+            </p>
+          </section>
+        ) : null}
+        <section className="card" id="profile" aria-labelledby="profile-heading" data-testid="learning-profile">
+          <h2 id="profile-heading">Public username</h2>
           <p>
-            Signed in as <strong>{session.user.email}</strong>
+            Optional. It is only shown in rankings you join yourself. Without one you are in no ranking, and nothing
+            else on the site changes.
           </p>
-          <p className="muted" data-testid="account-roles">
-            {access.roles.length ? `Roles: ${access.roles.join(", ")}` : "No author or editor role yet."}
-          </p>
+          <UsernameForm username={username} back="/account" />
+          {username ? (
+            <>
+              <h3>Your course rankings</h3>
+              {boards.length ? (
+                <ul data-testid="joined-boards">
+                  {boards.map((b) => (
+                    <li key={b.slug}>
+                      {b.open ? <Link href={`/courses/${b.slug}/rankings`}>{b.title}</Link> : `${b.title} (closed now)`}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">You are in no course ranking. Join one from a course&apos;s Rankings tab.</p>
+              )}
+              <p className="muted">
+                Class rankings are on each class&apos;s page, under <Link href="/learning#classes">My learning</Link>.
+              </p>
+              <form action={removeUsernameAction}>
+                <button type="submit" className="secondary danger" data-testid="remove-username">
+                  Remove username and leave every ranking
+                </button>
+              </form>
+            </>
+          ) : null}
         </section>
-        <section className="card">
-          <Passkeys />
-        </section>
-        <section className="card app-auth-signouts">
-          <SignOut />
-          <SignOut everywhere />
-        </section>
+        {ownAccounts ? (
+          <>
+            <section className="card">
+              <Passkeys />
+            </section>
+            <section className="card app-auth-signouts">
+              <SignOut />
+              <SignOut everywhere />
+            </section>
+          </>
+        ) : null}
       </main>
     </>
   );

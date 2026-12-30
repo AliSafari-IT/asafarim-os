@@ -24,6 +24,7 @@ import type { RateLimiter } from "./rate-limit.ts";
 import {
   EngagementError,
   validateEntity,
+  type Comment,
   type EngagementService,
   type EngagementUser,
   type EntityRef,
@@ -136,6 +137,18 @@ function intParam(value: string | null): number | undefined {
   return Number(value);
 }
 
+/**
+ * A comment as anyone may read it. The writer's account id stays on the server: the reader only learns whether the
+ * comment is their own. A name stored earlier that is an email address isn't shown either.
+ */
+export function publicComment({ userId, author, ...comment }: Comment, viewerId: string | undefined) {
+  return {
+    ...comment,
+    author: { ...author, name: author.name.includes("@") ? "Anonymous" : author.name },
+    mine: viewerId !== undefined && viewerId === userId,
+  };
+}
+
 export function createEngagementHandlers(options: EngagementHandlersOptions) {
   if (typeof options.salt !== "string" || options.salt.length < MIN_SALT_LENGTH) {
     throw new Error(`ENGAGEMENT_SALT must be set to at least ${MIN_SALT_LENGTH} characters`);
@@ -244,7 +257,15 @@ export function createEngagementHandlers(options: EngagementHandlersOptions) {
         const offset = intParam(q.get("offset"));
         if (limit !== undefined) page.limit = limit;
         if (offset !== undefined) page.offset = offset;
-        return json(await options.service.listComments(entity, page));
+        const user = await options.resolveUser(request);
+        const { comments, ...rest } = await options.service.listComments(entity, page);
+        return json({
+          ...rest,
+          comments: comments.map(({ replies, ...c }) => ({
+            ...publicComment(c, user?.id),
+            replies: replies.map((r) => publicComment(r, user?.id)),
+          })),
+        });
       }, request),
 
     createComment: (request: Request): Promise<Response> =>
@@ -266,7 +287,7 @@ export function createEngagementHandlers(options: EngagementHandlersOptions) {
           body: body.body as string,
           parentId: parentId ?? null,
         });
-        return json({ comment }, 201);
+        return json({ comment: publicComment(comment, user.id) }, 201);
       }, request),
 
     editComment: (request: Request, id: string): Promise<Response> =>
@@ -279,7 +300,7 @@ export function createEngagementHandlers(options: EngagementHandlersOptions) {
         }
         const body = await readJson(request);
         const comment = await options.service.editComment({ id, userId: user.id, body: body.body as string });
-        return json({ comment });
+        return json({ comment: publicComment(comment, user.id) });
       }, request),
 
     deleteComment: (request: Request, id: string): Promise<Response> =>

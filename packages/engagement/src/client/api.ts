@@ -3,12 +3,13 @@
  * value or an `EngagementApiError` the components can show. No React here, so it is testable on its own.
  */
 
-/** A comment as the routes return it (the JSON of `Comment` from src/service.ts). */
+/** A comment as the routes return it (`publicComment` in src/handlers.ts). */
 export interface ClientComment {
   id: string;
   entityType: string;
   entityId: string;
-  userId: string;
+  /** Written by the person reading. */
+  mine: boolean;
   author: { name: string; avatarUrl: string | null; role: string | null };
   parentId: string | null;
   body: string;

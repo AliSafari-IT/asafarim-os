@@ -14,8 +14,12 @@ import { migrateEngagement } from "@asafarim/engagement";
 import { createArticle, publishRevision, saveDraft, withdrawArticle } from "../lib/content";
 import { COVER_SVG } from "./cover";
 import { NO_IMAGE } from "../lib/assessment-core";
-import { changeBank, saveQuestion, updateSettings } from "../lib/assessments";
+import { changeBank, saveQuestion, startAttempt, submitAttempt, updateSettings } from "../lib/assessments";
 import { createCourse, editCourse, getPublishedCourse, publishCourse, type CourseEdit } from "../lib/courses";
+import { setUsername } from "../lib/profile";
+import { joinBoard } from "../lib/rankings";
+import { createClass, decideMember, listStudioClasses, requestToJoin, setOnClassBoard } from "../lib/classes";
+import { savePath } from "../lib/paths";
 import { parseDoc } from "../lib/doc";
 import { classify, createTag } from "../lib/taxonomy";
 import { migrate } from "../lib/migrations";
@@ -103,6 +107,25 @@ export default async function seed() {
     }
     ok(await publishCourse(pool, author, { id: course.id, revisionId: rev, publication: 0 }));
 
+    ok(
+      await savePath(
+        pool,
+        { ...author, permissions: [...author.permissions, "knowledge.courses.manage.any"] },
+        {
+          id: null,
+          slug: "web-apps",
+          title: "Web apps, from the basics",
+          outcome: "Plan, build and ship a small web app.",
+          prerequisites: "",
+          level: "beginner",
+          kind: "guided",
+          position: 0,
+          published: true,
+          courseIds: [course.id],
+        },
+      ),
+    );
+
     // The course assessment: four approved questions, three asked per attempt (assessment.spec.ts).
     const lessons = (await getPublishedCourse(pool, "ship-a-web-app"))!.modules.flatMap((m) => m.lessons);
     const byTitle = (t: string) => lessons.find((l) => l.title === t)!.lessonId;
@@ -174,6 +197,33 @@ export default async function seed() {
         passPercent: 60,
       }),
     );
+
+    // The ranking (rankings.spec.ts): the best score belongs to someone without a username, the next to someone who
+    // never joined. Neither may leave a trace. Two others took part.
+    for (const [subject, username, right, joins] of [
+      ["e2e-ghost@example.test", null, 3, true],
+      ["e2e-quiet@example.test", "quiet_one", 3, false],
+      ["e2e-nora@example.test", "Nora", 2, true],
+      ["e2e-omar@example.test", "omar_k", 1, true],
+    ] as const) {
+      const { id } = ok(await startAttempt(pool, subject, "ship-a-web-app"));
+      const { rows } = await pool.query("SELECT questions FROM assessment_attempts WHERE id = $1", [id]);
+      const asked = rows[0].questions as { id: string; options: { id: string; correct: boolean }[] }[];
+      const answers = Object.fromEntries(
+        asked.map((a, i) => [a.id, i < right ? a.options.filter((o) => o.correct).map((o) => o.id) : []]),
+      );
+      ok(await submitAttempt(pool, subject, id, answers));
+      if (username) ok(await setUsername(pool, subject, username));
+      if (joins) await joinBoard(pool, subject, course.id);
+    }
+
+    // A class with one approved member; its ranking is for them and the author alone (rankings.spec.ts).
+    const group = ok(await createClass(pool, author, course.id, "Evening group"));
+    await pool.query("UPDATE classes SET join_code = 'EVENING234' WHERE id = $1", [group.id]);
+    ok(await requestToJoin(pool, "e2e-nora@example.test", "EVENING234"));
+    const [seeded] = (await listStudioClasses(pool, author, course.id))!;
+    await decideMember(pool, author, seeded!.members[0]!.id, "active");
+    await setOnClassBoard(pool, "e2e-nora@example.test", group.id, true);
 
     // A second course, still a draft and without an assessment: the Studio's Assessments list offers to start one.
     ok(await createCourse(pool, author, { slug: "testing-in-practice", title: "Testing in practice" }));

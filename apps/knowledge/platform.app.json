@@ -1,7 +1,7 @@
 {
   "id": "knowledge",
   "name": "ASafariM Knowledge",
-  "version": "0.10.3",
+  "version": "1.0.0",
   "platform": ">=0.1 <1",
   "owner": "ASafariM Digital",
   "domains": {
@@ -27,6 +27,11 @@
     "client": "oidc",
     "publicPaths": [
       "/",
+      "/library",
+      "/paths/**",
+      "/learning",
+      "/classes/**",
+      "/account",
       "/articles/**",
       "/courses",
       "/courses/**",
@@ -144,12 +149,20 @@
     "color": "#0e7490",
     "nav": [
       {
-        "label": "Articles",
+        "label": "Home",
         "href": "/"
+      },
+      {
+        "label": "Library",
+        "href": "/library"
       },
       {
         "label": "Courses",
         "href": "/courses"
+      },
+      {
+        "label": "My learning",
+        "href": "/learning"
       },
       {
         "label": "Assessments",
@@ -162,7 +175,7 @@
     ],
     "status": "active",
     "launcher": {
-      "description": "Technical articles and learning from ASafariM: read what has been published, write in the studio.",
+      "description": "Guided courses, projects and articles from ASafariM: learn at your own pace and keep your progress.",
       "meta": "asafarim.dev",
       "access": "public",
       "requiresAccountToUse": true,
