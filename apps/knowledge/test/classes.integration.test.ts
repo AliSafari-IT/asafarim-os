@@ -102,7 +102,7 @@ describe.skipIf(!ADMIN_URL)("classes on PostgreSQL", () => {
     ok(await joinBoard(pool, id("out"), course.id));
     expect((await board("ben")).participants).toBe(0);
     const preview = (await getClass(pool, as("ben"), classId, { preview: true }))!.board;
-    expect(preview.top).toEqual([{ rank: 1, username: "ben", score: 80, me: true }]);
+    expect(preview.top).toEqual([{ rank: 1, username: "ben", avatar: null, score: 80, me: true }]);
     expect(await setOnClassBoard(pool, id("ben"), classId, true)).toBe(true);
     expect(await setOnClassBoard(pool, id("cyd"), classId, true)).toBe(true);
     // The best scorer of the course isn't in the class; ann is, but didn't join the ranking.

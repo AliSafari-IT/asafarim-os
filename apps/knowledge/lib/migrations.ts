@@ -822,6 +822,14 @@ CREATE TABLE class_members (
 );
 CREATE INDEX class_members_subject ON class_members (subject);`,
   },
+  {
+    version: 22,
+    name: "avatars beside usernames",
+    sql: `
+-- "<picture>-<colour>" from the set in lib/avatars.ts, NULL for the username's first letter. On the profile, so it goes
+-- with the username. Never an address or an upload.
+ALTER TABLE learner_profiles ADD COLUMN avatar text CHECK (avatar ~ '^[a-z]{2,16}-[a-z]{2,16}$');`,
+  },
 ];
 
 /** Apply every migration not yet recorded, in one transaction under the advisory lock. Returns the versions applied. */

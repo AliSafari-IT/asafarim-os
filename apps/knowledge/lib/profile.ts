@@ -4,6 +4,7 @@
  */
 import type pg from "pg";
 import { assessmentTeaser } from "./assessments";
+import { parseAvatar } from "./avatars";
 import { inTransaction } from "./tx";
 
 type Pool = Pick<pg.Pool, "query">;
@@ -51,6 +52,28 @@ export async function getUsername(pool: Pool, subject: string): Promise<string |
     subject,
   ]);
   return rows[0]?.username ?? null;
+}
+
+export interface Profile {
+  username: string;
+  avatar: string | null;
+}
+
+export async function getProfile(pool: Pool, subject: string): Promise<Profile | null> {
+  const { rows } = await pool.query<Profile>("SELECT username, avatar FROM learner_profiles WHERE subject = $1", [
+    subject,
+  ]);
+  return rows[0] ?? null;
+}
+
+/** The avatar shown beside the username; null for its first letter. False without a username, or for another value. */
+export async function setAvatar(pool: Pool, subject: string, avatar: string | null): Promise<boolean> {
+  if (avatar !== null && !parseAvatar(avatar)) return false;
+  const { rowCount } = await pool.query(
+    "UPDATE learner_profiles SET avatar = $2, updated_at = now() WHERE subject = $1",
+    [subject, avatar],
+  );
+  return Boolean(rowCount);
 }
 
 export async function setUsername(
