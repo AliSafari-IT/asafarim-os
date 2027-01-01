@@ -69,6 +69,10 @@ for (const look of LOOKS) {
     test("a guest's pages have no accessibility findings", async ({ page }) => {
       for (const [path, status] of GUEST) {
         expect.soft((await open(page, path))?.status(), path).toBe(status);
+        // The drawn diagram, not the source shown until then.
+        if (path === "/articles/picture-post") {
+          await expect(page.getByTestId("diagram").locator("svg")).toBeVisible();
+        }
         await check(page, path);
       }
       await open(page, COURSE);

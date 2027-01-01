@@ -6,7 +6,7 @@ export const LOOKS = [
   { name: "phone-dark", colorScheme: "dark", viewport: { width: 360, height: 800 } },
 ] as const;
 
-/** Opens a page and waits for what it loads later: fonts, pictures in view and diagrams. */
+/** Opens a page and waits for the network to go quiet and for the fonts. A diagram is drawn after that: wait for it. */
 export async function open(page: Page, path: string) {
   const response = await page.goto(path, { waitUntil: "networkidle" });
   await page.evaluate(() => document.fonts.ready);
