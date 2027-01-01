@@ -379,6 +379,37 @@ export function mediaAssetIds(doc: DocNode): string[] {
 
 export const EMPTY_DOC: Doc = { type: "doc", content: [{ type: "paragraph" }] };
 
+const levelOf = (n: DocNode) => Math.min(Math.max(Number(n.attrs?.level ?? 2), 1), 4);
+
+/**
+ * The element for each heading: the page's title is the h1, so the largest level a document uses is its h2, the next one
+ * it uses its h3, and so on. An author who starts at "Heading 3" still gets an outline without gaps at the top.
+ */
+export function headingTags(doc: Doc): (n: DocNode) => "h2" | "h3" | "h4" | "h5" {
+  const levels = [...new Set([...headingIds(doc).keys()].map(levelOf))].sort((a, b) => a - b);
+  return (n) => `h${levels.indexOf(levelOf(n)) + 2}` as "h2";
+}
+
+export interface ContentsEntry {
+  id: string;
+  text: string;
+  /** Below another section, in the document's second level of headings. */
+  sub: boolean;
+}
+
+/** The list of contents: the document's two largest heading levels, in order. */
+export function contentsOf(doc: Doc): ContentsEntry[] {
+  const tag = headingTags(doc);
+  return [...headingIds(doc)].flatMap(([n, id]) => {
+    const text = (n.content ?? [])
+      .map((c) => c.text ?? "")
+      .join("")
+      .trim();
+    const t = tag(n);
+    return text && (t === "h2" || t === "h3") ? [{ id, text, sub: t === "h3" }] : [];
+  });
+}
+
 /** A heading's anchor: lower-case words joined by dashes, unique in the document (a counter on repeats). */
 export function headingIds(doc: Doc): Map<DocNode, string> {
   const ids = new Map<DocNode, string>();

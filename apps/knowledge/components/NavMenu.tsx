@@ -1,13 +1,13 @@
 "use client";
 /**
- * The top bar's links on a phone: one "Menu" button that opens Courses, Assessments, Search and (for authors)
- * Studio, so the account controls still fit beside them. A native disclosure that also closes on an outside click,
- * Escape or a pick. Wider screens show the links inline instead (TopBar), and hide this.
+ * The top bar's links on a phone: one "Menu" button that opens the same places the wide bar shows (MainNav), so the
+ * account controls still fit beside them. A native disclosure that also closes on an outside click,
+ * Escape or a pick. Wider screens show the links inline instead, and hide this.
  */
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 
-export function NavMenu({ links }: { links: { href: string; label: string }[] }) {
+export function NavMenu({ links }: { links: { href: string; label: string; current?: "page" | "true" }[] }) {
   const ref = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -37,7 +37,9 @@ export function NavMenu({ links }: { links: { href: string; label: string }[] })
       <ul onClick={() => ref.current?.removeAttribute("open")}>
         {links.map((l) => (
           <li key={l.href}>
-            <Link href={l.href}>{l.label}</Link>
+            <Link href={l.href} aria-current={l.current}>
+              {l.label}
+            </Link>
           </li>
         ))}
       </ul>

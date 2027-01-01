@@ -25,6 +25,16 @@ export const ASSESSMENT_LIMITS = {
   imageAlt: 200,
 } as const;
 
+/** Minutes left at which the runner tells a screen reader the time: once each, not every second. */
+const TIME_WARNINGS = [5, 1] as const;
+
+/** What to announce when the time left goes from `before` to `now` (ms): the lowest mark just passed, else nothing. */
+export function timeWarning(before: number, now: number): string | null {
+  const passed = TIME_WARNINGS.filter((m) => before > m * 60_000 && now <= m * 60_000).at(-1);
+  if (!passed || now <= 0) return null;
+  return passed === 1 ? "1 minute left." : `${passed} minutes left.`;
+}
+
 /** Days a learner waits after submitting an attempt before the next one. */
 export const RETAKE_DAYS = 3;
 const DAY_MS = 24 * 3600_000;

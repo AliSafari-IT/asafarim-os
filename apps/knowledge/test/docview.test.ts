@@ -38,7 +38,9 @@ describe("structured article rendering", () => {
         },
       ],
     });
-    expect(html).toContain('<h3 id="set-up">');
+    // The page's title is the h1, so an article's largest heading is an h2 whatever level the author picked.
+    expect(html).toContain('<h2 id="set-up">');
+    expect(html).toContain("<figcaption><span>TypeScript</span>");
     expect(html).toContain('data-language="ts"');
     expect(html).toContain('class="shiki');
     expect(html).toContain("&#x3C;</span>"); // Shiki escapes the code it highlights

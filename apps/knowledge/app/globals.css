@@ -236,11 +236,6 @@ button.danger {
   max-width: 460px;
   margin: 10vh auto;
 }
-.version {
-  text-align: center;
-  margin: 0;
-  padding: 8px 16px;
-}
 .pager {
   display: flex;
   justify-content: space-between;
@@ -632,22 +627,6 @@ del {
 }
 .button-link:hover {
   background: var(--accent-hover);
-}
-main.lesson-layout {
-  max-width: 1080px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 32px;
-}
-@media (min-width: 900px) {
-  main.lesson-layout {
-    grid-template-columns: minmax(0, 1fr) 300px;
-  }
-  main.lesson-layout aside {
-    position: sticky;
-    top: 16px;
-    align-self: start;
-  }
 }
 /* Phones: the top bar's links, theme toggle and sign-in still fit on one line at 360 px. */
 @media (max-width: 520px) {
@@ -1265,9 +1244,6 @@ a.chip:hover {
   color: var(--muted);
   font-size: 0.85rem;
 }
-.article-page {
-  max-width: 760px;
-}
 .article-head h1 {
   font-size: 2.1rem;
   line-height: 1.2;
@@ -1276,11 +1252,6 @@ a.chip:hover {
 }
 .article-head .lead {
   margin: 0 0 18px;
-}
-.article-head .share {
-  margin: 18px 0 8px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid var(--line);
 }
 .share {
   display: flex;
@@ -3512,33 +3483,6 @@ main.landing {
   font-size: 0.9rem;
   color: var(--muted);
 }
-.landing-hero {
-  padding: 16px 0 0;
-}
-.landing-hero h1 {
-  font-size: clamp(1.8rem, 5vw, 2.6rem);
-  letter-spacing: -0.02em;
-}
-.landing-hero .lead {
-  max-width: 60ch;
-  margin: 0;
-}
-.search-form {
-  display: flex;
-  gap: 8px;
-  max-width: 640px;
-  margin: 16px 0;
-}
-.search-form input {
-  flex: 1;
-  min-width: 0;
-  min-height: 48px;
-  margin: 0;
-}
-.search-form button {
-  margin: 0;
-  min-height: 48px;
-}
 .section-head {
   display: flex;
   flex-wrap: wrap;
@@ -3691,19 +3635,8 @@ main.landing {
   margin-top: auto;
   font-weight: 600;
 }
-.join-panel {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px 24px;
-  padding: 20px 24px;
-}
 .join-panel > div {
   flex: 1 1 320px;
-}
-.join-panel p {
-  margin: 0;
 }
 .learner-head {
   display: flex;
@@ -3908,9 +3841,6 @@ main.landing {
   border-radius: 8px;
 }
 /* A lesson: a comfortable line, the outline folded on a phone, and completing it as a deliberate step. */
-.lesson-layout article {
-  max-width: 72ch;
-}
 .practice,
 .complete-lesson,
 .milestone {
@@ -3937,15 +3867,10 @@ main.landing {
 .complete-lesson p {
   margin: 0;
 }
-.outline-toggle > summary {
-  cursor: pointer;
-  padding: 8px 0;
-  font-weight: 700;
-}
 .landing a:focus-visible,
 .landing summary:focus-visible,
 .path-steps a:focus-visible,
-.outline-toggle > summary:focus-visible {
+.outline-fold > summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 4px;

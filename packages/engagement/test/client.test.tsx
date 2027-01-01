@@ -182,6 +182,9 @@ describe("LikeButton", () => {
     await click(q("like-button"));
     await flush();
     expect(q("like-button")!.getAttribute("aria-pressed")).toBe("true");
+    // The name starts with the visible words (WCAG 2.5.3) and stays the same: aria-pressed says it is liked.
+    const visible = [...q("like-button")!.children].slice(1).map((e) => e.textContent);
+    expect(q("like-button")!.getAttribute("aria-label")!.startsWith(visible.join(" "))).toBe(true);
     expect(q("like-count")!.textContent).toBe("5");
     expect(likedHint.read({ entityType: "lesson", entityId: "l1" })).toBe(true);
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([

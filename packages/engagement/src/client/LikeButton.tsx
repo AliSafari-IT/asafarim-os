@@ -20,7 +20,7 @@ export interface LikeButtonProps {
   /** The count the page already knows (server-rendered), shown until the server's own answer arrives. */
   initialCount?: number;
   basePath?: string;
-  /** Visible label next to the heart (default "Like"); the button's accessible name says liked or not. */
+  /** Visible label next to the heart (default "Like"); the name starts with it, and aria-pressed says liked or not. */
   label?: string;
   className?: string;
   /** For tests and custom transports. */
@@ -90,7 +90,7 @@ export function LikeButton({
         type="button"
         className="engagement-like-button"
         aria-pressed={state.liked}
-        aria-label={`${state.liked ? "Unlike" : label} (${state.count} ${state.count === 1 ? "like" : "likes"})`}
+        aria-label={`${label} ${compactCount(state.count)} (${state.count} ${state.count === 1 ? "like" : "likes"})`}
         data-testid="like-button"
         data-liked={state.liked ? "true" : "false"}
         disabled={busy}
@@ -99,7 +99,7 @@ export function LikeButton({
         <span aria-hidden="true" className="engagement-like-heart">
           {state.liked ? "♥" : "♡"}
         </span>
-        <span aria-hidden="true">{label}</span>
+        <span aria-hidden="true">{label}</span>{" "}
         <span aria-hidden="true" className="engagement-like-count" data-testid="like-count">
           {compactCount(state.count)}
         </span>

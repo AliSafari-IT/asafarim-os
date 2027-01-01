@@ -24,17 +24,20 @@ export function CourseOutline({
   current,
   counts,
   compact = false,
+  label = "Course outline",
 }: {
   course: PublishedCourse;
   current?: string;
   counts?: CourseCounts;
   compact?: boolean;
+  /** The landmark's name, when a page has the outline twice. */
+  label?: string;
 }) {
   let number = 0;
   return (
     <nav
       className={compact ? "course-outline compact" : "course-outline"}
-      aria-label="Course outline"
+      aria-label={label}
       data-testid="course-outline"
     >
       {course.modules.map((m, mi) => (
