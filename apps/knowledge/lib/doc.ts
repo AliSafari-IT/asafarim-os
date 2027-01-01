@@ -402,8 +402,9 @@ export function contentsOf(doc: Doc): ContentsEntry[] {
   const tag = headingTags(doc);
   return [...headingIds(doc)].flatMap(([n, id]) => {
     const text = (n.content ?? [])
-      .map((c) => c.text ?? "")
+      .map((c) => (c.type === "hardBreak" ? " " : (c.text ?? "")))
       .join("")
+      .replace(/\s+/g, " ")
       .trim();
     const t = tag(n);
     return text && (t === "h2" || t === "h3") ? [{ id, text, sub: t === "h3" }] : [];

@@ -855,14 +855,22 @@ main.reader {
     display: grid;
   }
   .thread-line {
+    --point: 11px;
+    --space: 7px;
     justify-content: flex-start;
-    gap: 7px;
+    /* Closer together when the course has too many lessons for the screen (the first point is 22px). */
+    gap: min(var(--space), (100vw - 54px - (var(--lessons) - 1) * var(--point)) / (var(--lessons) - 1));
     width: max-content;
     max-width: 100%;
     margin-bottom: 8px;
   }
   .thread-line.dense {
-    gap: 2px;
+    --point: 6px;
+    --space: 2px;
+  }
+  /* Too many lessons for points: the line alone. */
+  .thread-line:empty {
+    width: 100%;
   }
   .row {
     grid-template-columns: minmax(0, 1fr);

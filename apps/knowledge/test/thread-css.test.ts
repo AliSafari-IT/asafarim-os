@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 /** Knowledge's own colours (app/thread.css) on the theme's surfaces: readable in both themes, and equal however dark is chosen. */
 const css = readFileSync(new URL("../app/thread.css", import.meta.url), "utf8");
-const theme = readFileSync(new URL("../../../packages/theme/theme.css", import.meta.url), "utf8");
+const theme = readFileSync(createRequire(import.meta.url).resolve("@asafarim/theme/theme.css"), "utf8");
 
 const block = (source: string, selector: string) => {
   const at = source.indexOf(`${selector} {`);

@@ -24,4 +24,20 @@ describe("an article's outline", () => {
     ]);
     expect(contentsOf(doc())).toEqual([]);
   });
+  it("keeps the words of a heading apart at a line break", () => {
+    const r = parseDoc({
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { level: 2 },
+          content: [{ type: "text", text: "Getting" }, { type: "hardBreak" }, { type: "text", text: "started" }],
+        },
+      ],
+    });
+    expect(r.ok && contentsOf(r.doc)[0]?.text).toBe("Getting started");
+  });
+  it("never uses an anchor the page itself reserves for its skip link", () => {
+    for (const { id } of contentsOf(doc([2, "_content"], [2, "_lesson"], [2, "Lesson"]))) expect(id).not.toMatch(/^_/);
+  });
 });

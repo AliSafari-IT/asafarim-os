@@ -27,7 +27,10 @@ export async function TopBar({
   search = true,
 }: {
   next?: string;
-  /** The id the skip link jumps to, when the page's content doesn't start right after the bar. */
+  /**
+   * The id the skip link jumps to, when the page's content doesn't start right after the bar. It starts with an
+   * underscore, which a heading's anchor never has (lib/doc.ts), so an article's own section can't share it.
+   */
   skipTo?: string;
   /** The search page has its own box. */
   search?: boolean;
@@ -50,7 +53,7 @@ export async function TopBar({
 
   return (
     <>
-      <a className="skip-link" href={`#${skipTo ?? "content"}`}>
+      <a className="skip-link" href={`#${skipTo ?? "_content"}`}>
         Skip to content
       </a>
       <header className="topbar os-topbar" data-asafarim-session={subject ? "active" : undefined}>
@@ -100,7 +103,7 @@ export async function TopBar({
           </div>
         </div>
       </header>
-      {skipTo ? null : <div id="content" tabIndex={-1} />}
+      {skipTo ? null : <div id="_content" tabIndex={-1} />}
     </>
   );
 }

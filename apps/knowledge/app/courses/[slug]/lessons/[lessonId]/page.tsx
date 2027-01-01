@@ -75,7 +75,7 @@ export default async function LessonPage({ params, searchParams }: Props) {
   const place = ordered.find((l) => l.lessonId === lessonId)!;
   return (
     <>
-      <TopBar next={href(lessonId)} skipTo="lesson" />
+      <TopBar next={href(lessonId)} skipTo="_lesson" />
       <CourseProgressProvider
         courseId={lesson.course.id}
         slug={slug}
@@ -99,7 +99,7 @@ export default async function LessonPage({ params, searchParams }: Props) {
               <CourseOutline course={lesson.course} current={lessonId} compact label="All lessons" />
             </details>
           </aside>
-          <div className="lesson-body" id="lesson" tabIndex={-1}>
+          <div className="lesson-body" id="_lesson" tabIndex={-1}>
             <Notices error={one(sp.error)} done={one(sp.done)} />
             <nav className="lesson-context" aria-label="Breadcrumb" data-testid="lesson-context">
               <Link href={`/courses/${slug}`}>{lesson.course.title}</Link>
