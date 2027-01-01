@@ -3,8 +3,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArticleFeed } from "@/components/ArticleFeed";
 import { Pager } from "@/components/Pager";
-import { RssLink } from "@/components/RssLink";
-import { SearchForm } from "@/components/SearchForm";
 import { TopBar } from "@/components/TopBar";
 import { viewKey } from "@/lib/analytics/classify";
 import { recordPageView } from "@/lib/analytics/server";
@@ -43,10 +41,8 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
       <TopBar next="/library" />
       <main className="home library">
         <header className="home-hero">
-          <p className="eyebrow">Library</p>
-          <h1>Articles</h1>
-          <p className="lead">Everything published here, newest first.</p>
-          <SearchForm label="Search the library" />
+          <h1>Library</h1>
+          <p className="lead">Every article and lesson published here, newest first.</p>
           <p className="home-actions chips">
             {(data?.topics ?? [])
               .filter((t) => !t.parentId)
@@ -55,7 +51,6 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
                   {t.name}
                 </Link>
               ))}
-            <RssLink />
           </p>
         </header>
         {data === null ? (

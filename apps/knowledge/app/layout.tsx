@@ -7,7 +7,9 @@ import { LegalFooter } from "@asafarim/theme/react";
 import { EnvironmentBanner, environmentBanner } from "@asafarim/env-banner";
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
+import Link from "next/link";
 import manifest from "../platform.app";
+import { RssLink } from "@/components/RssLink";
 import { Umami } from "@/components/Umami";
 import { feedAlternates } from "@/lib/feed";
 import { publicOrigin } from "@/lib/site";
@@ -15,6 +17,7 @@ import "@asafarim/theme/theme.css";
 import "@asafarim/engagement/styles.css";
 import "@asafarim/notify/notify.css";
 import "./globals.css";
+import "./thread.css";
 
 export const metadata: Metadata = {
   // Relative addresses in metadata (the share image) resolve against the real site, not the request's Host.
@@ -53,9 +56,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           />
         ) : null}
         {children}
-        <p className="version muted" data-testid="app-version">
-          ASafariM Knowledge {manifest.version}
-        </p>
+        <nav className="site-foot" aria-label="More on this site">
+          <span data-testid="app-version">ASafariM Knowledge {manifest.version}</span>
+          <Link href="/courses">All courses</Link>
+          <Link href="/assessments">Assessments</Link>
+          <RssLink />
+        </nav>
         <LegalFooter app="ASafariM Knowledge" />
         {/* The OS notification centre: every saved / failed message pops up here (components/Notices.tsx). */}
         <Toaster />

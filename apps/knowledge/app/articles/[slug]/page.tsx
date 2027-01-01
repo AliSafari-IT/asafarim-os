@@ -3,7 +3,8 @@
  * or no such article) is a 404: a guest can't tell those cases apart. An old address of a published article
  * (#372) answers a permanent redirect to its current one; an old address of an unpublished one is the same 404.
  *
- * Under the title: who wrote it, when, and how long it takes to read, then ways to share it. Its metadata
+ * Under the title: who wrote it, when, and how long it takes to read; then the text, with its contents beside it when
+ * it has several sections; tags and ways to share it come after. Its metadata
  * (canonical address, Open Graph and Twitter card, and the generated image beside this file) is what LinkedIn, X
  * and messaging apps show when the link is shared.
  */
@@ -15,6 +16,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import { ArticleByline } from "@/components/ArticleByline";
+import { Contents, ContentsDisclosure } from "@/components/Contents";
 import { DocView } from "@/components/DocView";
 import { Markdown } from "@/components/Markdown";
 import { ShareBar } from "@/components/ShareBar";
@@ -24,7 +26,7 @@ import { recordPageView } from "@/lib/analytics/server";
 import { LessonPlaceNote } from "@/components/ArticleFeed";
 import { lessonPlaces } from "@/lib/learning";
 import { getPublishedArticle, resolveSlugRedirect } from "@/lib/content";
-import { parseDoc } from "@/lib/doc";
+import { contentsOf, parseDoc } from "@/lib/doc";
 import { feedAlternates } from "@/lib/feed";
 import { db } from "@/lib/db";
 import { articleUrl } from "@/lib/site";
@@ -76,13 +78,14 @@ export default async function ArticlePage({ params }: Props) {
   // Validated again on the way out: the page renders only what lib/doc.ts accepts, whatever is in the database.
   const parsed = article.doc ? parseDoc(article.doc) : null;
   const doc = parsed?.ok ? parsed.doc : null;
+  const contents = doc ? contentsOf(doc) : [];
   const url = articleUrl(article.slug);
   const counts = engagementEnabled() ? countsOf(await articleCounts(await db(), [article.id]), article.id) : null;
   const place = (await lessonPlaces(await db(), [article.id])).get(article.id);
   return (
     <>
       <TopBar next={`/articles/${slug}`} />
-      <main className="article-page">
+      <main className="reader">
         <article data-testid="article">
           <header className="article-head">
             {article.topic || article.level ? (
@@ -98,21 +101,22 @@ export default async function ArticlePage({ params }: Props) {
             {place ? <LessonPlaceNote place={place} /> : null}
             <h1>{article.title}</h1>
             {article.summary ? <p className="lead">{article.summary}</p> : null}
-            <ArticleTags tags={article.tags} />
             <ArticleByline
               authorName={article.authorName}
               publishedAt={article.publishedAt}
               readingMinutes={article.readingMinutes}
             />
-            <ShareBar url={url} title={article.title} slug={article.slug} />
           </header>
+          <ContentsDisclosure entries={contents} />
           {article.format === "tiptap" && doc ? <DocView doc={doc} /> : <Markdown markdown={article.body} />}
         </article>
+        <Contents entries={contents} />
         <footer className="article-foot">
+          <ArticleTags tags={article.tags} />
           <ShareBar url={url} title={article.title} slug={article.slug} heading="Found this useful? Share it" />
           {counts ? <ArticleEngagement id={article.id} next={`/articles/${article.slug}`} counts={counts} /> : null}
           <p>
-            <Link href="/library">← All articles</Link>
+            <Link href="/library">Browse the library</Link>
           </p>
         </footer>
       </main>

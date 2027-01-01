@@ -10,6 +10,7 @@ import {
   NO_IMAGE,
   pickQuestions,
   RETAKE_DAYS,
+  timeWarning,
   withoutAnswers,
   type AskedQuestion,
   type QuestionInput,
@@ -190,5 +191,22 @@ describe("insights", () => {
     const b = attemptBreakdown(qs, { a: ["o1"], b: ["o2"] });
     expect(b.lessons.find((l) => l.key === "l1")!.mastery).toBe(50);
     expect(b.focus.map((f) => f.key)).toEqual(["l2", "", "l1"]);
+  });
+});
+
+describe("timeWarning", () => {
+  const min = 60_000;
+  it("speaks once at five minutes and once at one, however the seconds fall", () => {
+    const heard: string[] = [];
+    for (let left = 6 * min + 300; left > -3000; left -= 1000) {
+      const w = timeWarning(left + 1000, left);
+      if (w) heard.push(w);
+    }
+    expect(heard).toEqual(["5 minutes left.", "1 minute left."]);
+  });
+  it("says only the latest mark after a sleeping tab wakes, and nothing once time is up", () => {
+    expect(timeWarning(9 * min, 30_000)).toBe("1 minute left.");
+    expect(timeWarning(9 * min, -1)).toBeNull();
+    expect(timeWarning(4 * min, 3 * min)).toBeNull();
   });
 });

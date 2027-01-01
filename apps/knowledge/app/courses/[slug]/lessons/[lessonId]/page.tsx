@@ -1,5 +1,6 @@
 /**
- * One lesson of a published course (#358): the article revision the course pinned, with the course's navigation.
+ * One lesson of a published course (#358): the article revision the course pinned, with the course's lessons as a thread
+ * beside it (folded above the text on a narrow screen) and one main action at the end.
  * The article keeps its own canonical URL (/articles/:slug), which this page names as canonical and links to. A
  * lesson whose article isn't public now, or that isn't in the published course, is a 404.
  */
@@ -22,12 +23,13 @@ import { auth } from "@/lib/auth";
 import { getCourseProgress } from "@/lib/learning";
 import { one, type SearchParams } from "@/lib/params";
 import { orderLessons } from "@/lib/course-progress";
+import { Contents, ContentsDisclosure } from "@/components/Contents";
 import { DocView } from "@/components/DocView";
 import { Markdown } from "@/components/Markdown";
 import { TopBar } from "@/components/TopBar";
 import { isUuid } from "@/lib/content";
 import { getPublishedLesson } from "@/lib/courses";
-import { parseDoc } from "@/lib/doc";
+import { contentsOf, parseDoc } from "@/lib/doc";
 import { feedAlternates } from "@/lib/feed";
 import { db } from "@/lib/db";
 import { engagementEnabled } from "@/lib/engagement";
@@ -62,6 +64,7 @@ export default async function LessonPage({ params, searchParams }: Props) {
   await recordPageView(viewKey.lesson(slug));
   const parsed = lesson.doc ? parseDoc(lesson.doc) : null;
   const doc = parsed?.ok ? parsed.doc : null;
+  const contents = doc ? contentsOf(doc) : [];
   const href = (id: string) => `/courses/${slug}/lessons/${id}`;
   const counts = engagementEnabled() ? await courseCounts(await db(), lesson.course) : undefined;
   const subject = (await auth())?.user?.id;
@@ -72,7 +75,7 @@ export default async function LessonPage({ params, searchParams }: Props) {
   const place = ordered.find((l) => l.lessonId === lessonId)!;
   return (
     <>
-      <TopBar next={href(lessonId)} />
+      <TopBar next={href(lessonId)} skipTo="_lesson" />
       <CourseProgressProvider
         courseId={lesson.course.id}
         slug={slug}
@@ -81,8 +84,22 @@ export default async function LessonPage({ params, searchParams }: Props) {
         account={account}
       >
         <MarkLessonOpened lessonId={lessonId} />
-        <main className="lesson-layout">
-          <div>
+        <main className="reader lesson">
+          <aside className="lesson-aside" aria-label="This course">
+            <p className="aside-title">
+              <Link href={`/courses/${slug}`}>{lesson.course.title}</Link>
+            </p>
+            <ProgressMeter />
+            <MilestoneNote />
+            <div className="outline-wide">
+              <CourseOutline course={lesson.course} current={lessonId} compact />
+            </div>
+            <details className="outline-fold">
+              <summary>All {ordered.length} lessons</summary>
+              <CourseOutline course={lesson.course} current={lessonId} compact label="All lessons" />
+            </details>
+          </aside>
+          <div className="lesson-body" id="_lesson" tabIndex={-1}>
             <Notices error={one(sp.error)} done={one(sp.done)} />
             <nav className="lesson-context" aria-label="Breadcrumb" data-testid="lesson-context">
               <Link href={`/courses/${slug}`}>{lesson.course.title}</Link>
@@ -97,7 +114,7 @@ export default async function LessonPage({ params, searchParams }: Props) {
             <article data-testid="lesson">
               <h1>{lesson.title}</h1>
               {lesson.summary ? <p className="lead">{lesson.summary}</p> : null}
-              <ArticleTags tags={lesson.tags} />
+              <ContentsDisclosure entries={contents} />
               {lesson.format === "tiptap" && doc ? <DocView doc={doc} /> : <Markdown markdown={lesson.body} />}
             </article>
             {lesson.course.cards > 0 ? (
@@ -161,6 +178,7 @@ export default async function LessonPage({ params, searchParams }: Props) {
                 </Link>
               )}
             </nav>
+            <ArticleTags tags={lesson.tags} />
             <ShareBar slug={lesson.articleSlug} title={lesson.title} url={articleUrl(lesson.articleSlug)} />
             <p className="muted">
               Also published as an article:{" "}
@@ -172,17 +190,7 @@ export default async function LessonPage({ params, searchParams }: Props) {
               <ArticleEngagement id={lesson.itemId} next={href(lessonId)} counts={countsOf(counts.lessons, lessonId)} />
             ) : null}
           </div>
-          <aside className="lesson-aside" aria-label="This course">
-            <p className="aside-title">
-              <Link href={`/courses/${slug}`}>{lesson.course.title}</Link>
-            </p>
-            <ProgressMeter />
-            <MilestoneNote />
-            <details className="outline-toggle" open>
-              <summary>Course outline</summary>
-              <CourseOutline course={lesson.course} current={lessonId} compact />
-            </details>
-          </aside>
+          <Contents entries={contents} />
         </main>
       </CourseProgressProvider>
     </>

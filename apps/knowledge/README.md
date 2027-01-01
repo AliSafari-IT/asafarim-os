@@ -75,7 +75,7 @@ Migrations are in `lib/migrations.ts` (versioned SQL under an advisory lock, rec
 
 Every course can have an assessment (`lib/assessments.ts`, pure rules in `lib/assessment-core.ts`, migration 18). Only the course's owner or someone with `knowledge.courses.manage.any` manages it, at `/studio/courses/:id/assessment` (linked from the studio course page).
 
-**The Assessments area (v0.7.3).** _Assessments_ is in the top bar for everyone (on a phone, under the Menu button) and is a tab in the Studio:
+**The Assessments area (v0.7.3).** _Assessments_ is linked from Courses and the foot of every page, and is a tab in the Studio:
 
 - `/studio/assessments` (course owners and admins): every course the person manages, with or without an assessment. Each row shows whether it is open, approved questions and drafts to review, attempts and learners, average score, pass rate and the last attempt, with **Generate** (AI), **Open / Close**, and a menu for managing questions, writing one by hand, settings, the learner view and the course. _New assessment_ picks a course and goes straight to the AI generator (`listStudioAssessments`, `setAssessmentStatusAction`, `startAssessmentAction`).
 - `/studio/courses/:id/assessment` leads with _Generate questions with AI_, then the question bank (with _Write a question yourself_), then the settings.
