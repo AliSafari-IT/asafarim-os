@@ -510,14 +510,21 @@ const toPublished = (r: PublicRow): PublishedArticle => ({
 /** Published articles, newest first, one page at a time (keyset on published_at, id): what a guest may list. */
 export async function listPublished(
   pool: Pick<Pool, "query">,
-  opts: { after?: string | null; limit?: number } = {},
+  opts: {
+    after?: string | null;
+    limit?: number;
+    /** Only articles that aren't a lesson of a published course. */
+    standalone?: boolean;
+  } = {},
 ): Promise<Page<PublishedArticle>> {
   const limit = opts.limit ?? PAGE_SIZE.public;
   const after = decodeCursor(opts.after);
   const { rows } = await pool.query<PublicRow>(
     `${PUBLIC_SELECT} AND ($1::timestamptz IS NULL OR (i.published_at, i.id) < ($1::timestamptz, $2::text))
+       AND (NOT $4::boolean OR NOT EXISTS (
+         SELECT 1 FROM course_lessons l JOIN courses c ON c.published_revision_id = l.revision_id WHERE l.item_id = i.id))
      ORDER BY i.published_at DESC, i.id DESC LIMIT $3`,
-    [after?.at ?? null, after?.id ?? null, limit + 1],
+    [after?.at ?? null, after?.id ?? null, limit + 1, opts.standalone ?? false],
   );
   return pageOf(rows, limit, (r) => r.at_key, toPublished);
 }

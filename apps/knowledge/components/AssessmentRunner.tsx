@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { submitAttemptAction } from "@/app/courses/assessment-actions";
-import type { QuestionToAnswer } from "@/lib/assessment-core";
+import { timeWarning, type QuestionToAnswer } from "@/lib/assessment-core";
 import { ERRORS } from "@/lib/messages";
 import { QuestionImage } from "./QuestionImage";
 
@@ -42,7 +42,10 @@ export function AssessmentRunner(props: {
   const [now, setNow] = useState(() => Date.now());
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
+  const [spoken, setSpoken] = useState("");
   const submitted = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const moved = useRef(false);
   const deadline = useMemo(() => new Date(props.deadline).getTime(), [props.deadline]);
 
   useEffect(() => {
@@ -75,9 +78,19 @@ export function AssessmentRunner(props: {
     return () => clearInterval(t);
   }, []);
   const left = deadline - now;
+  const before = useRef(left);
   useEffect(() => {
+    const warning = timeWarning(before.current, left);
+    before.current = left;
+    if (warning) setSpoken(warning);
     if (left <= 0) submit();
   }, [left, submit]);
+  // After a move, focus is on the new question (or the review), so it is read out and the next Tab is its first answer.
+  useEffect(() => {
+    if (!moved.current) return;
+    moved.current = false;
+    heading.current?.focus();
+  }, [at, reviewing]);
 
   const q = questions[at]!;
   const chosen = answers[q.id] ?? [];
@@ -95,15 +108,23 @@ export function AssessmentRunner(props: {
     });
   const toggleFlag = () => setFlagged((f) => (f.includes(q.id) ? f.filter((x) => x !== q.id) : [...f, q.id]));
   const go = (i: number) => {
+    const to = Math.min(Math.max(0, i), questions.length - 1);
+    if (to === at && !reviewing) return;
+    moved.current = true;
     setReviewing(false);
-    setAt(Math.min(Math.max(0, i), questions.length - 1));
+    setAt(to);
+  };
+  const review = () => {
+    moved.current = true;
+    setReviewing(true);
   };
 
-  // Keys: ← → between questions, 1-6 to choose an option.
+  // Keys: ← → between questions, 1-6 to choose an option. Not from inside a field: there the arrows already move
+  // between the answers, and one key must never do both. Nor with a modifier (Alt+← is the browser's Back).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (reviewing || t?.closest("textarea, input[type=text]")) return;
+      if (reviewing || e.altKey || e.ctrlKey || e.metaKey || t?.closest("input, textarea, select")) return;
       if (e.key === "ArrowRight") go(at + 1);
       else if (e.key === "ArrowLeft") go(at - 1);
       else if (/^[1-6]$/.test(e.key)) {
@@ -127,12 +148,11 @@ export function AssessmentRunner(props: {
             {answered} of {questions.length} answered
           </span>
         </div>
-        <span
-          className={lowTime ? "runner-clock low" : "runner-clock"}
-          role="timer"
-          aria-live={lowTime ? "polite" : "off"}
-        >
+        <span className={lowTime ? "runner-clock low" : "runner-clock"} role="timer" aria-live="off">
           ⏱ {clock(left)}
+        </span>
+        <span className="sr-only" role="status" data-testid="time-warning">
+          {spoken}
         </span>
       </div>
 
@@ -162,7 +182,9 @@ export function AssessmentRunner(props: {
 
       {reviewing ? (
         <section className="card runner-review" data-testid="runner-review">
-          <h2>Ready to submit?</h2>
+          <h2 ref={heading} tabIndex={-1}>
+            Ready to submit?
+          </h2>
           <p>
             You answered <strong>{answered}</strong> of {questions.length} questions.
             {answered < questions.length ? " Unanswered questions score nothing." : ""}
@@ -201,7 +223,7 @@ export function AssessmentRunner(props: {
             Question {at + 1} of {questions.length}
             {q.moduleTitle ? ` · ${q.moduleTitle}` : ""}
           </p>
-          <h2 id={`q-${q.id}`} className="runner-prompt">
+          <h2 id={`q-${q.id}`} className="runner-prompt" ref={heading} tabIndex={-1}>
             {q.prompt}
           </h2>
           <p className="muted">{q.kind === "single" ? "Choose one answer." : "Choose every correct answer."}</p>
@@ -243,13 +265,14 @@ export function AssessmentRunner(props: {
                 Next →
               </button>
             ) : (
-              <button type="button" onClick={() => setReviewing(true)} data-testid="review-attempt">
+              <button type="button" onClick={review} data-testid="review-attempt">
                 Review and submit
               </button>
             )}
           </div>
           <p className="muted runner-keys">
-            Keys: <kbd>←</kbd> <kbd>→</kbd> move, <kbd>1</kbd>–<kbd>{q.options.length}</kbd> choose.
+            Keys, outside the answers: <kbd>←</kbd> <kbd>→</kbd> change question, <kbd>1</kbd>–
+            <kbd>{q.options.length}</kbd> choose.
           </p>
         </section>
       )}

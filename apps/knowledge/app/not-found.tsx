@@ -6,9 +6,11 @@ export default function NotFound() {
     <>
       <TopBar />
       <main data-testid="not-found">
-        <h1>Not found</h1>
-        <p className="muted">There&apos;s no published article here.</p>
-        <Link href="/">All articles</Link>
+        <h1>This page doesn&apos;t exist</h1>
+        <p className="lead">The address may be mistyped, or what was here is no longer published.</p>
+        <p>
+          <Link href="/library">Browse the library</Link> or <Link href="/">start from the home page</Link>.
+        </p>
       </main>
     </>
   );

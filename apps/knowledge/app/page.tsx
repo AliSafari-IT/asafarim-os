@@ -1,6 +1,6 @@
 /**
- * The home page. A guest is asked what they would like to learn: search, the beginner path, the project paths, courses,
- * then the latest articles. A signed-in learner gets their next lesson, the week's goal and cards, their courses and
+ * The home page. A guest gets one path to start on, drawn as a thread of its real lessons, then projects, other courses
+ * and a few articles to look something up in. A signed-in learner gets their next lesson, the week's goal and cards, their courses and
  * activity (app/learning has the rest). Everything is read from the database; a section with nothing in it is left out.
  */
 import Link from "next/link";
@@ -18,8 +18,8 @@ import {
 } from "@/components/Learning";
 import { PathCard } from "@/components/Paths";
 import { TopLearners } from "@/components/Ranking";
-import { RssLink } from "@/components/RssLink";
-import { SearchForm } from "@/components/SearchForm";
+import { LessonThread } from "@/components/LessonThread";
+import { ListRow } from "@/components/ListRow";
 import { TopBar } from "@/components/TopBar";
 import { viewKey } from "@/lib/analytics/classify";
 import { recordPageView } from "@/lib/analytics/server";
@@ -28,6 +28,7 @@ import { listPublished, type PublishedArticle } from "@/lib/content";
 import { db } from "@/lib/db";
 import {
   getDashboard,
+  lessonHref,
   lessonPlaces,
   publishedCatalog,
   type CatalogCourse,
@@ -35,6 +36,7 @@ import {
   type LessonPlace,
 } from "@/lib/learning";
 import { encouragement } from "@/lib/learning-core";
+import { lessonCount } from "@/lib/format";
 import { one, type SearchParams } from "@/lib/params";
 import { listPaths, type LearningPath } from "@/lib/paths";
 import { nextCourses, relatedArticles, type Recommendation } from "@/lib/recommend";
@@ -43,8 +45,13 @@ import { signupLinkEnabled } from "@/lib/signup";
 
 export const dynamic = "force-dynamic";
 
+/** How many articles a guest is offered under "Look something up". */
+const LOOK_UP = 4;
+
 interface HomeData {
   latest: PublishedArticle[];
+  /** For a guest: the newest articles that belong to no course. */
+  alone: PublishedArticle[];
   places: Map<string, LessonPlace>;
   catalog: CatalogCourse[];
   paths: LearningPath[];
@@ -56,7 +63,11 @@ interface HomeData {
 async function load(subject: string | undefined): Promise<HomeData | null> {
   try {
     const pool = await db();
-    const [latest, catalog] = await Promise.all([listPublished(pool, { limit: 4 }), publishedCatalog(pool)]);
+    const [latest, alone, catalog] = await Promise.all([
+      listPublished(pool, { limit: subject ? 4 : 20 }),
+      subject ? null : listPublished(pool, { limit: LOOK_UP, standalone: true }),
+      publishedCatalog(pool),
+    ]);
     const [paths, places] = await Promise.all([
       listPaths(pool, catalog),
       lessonPlaces(
@@ -66,12 +77,28 @@ async function load(subject: string | undefined): Promise<HomeData | null> {
     ]);
     const suggested = [...new Set([...paths.flatMap((p) => p.courses), ...catalog])];
     if (!subject)
-      return { latest: latest.items, places, catalog, paths, top: await firstBoard(pool, suggested, null), mine: null };
+      return {
+        latest: latest.items,
+        alone: alone?.items ?? [],
+        places,
+        catalog,
+        paths,
+        top: await firstBoard(pool, suggested, null),
+        mine: null,
+      };
     const dashboard = await getDashboard(pool, subject, catalog);
     const recommended = [...nextCourses(paths, dashboard), ...(await relatedArticles(pool, dashboard.completedItems))];
     const own = dashboard.courses.flatMap((c) => catalog.find((x) => x.slug === c.slug) ?? []);
     const top = await firstBoard(pool, [...new Set([...own, ...suggested])], subject);
-    return { latest: latest.items, places, catalog, paths, top, mine: { dashboard, recommended } };
+    return {
+      latest: latest.items,
+      alone: alone?.items ?? [],
+      places,
+      catalog,
+      paths,
+      top,
+      mine: { dashboard, recommended },
+    };
   } catch {
     return null;
   }
@@ -86,18 +113,18 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
   return (
     <>
       <TopBar />
-      <main className="home landing">
+      <main className={data?.mine ? "home landing" : "home landing guest-home"}>
         {data === null ? (
           <div className="notice bad" role="alert" data-testid="unavailable">
             This page can&apos;t be loaded right now. Try again in a moment.
           </div>
-        ) : (
+        ) : data.mine ? (
           <>
-            {data.mine ? <LearnerHome {...data} mine={data.mine} /> : <GuestHome {...data} />}
+            <LearnerHome {...data} mine={data.mine} />
             <section className="home-section" aria-labelledby="latest-heading">
               <div className="section-head">
                 <h2 id="latest-heading">Latest articles</h2>
-                <Link href="/library">Browse the library →</Link>
+                <Link href="/library">Browse the library</Link>
               </div>
               {data.latest.length ? (
                 <ArticleFeed articles={data.latest} places={data.places} heading="h3" />
@@ -106,62 +133,137 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
                   Nothing is published yet.
                 </p>
               )}
-              <p className="home-actions">
-                <RssLink />
-              </p>
             </section>
           </>
+        ) : (
+          <GuestHome {...data} />
         )}
       </main>
     </>
   );
 }
 
-function GuestHome({ catalog, paths, top }: HomeData) {
+/** A few articles to look something up in: those that stand alone first, then at most one lesson of each course. */
+function toLookUp({ latest, alone, places }: Pick<HomeData, "latest" | "alone" | "places">): PublishedArticle[] {
+  const seen = new Set<string>();
+  const lessons = latest.filter((a) => {
+    const course = places.get(a.id)?.courseSlug;
+    return course && !seen.has(course) && seen.add(course);
+  });
+  return [...alone, ...lessons].slice(0, LOOK_UP);
+}
+
+function GuestHome({ latest, alone, places, catalog, paths, top }: HomeData) {
   const featured = paths.find((p) => p.level === "beginner") ?? paths.find((p) => p.kind === "guided");
   const others = paths.filter((p) => p !== featured);
+  const inPaths = new Set(paths.flatMap((p) => p.courses.map((c) => c.id)));
+  const courses = catalog.filter((c) => !inPaths.has(c.id)).slice(0, 4);
+  const articles = toLookUp({ latest, alone, places });
+  const first = featured?.courses[0];
+  const lesson = first?.modules[0]?.lessons[0];
   return (
     <>
-      <header className="landing-hero">
-        <p className="eyebrow">ASafariM Knowledge</p>
-        <h1>What would you like to learn?</h1>
-        <p className="lead">Guided courses, projects and articles on building software and working with AI.</p>
-        <SearchForm label="Search articles" />
+      <header className="hero" data-testid={featured ? "path-card" : undefined}>
+        {featured && first && lesson ? (
+          <>
+            <h1>
+              <Link href={`/paths/${featured.slug}`}>{featured.title}</Link>
+            </h1>
+            <p className="lead">
+              {featured.outcome} {lessonCount(featured.lessons)} in{" "}
+              {featured.courses.length === 1 ? "one course" : `${featured.courses.length} courses`}, free to read, no
+              account needed.
+            </p>
+            <LessonThread courses={featured.courses} />
+            <Link
+              className="button-link button-large"
+              href={lessonHref(first.slug, lesson.lessonId)}
+              data-testid="path-start"
+            >
+              Start lesson 1
+            </Link>
+          </>
+        ) : (
+          <>
+            <h1>Learn to build software and work with AI</h1>
+            <p className="lead">Courses, projects and articles, free to read, no account needed.</p>
+          </>
+        )}
       </header>
-      {featured ? <PathCard path={featured} featured /> : null}
       {others.length ? (
-        <section className="home-section" aria-labelledby="projects-heading">
-          <div className="section-head">
-            <h2 id="projects-heading">Learn by building</h2>
-          </div>
-          <div className="path-grid">
+        <section className="band" aria-labelledby="projects-heading">
+          <h2 id="projects-heading">{featured ? "Already know the basics? Build something" : "Build something"}</h2>
+          <ul className="rows">
             {others.map((p) => (
-              <PathCard key={p.slug} path={p} />
+              <ListRow
+                key={p.slug}
+                href={`/paths/${p.slug}`}
+                title={p.title}
+                text={p.outcome}
+                fact={lessonCount(p.lessons)}
+                testId="path-row"
+              />
             ))}
-          </div>
+          </ul>
         </section>
       ) : null}
-      {catalog.length ? (
+      {courses.length ? (
         <section className="home-section" aria-labelledby="courses-heading">
-          <div className="section-head">
-            <h2 id="courses-heading">Courses</h2>
-            <Link href="/courses">All courses →</Link>
-          </div>
-          <CourseChoice courses={catalog} />
+          <h2 id="courses-heading">{paths.length ? "More courses" : "Courses"}</h2>
+          <ul className="rows" data-testid="course-choice">
+            {courses.map((c) => (
+              <ListRow
+                key={c.slug}
+                href={`/courses/${c.slug}`}
+                title={c.title}
+                text={c.summary}
+                fact={lessonCount(c.lessons)}
+              />
+            ))}
+          </ul>
         </section>
       ) : null}
+      <section className="home-section" aria-labelledby="look-up-heading">
+        <h2 id="look-up-heading">Look something up</h2>
+        {articles.length ? (
+          <ul className="rows" data-testid="look-up">
+            {articles.map((a) => {
+              const place = places.get(a.id);
+              return (
+                <ListRow
+                  key={a.slug}
+                  href={`/articles/${a.slug}`}
+                  title={a.title}
+                  text={a.summary || (place ? `From ${place.courseTitle}, readable on its own.` : null)}
+                  fact={`${a.readingMinutes} min read`}
+                />
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="muted" data-testid="empty">
+            Nothing is published yet.
+          </p>
+        )}
+        <p className="home-more">
+          <Link href="/library">Browse the whole library</Link>
+          {catalog.length ? <Link href="/courses">See all courses</Link> : null}
+        </p>
+      </section>
       {top ? <TopLearners {...top} /> : null}
-      <section className="card join-panel" data-testid="join">
+      <section className="band join-panel" data-testid="join">
         <div>
           <h2>Keep your place on every device</h2>
-          <p className="muted">
+          <p>
             A free account saves the lessons you complete, brings study cards back when they are due and shows your
             progress. Reading never needs one.
           </p>
         </div>
         <form action={signInAction}>
           <input type="hidden" name="next" value="/" />
-          <button type="submit">{signupLinkEnabled() ? "Create a free account" : "Sign in"}</button>
+          <button type="submit" className="secondary">
+            {signupLinkEnabled() ? "Create a free account" : "Sign in"}
+          </button>
         </form>
       </section>
     </>

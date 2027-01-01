@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import manifest from "../platform.app";
-import { createArticle, publishRevision, saveDraft, withdrawArticle } from "../lib/content";
+import { createArticle, listPublished, publishRevision, saveDraft, withdrawArticle } from "../lib/content";
 import {
   createCourse,
   editCourse,
@@ -450,5 +450,23 @@ describe.skipIf(!ADMIN_URL)("courses on PostgreSQL", () => {
     const first = await listPublishedCourses(pool, { limit: 1 });
     const rest = await listPublishedCourses(pool, { after: first.next });
     expect([...first.items, ...rest.items].map((s) => s.slug)).toEqual(published);
+  });
+
+  it("tells articles that stand alone from those a published course uses", async () => {
+    await article("alone-post", "Alone", "On its own.");
+    await article("taught-post", "Taught", "In a course.");
+    const slugs = async () =>
+      (await listPublished(pool, { limit: 100, standalone: true })).items
+        .map((a) => a.slug)
+        .filter((s) => s === "alone-post" || s === "taught-post");
+    const c = ok(await createCourse(pool, alice, { slug: "uses-a-post", title: "Uses a post" }));
+    const rev = await edit(alice, c.id, [
+      { op: "add_module", title: "One" },
+      { op: "add_lesson", module: 0, articleSlug: "taught-post" },
+    ]);
+    // A draft course takes nothing away.
+    expect(await slugs()).toEqual(["taught-post", "alone-post"]);
+    ok(await publishCourse(pool, alice, { id: c.id, revisionId: rev, publication: await shown(alice, c.id) }));
+    expect(await slugs()).toEqual(["alone-post"]);
   });
 });

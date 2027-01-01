@@ -1,5 +1,5 @@
 /**
- * Who wrote an article, and when: an avatar with the author's initials, "By <name>", the publication date and the
+ * Who wrote an article, and when: in a list, an avatar with the author's initials; "By <name>", the publication date and the
  * reading time. An article whose author hasn't signed in to the studio since names were kept (lib/authors.ts) is
  * credited to the site rather than to nobody.
  */
@@ -21,9 +21,11 @@ export function ArticleByline({
 }) {
   return (
     <div className={compact ? "byline compact" : "byline"} data-testid="byline">
-      <span className="avatar" aria-hidden="true">
-        {initialsOf(authorName)}
-      </span>
+      {compact ? (
+        <span className="avatar" aria-hidden="true">
+          {initialsOf(authorName)}
+        </span>
+      ) : null}
       <span className="byline-text">
         <span className="byline-author" data-testid="byline-author">
           {authorName ? (

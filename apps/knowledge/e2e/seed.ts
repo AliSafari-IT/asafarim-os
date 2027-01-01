@@ -13,6 +13,7 @@ import pg from "pg";
 import { migrateEngagement } from "@asafarim/engagement";
 import { createArticle, publishRevision, saveDraft, withdrawArticle } from "../lib/content";
 import { COVER_SVG } from "./cover";
+import { GUIDE_CODE } from "./guide";
 import { NO_IMAGE } from "../lib/assessment-core";
 import { changeBank, saveQuestion, startAttempt, submitAttempt, updateSettings } from "../lib/assessments";
 import { createCourse, editCourse, getPublishedCourse, publishCourse, type CourseEdit } from "../lib/courses";
@@ -63,6 +64,29 @@ export default async function seed() {
       ok(await publishRevision(pool, author, { id: a.id, revisionId: a.revisionId }));
       return a;
     };
+    // The oldest article: several sections and code, for the reader's contents list and Copy (e2e/reading.spec.ts).
+    const guide = parseDoc({
+      type: "doc",
+      content: ["First", "Second", "Third"].flatMap((name) => [
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: `${name} section` }] },
+        ...Array.from({ length: 8 }, () => ({
+          type: "paragraph",
+          content: [{ type: "text", text: "A paragraph long enough to give the page something to scroll. ".repeat(4) }],
+        })),
+        ...(name === "First"
+          ? [{ type: "codeBlock", attrs: { language: "python" }, content: [{ type: "text", text: GUIDE_CODE }] }]
+          : []),
+      ]),
+    });
+    if (!guide.ok) throw new Error(guide.error);
+    const long = ok(
+      await createArticle(pool, author, {
+        slug: "reading-guide",
+        draft: { title: "Reading guide", summary: "Three sections.", body: guide.text, doc: guide.doc },
+      }),
+    );
+    ok(await publishRevision(pool, author, { id: long.id, revisionId: long.revisionId }));
+
     const plan = await article("plan-the-app", "Plan the app", "Write down what the app must do.");
     await article("build-the-api", "Build the API", "Expose the data over HTTP.");
     await article("deploy-it", "Deploy it", "Ship the container to the server.");

@@ -7,22 +7,29 @@ import { signIn } from "./session";
  */
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 
-test("a guest is asked what to learn, and starts at lesson one", async ({ page }) => {
+test("a guest is shown one path as a thread, and starts at lesson one", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("What would you like to learn?");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Web apps, from the basics");
   const path = page.getByTestId("path-card");
   await expect(path).toHaveCount(1);
   await expect(path).toContainText("3 lessons");
-  // An article that is a lesson says where it stands and where to start.
-  const place = page.getByTestId("article-card").filter({ hasText: "Deploy it" }).getByTestId("lesson-place");
-  await expect(place).toContainText("Lesson 3 of 3 in Ship a web app");
-  await expect(place.getByRole("link", { name: "Start at lesson 1" })).toHaveAttribute("href", /\/lessons\//);
+  await expect(path.getByTestId("lesson-thread").locator("i")).toHaveCount(3);
+  // The course is on the path, so it isn't listed again; the articles that stand alone come first.
+  await expect(page.getByTestId("course-choice")).toHaveCount(0);
+  await expect(page.getByTestId("look-up").getByRole("listitem")).toHaveCount(4);
+  await expect(page.getByTestId("look-up").getByRole("link").first()).toHaveText("Picture post");
   await expect(page.getByTestId("join")).toBeVisible();
   // No learner's figures for a guest.
   for (const id of ["continue", "goal", "streak", "overview"]) await expect(page.getByTestId(id)).toHaveCount(0);
 
   await path.getByTestId("path-start").click();
-  await expect(page).toHaveURL(/\/courses\/ship-a-web-app$/);
+  await expect(page.getByTestId("lesson-step")).toHaveText("Lesson 1 of 3");
+
+  // In the library, an article that is a lesson says where it stands and where to start.
+  await page.goto("/library");
+  const place = page.getByTestId("article-card").filter({ hasText: "Deploy it" }).getByTestId("lesson-place");
+  await expect(place).toContainText("Lesson 3 of 3 in Ship a web app");
+  await expect(place.getByRole("link", { name: "Start at lesson 1" })).toHaveAttribute("href", /\/lessons\//);
   await page.goto("/");
   await page.getByTestId("home-search").getByRole("searchbox").fill("container");
   await page.getByTestId("home-search").getByRole("button", { name: "Search" }).click();

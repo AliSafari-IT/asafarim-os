@@ -58,13 +58,21 @@ export default async function SearchPage({ searchParams }: Props) {
 
   return (
     <>
-      <TopBar next="/search" />
+      <TopBar next="/search" search={false} />
       <main>
         <h1>Search</h1>
-        <form action="/search" method="get" className="card search-form" role="search" data-testid="search-form">
-          <label>
-            Words, identifiers or a title
+        <form
+          action="/search"
+          method="get"
+          className="filter-form"
+          role="search"
+          aria-label="Search and filter articles"
+          data-testid="search-form"
+        >
+          <div className="filter-query">
+            <label htmlFor="search-q">Words, identifiers or a title</label>
             <input
+              id="search-q"
               name="q"
               type="search"
               defaultValue={q}
@@ -72,30 +80,38 @@ export default async function SearchPage({ searchParams }: Props) {
               placeholder="useEffect, ERR_CONNECTION_RESET, C#…"
               data-testid="search-q"
             />
-          </label>
+            <button type="submit" data-testid="search-submit">
+              Search
+            </button>
+          </div>
           <div className="facets">
-            <label>
-              Topic
-              <select name="topic" defaultValue={filters.topic ?? ""} data-testid="facet-topic">
-                <option value="">Any</option>
-                {topics.map((t) => (
-                  <option key={t.id} value={t.slug}>
-                    {t.parentId ? `— ${t.name}` : t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Technology
-              <select name="technology" defaultValue={filters.technology ?? ""} data-testid="facet-technology">
-                <option value="">Any</option>
-                {technologies.map((t) => (
-                  <option key={t.id} value={t.slug}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {/* A filter with nothing to choose is left out. */}
+            {topics.length ? (
+              <label>
+                Topic
+                <select name="topic" defaultValue={filters.topic ?? ""} data-testid="facet-topic">
+                  <option value="">Any</option>
+                  {topics.map((t) => (
+                    <option key={t.id} value={t.slug}>
+                      {t.parentId ? `— ${t.name}` : t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {technologies.length ? (
+              <label>
+                Technology
+                <select name="technology" defaultValue={filters.technology ?? ""} data-testid="facet-technology">
+                  <option value="">Any</option>
+                  {technologies.map((t) => (
+                    <option key={t.id} value={t.slug}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             <label>
               Level
               <select name="level" defaultValue={filters.level ?? ""} data-testid="facet-level">
@@ -119,9 +135,6 @@ export default async function SearchPage({ searchParams }: Props) {
               </select>
             </label>
           </div>
-          <button type="submit" data-testid="search-submit">
-            Search
-          </button>
         </form>
 
         {error === "rate_limited" ? (

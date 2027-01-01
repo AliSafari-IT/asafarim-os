@@ -5,10 +5,11 @@ import "server-only";
  * Shiki's highlighted code (Shiki escapes the code it is given). No author-supplied markup reaches the page.
  */
 import type { ReactNode } from "react";
-import { bundledLanguages, getSingletonHighlighter } from "shiki";
+import { bundledLanguages, bundledLanguagesInfo, getSingletonHighlighter } from "shiki";
+import { CopyCode } from "@/components/CopyCode";
 import { MermaidDiagram } from "@/components/MermaidDiagram";
 import { VideoEmbed } from "@/components/VideoEmbed";
-import { headingIds, type Doc, type DocMark, type DocNode } from "@/lib/doc";
+import { headingIds, headingTags, type Doc, type DocMark, type DocNode } from "@/lib/doc";
 import { svgDataUrl, isVideoId } from "@/lib/media/validate";
 
 const THEMES = { light: "github-light-default", dark: "github-dark-default" } as const;
@@ -22,6 +23,14 @@ function shikiLanguage(label: string | null): string | null {
   const alias: Record<string, string> = { "c#": "csharp", cs: "csharp", sh: "bash", shell: "bash", "c++": "cpp" };
   const id = alias[label] ?? label;
   return id in bundledLanguages ? id : null;
+}
+
+/** What a reader calls the language ("TypeScript" for ts), or the author's own label. */
+function languageName(label: string | null): string {
+  if (!label) return "Code";
+  const id = shikiLanguage(label);
+  const known = bundledLanguagesInfo.find((l) => l.id === id || l.aliases?.includes(id ?? ""));
+  return known?.name ?? label;
 }
 
 async function highlight(code: string, label: string | null): Promise<string> {
@@ -62,6 +71,7 @@ const CALLOUT_LABEL: Record<string, string> = { note: "Note", tip: "Tip", warnin
 
 export async function DocView({ doc }: { doc: Doc }) {
   const ids = headingIds(doc);
+  const tagOf = headingTags(doc);
   const codes = new Map<DocNode, string>();
   const findCode = async (n: DocNode) => {
     if (n.type === "codeBlock") {
@@ -86,8 +96,7 @@ export async function DocView({ doc }: { doc: Doc }) {
           </p>
         );
       case "heading": {
-        const level = Math.min(Math.max(Number(n.attrs?.level ?? 2), 1), 4) + 1; // the page's title is the h1
-        const Tag = `h${Math.min(level, 6)}` as "h2";
+        const Tag = tagOf(n);
         const id = ids.get(n)!;
         return (
           <Tag key={key} id={id} {...aligned(n.attrs?.textAlign)}>
@@ -123,7 +132,10 @@ export async function DocView({ doc }: { doc: Doc }) {
         const label = (n.attrs?.language as string | null) ?? null;
         return (
           <figure key={key} className="code" data-language={label ?? "text"}>
-            {label ? <figcaption>{label}</figcaption> : null}
+            <figcaption>
+              <span>{languageName(label)}</span>
+              <CopyCode />
+            </figcaption>
             <div dangerouslySetInnerHTML={{ __html: codes.get(n) ?? "" }} />
           </figure>
         );
