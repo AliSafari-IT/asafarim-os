@@ -16,6 +16,18 @@ const PAGES = {
   search: "/search?q=container",
 };
 
+/** Writes the dates and the version as they are in the pictures: the seed publishes everything today. */
+function pinText() {
+  for (const time of document.querySelectorAll("time")) time.textContent = "1 January 2027";
+  const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const node = texts.currentNode as Text;
+    if (node.parentElement?.closest("script, style")) continue;
+    const pinned = node.data.replace(/\b\d{4}-\d{2}-\d{2}\b/g, "2027-01-01").replace(/\b\d+\.\d+\.\d+\b/g, "1.4.0");
+    if (pinned !== node.data) node.data = pinned;
+  }
+}
+
 for (const look of LOOKS) {
   test.describe(look.name, () => {
     test.use({ colorScheme: look.colorScheme, viewport: look.viewport });
@@ -23,8 +35,7 @@ for (const look of LOOKS) {
     for (const [name, path] of Object.entries(PAGES)) {
       test(`${name} looks as it did`, async ({ page }) => {
         await open(page, path);
-        // The seed publishes everything today; the picture shouldn't change with the date.
-        await page.locator("time").evaluateAll((all) => all.forEach((t) => (t.textContent = "1 January 2027")));
+        await page.evaluate(pinText);
         await expect(page).toHaveScreenshot(`${name}-${look.name}.png`);
       });
     }
