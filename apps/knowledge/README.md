@@ -101,6 +101,10 @@ Every action's outcome pops up as a toast from the shared `@asafarim/notify` pac
 - **Paths** (`learning_paths`, `learning_path_courses`): a path shows only its courses that are public now, and disappears when none is. Migration 19 creates the tables and seeds three paths when the courses they name are published (`lib/path-seed.ts`). Reading time is estimated from the lessons' text.
 - **Rolling back** to an older version is safe without undoing migration 19: it only adds tables the old code never reads.
 
+## Author names
+
+Articles show the name of the person who owns them, in the byline, the RSS feed and share previews (`authors`, `lib/authors.ts`). Someone who may write (`knowledge.content.create`) sets it at `/account`; without one, the article is credited to the site. With `oidc`, the name of the account is used until the author chooses another (`authors.chosen`, migration 23). E-mail addresses are refused, and the name is never linked to or suggested from the learner username. Anyone can remove their own name, also after losing the author role.
+
 ## Usernames and rankings (#519)
 
 - **Usernames** (`learner_profiles`, `lib/profile.ts`, set at `/account`) are optional and chosen by the learner: 3 to 24 letters, digits or underscores, unique whatever the case. They are never suggested or derived from an e-mail address, a name or an account id.

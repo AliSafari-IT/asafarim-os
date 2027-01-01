@@ -830,6 +830,14 @@ CREATE INDEX class_members_subject ON class_members (subject);`,
 -- with the username. Never an address or an upload.
 ALTER TABLE learner_profiles ADD COLUMN avatar text CHECK (avatar ~ '^[a-z]{2,16}-[a-z]{2,16}$');`,
   },
+  {
+    version: 23,
+    name: "authors choose the name on their articles",
+    sql: `
+-- True when the author typed the name at /account, so the name a later sign-in presents doesn't replace it
+-- (lib/authors.ts). Separate from learner_profiles on purpose: an author name must not reveal a learner's username.
+ALTER TABLE authors ADD COLUMN chosen boolean NOT NULL DEFAULT false;`,
+  },
 ];
 
 /** Apply every migration not yet recorded, in one transaction under the advisory lock. Returns the versions applied. */

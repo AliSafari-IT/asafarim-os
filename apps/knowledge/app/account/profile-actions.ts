@@ -1,9 +1,12 @@
 "use server";
-/** The learner's public username and their consent to each ranking. The session says who; the form never does. */
+/** The public names a person chooses (learner username, author name) and their consent to each ranking. The session says who; the form never does. */
 import { redirect } from "next/navigation";
+import { chooseAuthorName, removeAuthorName } from "@/lib/authors";
 import { getPublishedCourse } from "@/lib/courses";
 import { db } from "@/lib/db";
+import { gate } from "@/lib/gate";
 import { learnerGate } from "@/lib/learner";
+import { PERMISSIONS } from "@/lib/policy";
 import { removeUsername, setAvatar, setUsername } from "@/lib/profile";
 import { joinBoard, leaveBoard } from "@/lib/rankings";
 import { createLimiter, type Limiter } from "@/lib/rate-limit";
@@ -46,6 +49,25 @@ export async function removeUsernameAction() {
   if (!gate.ok) redirect(`/account?error=learning_${gate.error}`);
   await removeUsername(await db(), gate.subject);
   redirect("/account?done=username_removed");
+}
+
+/** Only someone who may write: a learner has no articles to sign. */
+export async function saveAuthorNameAction(formData: FormData) {
+  const g = await gate(PERMISSIONS.create);
+  if (!g.ok) {
+    const error = { 401: "learning_unauthenticated", 403: "author_name_forbidden", 503: g.body.error }[g.status];
+    redirect(`/account?error=${error}#author`);
+  }
+  const r = await chooseAuthorName(await db(), g.subject, field(formData, "name"));
+  redirect(r.ok ? "/account?done=author_name_saved#author" : `/account?error=${r.error}#author`);
+}
+
+/** Anyone may take their own name off, also after they stopped being an author: the articles stay public. */
+export async function removeAuthorNameAction() {
+  const gate = await learnerGate();
+  if (!gate.ok) redirect(`/account?error=learning_${gate.error}#author`);
+  await removeAuthorName(await db(), gate.subject);
+  redirect("/account?done=author_name_removed#author");
 }
 
 async function onBoard(formData: FormData, change: (subject: string, courseId: string) => Promise<string>) {

@@ -8,9 +8,10 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import manifest from "../platform.app";
 import { createArticle, getPublishedArticle, listPublished, publishRevision } from "../lib/content";
-import { rememberAuthor } from "../lib/authors";
+import { chooseAuthorName, getAuthorName, rememberAuthor, removeAuthorName } from "../lib/authors";
 import { migrate } from "../lib/migrations";
 import type { Actor } from "../lib/policy";
+import { getUsername, setUsername } from "../lib/profile";
 
 const ADMIN_URL = process.env.KNOWLEDGE_TEST_DATABASE_URL;
 const grants = (role: string) => manifest.roles.find((r) => r.key === role)!.grants;
@@ -129,6 +130,28 @@ describe.skipIf(!ADMIN_URL)("bylines on PostgreSQL", () => {
   it("shows a rename on articles published before it", async () => {
     await rememberAuthor(pool, "bob", "Robert Baker");
     expect((await getPublishedArticle(pool, "bylined"))?.authorName).toBe("Robert Baker");
+  });
+
+  it("an author's own choice wins over the name a sign-in presents, until they remove it", async () => {
+    expect(await chooseAuthorName(pool, "bob", "  Bobby   B. ")).toEqual({ ok: true, name: "Bobby B." });
+    await rememberAuthor(pool, "bob", "Robert Baker");
+    expect(await getAuthorName(pool, "bob")).toEqual({ name: "Bobby B.", chosen: true });
+    expect((await getPublishedArticle(pool, "bylined"))?.authorName).toBe("Bobby B.");
+
+    expect(await chooseAuthorName(pool, "bob", "bob@example.com")).toEqual({ ok: false, error: "author_name_email" });
+    expect((await getAuthorName(pool, "bob"))?.name).toBe("Bobby B.");
+
+    await removeAuthorName(pool, "bob");
+    expect((await getPublishedArticle(pool, "bylined"))?.authorName).toBeNull();
+    await rememberAuthor(pool, "bob", "Robert Baker");
+    expect(await getAuthorName(pool, "bob")).toEqual({ name: "Robert Baker", chosen: false });
+  });
+
+  it("an author name and a username never fill each other in", async () => {
+    await chooseAuthorName(pool, "dana", "Dana Doe");
+    expect(await getUsername(pool, "dana")).toBeNull();
+    await setUsername(pool, "erin", "erin_learns");
+    expect(await getAuthorName(pool, "erin")).toBeNull();
   });
 
   it("does not list a draft or its author through the public queries", async () => {
