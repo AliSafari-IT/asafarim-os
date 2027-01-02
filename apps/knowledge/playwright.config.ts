@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { launchOptions } from "./e2e/browser";
 
 /**
  * Knowledge's guest journeys in a real browser (#358), on their own: a throwaway PostgreSQL database seeded through
@@ -32,8 +33,7 @@ export default defineConfig({
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],
-        // A machine whose Chromium doesn't match this Playwright version can point at its own.
-        launchOptions: process.env.KNOWLEDGE_E2E_CHROMIUM ? { executablePath: process.env.KNOWLEDGE_E2E_CHROMIUM } : {},
+        launchOptions,
       },
     },
   ],

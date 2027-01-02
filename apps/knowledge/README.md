@@ -143,6 +143,7 @@ KNOWLEDGE_E2E_ADMIN_URL=postgres://postgres:postgres-dev-only@127.0.0.1:55440/po
 
 Two of those specs watch the pages themselves (#528):
 
+- The test browser can't reach `analytics.asafarim.site` (`e2e/browser.ts`, also used by the identity suite), so a run never waits for that server or adds page views to it.
 - `e2e/a11y.spec.ts` runs axe-core on the key guest and learner pages, wide in the light theme and phone-sized in the dark one. Any finding fails, except the ones listed in `KNOWN` there. The Studio isn't covered: it needs Core's permission service.
 - `e2e/appearance.spec.ts` compares ten pictures with those in `e2e/appearance/`. They come from the CI runner, because another computer draws text with other fonts, and are compared only there. After an intended change of looks (or a new runner image), open the failed job's `knowledge-e2e` artifact, look at each `…-actual.png` in `test-results/`, and copy it over its namesake in `e2e/appearance/` without the `-actual`.
 

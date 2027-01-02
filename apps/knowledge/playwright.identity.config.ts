@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { launchOptions } from "./e2e/browser";
 
 /**
  * P2d (AUTH-P2-R01 § 5): Knowledge's account and profile acceptance, K1–K10, against the REAL identity (local mode,
@@ -22,7 +23,7 @@ export default defineConfig({
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],
-        launchOptions: process.env.KNOWLEDGE_E2E_CHROMIUM ? { executablePath: process.env.KNOWLEDGE_E2E_CHROMIUM } : {},
+        launchOptions,
       },
     },
   ],
